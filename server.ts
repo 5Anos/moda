@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 
@@ -13,14 +13,242 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
-const GEMINI_TEXT_MODEL = process.env.GEMINI_TEXT_MODEL?.trim() || 'gemini-4-hydrogen';
+const GEMINI_TEXT_MODEL = process.env.GEMINI_TEXT_MODEL?.trim() || 'gemini-3.1-flash-lite';
+const GEMINI_DESIGN_MODEL = process.env.GEMINI_DESIGN_MODEL?.trim() || 'gemini-3.1-flash-lite';
+const GEMINI_FALLBACK_TEXT_MODEL =
+  GEMINI_TEXT_MODEL === 'gemini-3.1-flash-lite' ? 'gemini-4-hydrogen' : 'gemini-3.1-flash-lite';
 const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL?.trim() || '';
+const GEMINI_ATTEMPT_TIMEOUT_MS = 35_000;
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_PHOTOS_PER_REQUEST = 6;
 const MAX_SINGLE_PHOTO_BYTES = 1_250_000; // ~1.25 MB per compressed image
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const RATE_LIMIT_MAX_REQUESTS = 25;
+
+const ALLOWED_ORIGINS = new Set(
+  (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
+);
+
+const VALID_STYLE_ENUM = [
+  'rock',
+  'punk',
+  'gothic',
+  'elegant',
+  'luxury',
+  'party',
+  'vintage',
+  'bohemian',
+  'minimalist',
+  'casual',
+  'streetwear',
+  'avant_garde',
+  'romantic',
+  'futuristic',
+];
+
+const VALID_FABRIC_ENUM = [
+  'denim',
+  'cotton',
+  'linen',
+  'wool',
+  'polyester',
+  'silk',
+  'leather',
+  'elastane',
+  'mixed',
+  'unknown',
+];
+
+const VALID_COMPLEXITY_ENUM = ['simple', 'intermediate', 'couture'];
+const VALID_STRETCH_ENUM = ['none', 'low', 'medium', 'high'];
+
+function safeParseGeminiJson<T>(rawText: string | undefined): T {
+  const trimmed = (rawText ?? '').trim();
+  if (!trimmed) {
+    throw new SyntaxError('Empty Gemini response text');
+  }
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(unfenced) as T;
+}
+
+function classifyGeminiError(
+  error: unknown,
+  isPt: boolean,
+  fallbackPt: string,
+  fallbackEn: string,
+): { status: number; message: string } {
+  const errObj = error as { status?: number; code?: number; message?: string; name?: string } | null;
+  const rawMsg = typeof errObj?.message === 'string' ? errObj.message : '';
+  const upperMsg = rawMsg.toUpperCase();
+  const statusCode = Number(errObj?.status ?? errObj?.code ?? 0);
+
+  if (
+    statusCode === 401 ||
+    statusCode === 403 ||
+    upperMsg.includes('API_KEY_INVALID') ||
+    upperMsg.includes('API KEY NOT VALID') ||
+    upperMsg.includes('PERMISSION_DENIED')
+  ) {
+    return {
+      status: 502,
+      message: isPt
+        ? 'A chave GEMINI_API_KEY do servidor foi rejeitada ou não tem permissões para o modelo configurado.'
+        : 'The server GEMINI_API_KEY was rejected or lacks permission for the configured Gemini model.',
+    };
+  }
+
+  if (statusCode === 404 || upperMsg.includes('NOT_FOUND') || upperMsg.includes('IS NOT FOUND')) {
+    return {
+      status: 502,
+      message: isPt
+        ? `O modelo Gemini configurado (${GEMINI_TEXT_MODEL}) não está disponível para esta conta.`
+        : `The configured Gemini model (${GEMINI_TEXT_MODEL}) is not available for this account.`,
+    };
+  }
+
+  if (
+    statusCode === 429 ||
+    upperMsg.includes('RESOURCE_EXHAUSTED') ||
+    upperMsg.includes('QUOTA') ||
+    upperMsg.includes('RATE LIMIT')
+  ) {
+    return {
+      status: 429,
+      message: isPt
+        ? 'Limite temporário de quota da API Google Gemini atingido. Tente novamente dentro de instantes.'
+        : 'Temporary Google Gemini API quota limit reached. Please try again shortly.',
+    };
+  }
+
+  if (
+    statusCode === 503 ||
+    upperMsg.includes('UNAVAILABLE') ||
+    upperMsg.includes('HIGH DEMAND') ||
+    upperMsg.includes('OVERLOADED')
+  ) {
+    return {
+      status: 503,
+      message: isPt
+        ? 'O modelo Google Gemini está temporariamente sobrecarregado. Tente novamente dentro de alguns segundos.'
+        : 'The Google Gemini model is temporarily experiencing high demand. Please retry in a few seconds.',
+    };
+  }
+
+  if (
+    statusCode === 504 ||
+    upperMsg.includes('DEADLINE_EXCEEDED') ||
+    upperMsg.includes('TIMEOUT') ||
+    upperMsg.includes('ETIMEDOUT') ||
+    errObj?.name === 'AbortError'
+  ) {
+    return {
+      status: 504,
+      message: isPt
+        ? 'O pedido ao Google Gemini excedeu o tempo limite. Tente novamente.'
+        : 'The Google Gemini request timed out. Please try again.',
+    };
+  }
+
+  if (error instanceof SyntaxError) {
+    return {
+      status: 502,
+      message: isPt
+        ? 'A resposta estruturada da IA chegou incompleta. Tente gerar novamente.'
+        : 'The AI structured response was incomplete. Please try generating again.',
+    };
+  }
+
+  return {
+    status: 500,
+    message: isPt ? fallbackPt : fallbackEn,
+  };
+}
+
+function isTransientModelUnavailable(error: unknown): boolean {
+  const errObj = error as { status?: number; code?: number; message?: string } | null;
+  const statusCode = Number(errObj?.status ?? errObj?.code ?? 0);
+  const upperMsg = typeof errObj?.message === 'string' ? errObj.message.toUpperCase() : '';
+  return (
+    statusCode === 503 ||
+    statusCode === 504 ||
+    upperMsg.includes('UNAVAILABLE') ||
+    upperMsg.includes('HIGH DEMAND') ||
+    upperMsg.includes('OVERLOADED')
+  );
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const timeoutErr = new Error(`${label} timed out after ${timeoutMs}ms`);
+          (timeoutErr as any).status = 504;
+          reject(timeoutErr);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function generateJsonWithFallback(params: {
+  contents: any;
+  responseSchema: Record<string, any>;
+  primaryModel?: string;
+}): Promise<{ text: string | undefined; modelUsed: string }> {
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY not configured');
+  }
+  const primary = params.primaryModel || GEMINI_TEXT_MODEL;
+  const fallback =
+    primary === 'gemini-3.1-flash-lite' ? 'gemini-4-hydrogen' : GEMINI_FALLBACK_TEXT_MODEL;
+  const modelsToTry = primary === fallback ? [primary] : [primary, fallback];
+  let lastError: unknown;
+
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const model = modelsToTry[i];
+    const config: Record<string, any> = {
+      responseMimeType: 'application/json',
+      responseSchema: params.responseSchema,
+    };
+    if (model.startsWith('gemini-4')) {
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    }
+    try {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model,
+          contents: params.contents,
+          config,
+        }),
+        GEMINI_ATTEMPT_TIMEOUT_MS,
+        `Gemini (${model})`,
+      );
+      return { text: response.text, modelUsed: model };
+    } catch (err) {
+      lastError = err;
+      if (i === 0 && modelsToTry.length > 1 && isTransientModelUnavailable(err)) {
+        console.warn(
+          `Primary Gemini model ${model} temporarily unavailable/timed out; retrying with ${modelsToTry[1]}.`,
+        );
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
 
 // Initialize Firebase Admin Auth strictly with projectId (zero-IAM ID token verification works on all projects)
 let firebaseProjectId = process.env.GOOGLE_CLOUD_PROJECT || '';
@@ -121,11 +349,29 @@ async function requireVerifiedFirebaseUser(
 const app = express();
 app.use(express.json({ limit: '8mb' }));
 
+// Ensure all /api/* routes handle allowlisted CORS (when configured) and default to JSON responses
+app.use('/api', (req, res, next) => {
+  res.type('application/json');
+  const origin = req.headers.origin?.replace(/\/+$/, '');
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,Accept');
+  }
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+  return next();
+});
+
 // Health check (never exposes secrets or user payloads)
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     aiConfigured: Boolean(ai),
+    textModel: GEMINI_TEXT_MODEL,
+    designModel: GEMINI_DESIGN_MODEL,
     imageModelConfigured: Boolean(ai && GEMINI_IMAGE_MODEL),
     authVerificationReady: getApps().length > 0,
   });
@@ -200,62 +446,63 @@ RIGOR RULES:
 3. Clearly separate visually detected features from estimates and list missing physical measurements.`,
     });
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_TEXT_MODEL,
+    const { text: responseText, modelUsed } = await generateJsonWithFallback({
       contents: { parts },
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            suggestedName: { type: Type.STRING },
-            category: { type: Type.STRING },
-            silhouette: { type: Type.STRING },
-            mainColor: { type: Type.STRING },
-            mainColorHex: { type: Type.STRING },
-            estimatedFabricType: { type: Type.STRING },
-            suggestedComposition: { type: Type.STRING },
-            estimatedThickness: { type: Type.STRING },
-            estimatedStretch: { type: Type.STRING },
-            textureDescription: { type: Type.STRING },
-            visibleConstruction: { type: Type.ARRAY, items: { type: Type.STRING } },
-            detectedFastenings: { type: Type.ARRAY, items: { type: Type.STRING } },
-            reusableSections: { type: Type.ARRAY, items: { type: Type.STRING } },
-            missingMeasurements: { type: Type.ARRAY, items: { type: Type.STRING } },
-            confidenceNote: { type: Type.STRING },
-          },
-          required: [
-            'suggestedName',
-            'category',
-            'silhouette',
-            'mainColor',
-            'mainColorHex',
-            'estimatedFabricType',
-            'suggestedComposition',
-            'estimatedThickness',
-            'estimatedStretch',
-            'textureDescription',
-            'visibleConstruction',
-            'detectedFastenings',
-            'reusableSections',
-            'missingMeasurements',
-            'confidenceNote',
-          ],
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          suggestedName: { type: Type.STRING },
+          category: { type: Type.STRING },
+          silhouette: { type: Type.STRING },
+          mainColor: { type: Type.STRING },
+          mainColorHex: { type: Type.STRING },
+          estimatedFabricType: { type: Type.STRING },
+          suggestedComposition: { type: Type.STRING },
+          estimatedThickness: { type: Type.STRING },
+          estimatedStretch: { type: Type.STRING },
+          textureDescription: { type: Type.STRING },
+          visibleConstruction: { type: Type.ARRAY, items: { type: Type.STRING } },
+          detectedFastenings: { type: Type.ARRAY, items: { type: Type.STRING } },
+          reusableSections: { type: Type.ARRAY, items: { type: Type.STRING } },
+          missingMeasurements: { type: Type.ARRAY, items: { type: Type.STRING } },
+          confidenceNote: { type: Type.STRING },
         },
+        required: [
+          'suggestedName',
+          'category',
+          'silhouette',
+          'mainColor',
+          'mainColorHex',
+          'estimatedFabricType',
+          'suggestedComposition',
+          'estimatedThickness',
+          'estimatedStretch',
+          'textureDescription',
+          'visibleConstruction',
+          'detectedFastenings',
+          'reusableSections',
+          'missingMeasurements',
+          'confidenceNote',
+        ],
       },
     });
 
-    const parsed = JSON.parse((response.text ?? '{}').trim());
-    return res.json({ analysis: parsed });
+    const parsed = safeParseGeminiJson<Record<string, unknown>>(responseText);
+    return res.json({ analysis: parsed, model: modelUsed });
   } catch (error) {
     // Privacy: NEVER log request body or image payloads
     console.error(
       'AI garment analysis error:',
       error instanceof Error ? error.message : 'Unknown error',
     );
-    return res.status(500).json({
-      error: 'Não foi possível concluir a análise de IA neste momento.',
-    });
+    const isPt = req.body?.language !== 'en';
+    const mapped = classifyGeminiError(
+      error,
+      isPt,
+      'Não foi possível concluir a análise de IA neste momento.',
+      'Unable to complete AI garment analysis right now.',
+    );
+    return res.status(mapped.status).json({ error: mapped.message });
   }
 });
 
@@ -327,7 +574,7 @@ REGRAS OBRIGATÓRIAS:
 2. Devolve EXATAMENTE 3 propostas genuinamente distintas entre si em arquitetura de painéis, construção e nível de complexidade.
 3. Respeita rigorosamente a categoria alvo (targetCategory) e o corte selecionado (targetCutLabel). Se targetCutId for "ai_recommend", propõe 3 cortes diferentes adequados à categoria alvo e aos painéis disponíveis.
 4. Nunca inventes tecidos inexistentes. Usa os IDs reais das peças fornecidas em sourceGarmentId e garmentId.
-5. Fornece peças de molde (patternPieces) com largura (widthCm) e altura (heightCm) realistas em centímetros compatíveis com os painéis disponíveis.`
+5. Fornece 4 a 6 peças de molde (patternPieces) por proposta com largura (widthCm) e altura (heightCm) realistas em centímetros compatíveis com os painéis disponíveis. Mantém descrições objetivas (2 frases) e 3 a 5 passos curtos em cuttingInstructions e sewingSequence.`
       : `You are a circular haute-couture creative director and technical pattern engineer.
 Create EXACTLY 3 distinct, original, physically manufacturable design proposals using ONLY the real fabrics, colors, and panels from these session source garments:
 ${JSON.stringify(garmentContext, null, 2)}
@@ -343,129 +590,138 @@ MANDATORY RULES:
 2. Return EXACTLY 3 genuinely distinct proposals differing in panel architecture, construction, and complexity.
 3. Strictly respect targetCategory and targetCutLabel. If targetCutId is "ai_recommend", recommend 3 distinct suitable cuts for the chosen category and available panels.
 4. Never invent unavailable fabrics. Reference the exact source garment IDs provided in sourceGarmentId and garmentId.
-5. Provide realistic patternPieces with widthCm and heightCm in centimeters sized to fit the recoverable panels listed.`;
+5. Provide 4 to 6 realistic patternPieces per concept with widthCm and heightCm in centimeters sized to fit the recoverable panels listed. Keep descriptions concise (2 sentences) and 3 to 5 crisp steps in cuttingInstructions and sewingSequence.`;
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_TEXT_MODEL,
+    const { text: responseText, modelUsed } = await generateJsonWithFallback({
+      primaryModel: GEMINI_DESIGN_MODEL,
       contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            concepts: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  id: { type: Type.STRING },
-                  name: { type: Type.STRING },
-                  description: { type: Type.STRING },
-                  cutLabel: { type: Type.STRING },
-                  style: { type: Type.STRING },
-                  silhouette: { type: Type.STRING },
-                  materialsUsed: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  fabricAllocations: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        garmentId: { type: Type.STRING },
-                        garmentName: { type: Type.STRING },
-                        fabricType: { type: Type.STRING },
-                        colorHex: { type: Type.STRING },
-                        sectionsUsed: { type: Type.ARRAY, items: { type: Type.STRING } },
-                        roleInDesign: { type: Type.STRING },
-                        estimatedAreaCm2: { type: Type.NUMBER },
-                      },
-                      required: [
-                        'garmentId',
-                        'garmentName',
-                        'fabricType',
-                        'colorHex',
-                        'sectionsUsed',
-                        'roleInDesign',
-                        'estimatedAreaCm2',
-                      ],
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          concepts: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                name: { type: Type.STRING },
+                description: { type: Type.STRING },
+                cutLabel: { type: Type.STRING },
+                style: { type: Type.STRING, enum: VALID_STYLE_ENUM },
+                silhouette: { type: Type.STRING },
+                materialsUsed: { type: Type.ARRAY, items: { type: Type.STRING } },
+                fabricAllocations: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      garmentId: { type: Type.STRING },
+                      garmentName: { type: Type.STRING },
+                      fabricType: { type: Type.STRING, enum: VALID_FABRIC_ENUM },
+                      colorHex: { type: Type.STRING },
+                      sectionsUsed: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      roleInDesign: { type: Type.STRING },
+                      estimatedAreaCm2: { type: Type.NUMBER },
                     },
+                    required: [
+                      'garmentId',
+                      'garmentName',
+                      'fabricType',
+                      'colorHex',
+                      'sectionsUsed',
+                      'roleInDesign',
+                      'estimatedAreaCm2',
+                    ],
                   },
-                  patternPieces: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        id: { type: Type.STRING },
-                        name: { type: Type.STRING },
-                        quantity: { type: Type.NUMBER },
-                        widthCm: { type: Type.NUMBER },
-                        heightCm: { type: Type.NUMBER },
-                        seamAllowanceCm: { type: Type.NUMBER },
-                        requiredMaterial: { type: Type.STRING },
-                        sourceGarmentId: { type: Type.STRING },
-                        sourceGarmentName: { type: Type.STRING },
-                        grainLocked: { type: Type.BOOLEAN },
-                        stretchRequired: { type: Type.STRING },
-                      },
-                      required: [
-                        'id',
-                        'name',
-                        'quantity',
-                        'widthCm',
-                        'heightCm',
-                        'seamAllowanceCm',
-                        'requiredMaterial',
-                        'sourceGarmentId',
-                        'sourceGarmentName',
-                        'grainLocked',
-                        'stretchRequired',
-                      ],
-                    },
-                  },
-                  additionalMaterials: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  cuttingInstructions: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  sewingSequence: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  assemblyNotes: { type: Type.STRING },
-                  estimatedLaborHours: { type: Type.NUMBER },
-                  complexity: { type: Type.STRING },
-                  paletteHexes: { type: Type.ARRAY, items: { type: Type.STRING } },
                 },
-                required: [
-                  'id',
-                  'name',
-                  'description',
-                  'cutLabel',
-                  'style',
-                  'silhouette',
-                  'materialsUsed',
-                  'fabricAllocations',
-                  'patternPieces',
-                  'additionalMaterials',
-                  'cuttingInstructions',
-                  'sewingSequence',
-                  'assemblyNotes',
-                  'estimatedLaborHours',
-                  'complexity',
-                  'paletteHexes',
-                ],
+                patternPieces: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      id: { type: Type.STRING },
+                      name: { type: Type.STRING },
+                      quantity: { type: Type.NUMBER },
+                      widthCm: { type: Type.NUMBER },
+                      heightCm: { type: Type.NUMBER },
+                      seamAllowanceCm: { type: Type.NUMBER },
+                      requiredMaterial: { type: Type.STRING },
+                      sourceGarmentId: { type: Type.STRING },
+                      sourceGarmentName: { type: Type.STRING },
+                      grainLocked: { type: Type.BOOLEAN },
+                      stretchRequired: { type: Type.STRING, enum: VALID_STRETCH_ENUM },
+                    },
+                    required: [
+                      'id',
+                      'name',
+                      'quantity',
+                      'widthCm',
+                      'heightCm',
+                      'seamAllowanceCm',
+                      'requiredMaterial',
+                      'sourceGarmentId',
+                      'sourceGarmentName',
+                      'grainLocked',
+                      'stretchRequired',
+                    ],
+                  },
+                },
+                additionalMaterials: { type: Type.ARRAY, items: { type: Type.STRING } },
+                cuttingInstructions: { type: Type.ARRAY, items: { type: Type.STRING } },
+                sewingSequence: { type: Type.ARRAY, items: { type: Type.STRING } },
+                assemblyNotes: { type: Type.STRING },
+                estimatedLaborHours: { type: Type.NUMBER },
+                complexity: { type: Type.STRING, enum: VALID_COMPLEXITY_ENUM },
+                paletteHexes: { type: Type.ARRAY, items: { type: Type.STRING } },
               },
+              required: [
+                'id',
+                'name',
+                'description',
+                'cutLabel',
+                'style',
+                'silhouette',
+                'materialsUsed',
+                'fabricAllocations',
+                'patternPieces',
+                'additionalMaterials',
+                'cuttingInstructions',
+                'sewingSequence',
+                'assemblyNotes',
+                'estimatedLaborHours',
+                'complexity',
+                'paletteHexes',
+              ],
             },
           },
-          required: ['concepts'],
         },
+        required: ['concepts'],
       },
     });
 
-    const parsed = JSON.parse((response.text ?? '{"concepts":[]}').trim());
+    const parsed = safeParseGeminiJson<{ concepts?: unknown[] }>(responseText);
     const concepts = Array.isArray(parsed.concepts) ? parsed.concepts.slice(0, 3) : [];
-    return res.json({ concepts, model: GEMINI_TEXT_MODEL });
+    if (concepts.length === 0) {
+      return res.status(502).json({
+        error: isPt
+          ? 'O Google Gemini não devolveu propostas de design nesta tentativa. Tente novamente.'
+          : 'Google Gemini did not return any design concepts on this attempt. Please try again.',
+      });
+    }
+    return res.json({ concepts, model: modelUsed });
   } catch (error) {
     console.error(
       'AI design generation error:',
       error instanceof Error ? error.message : 'Unknown error',
     );
-    return res.status(500).json({
-      error: 'Erro ao gerar propostas de moda com IA.',
-    });
+    const isPt = req.body?.language !== 'en';
+    const mapped = classifyGeminiError(
+      error,
+      isPt,
+      'Erro ao gerar propostas de moda com IA.',
+      'Failed to generate AI fashion proposals.',
+    );
+    return res.status(mapped.status).json({ error: mapped.message });
   }
 });
 
@@ -512,105 +768,106 @@ ${JSON.stringify(concept)}
 
 Update the description, silhouette, fabric allocations, pattern piece cm dimensions, and sewing sequence coherently.`;
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_TEXT_MODEL,
+    const { text: responseText, modelUsed } = await generateJsonWithFallback({
       contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            name: { type: Type.STRING },
-            description: { type: Type.STRING },
-            silhouette: { type: Type.STRING },
-            fabricAllocations: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  garmentId: { type: Type.STRING },
-                  garmentName: { type: Type.STRING },
-                  fabricType: { type: Type.STRING },
-                  colorHex: { type: Type.STRING },
-                  sectionsUsed: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  roleInDesign: { type: Type.STRING },
-                  estimatedAreaCm2: { type: Type.NUMBER },
-                },
-                required: [
-                  'garmentId',
-                  'garmentName',
-                  'fabricType',
-                  'colorHex',
-                  'sectionsUsed',
-                  'roleInDesign',
-                  'estimatedAreaCm2',
-                ],
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          name: { type: Type.STRING },
+          description: { type: Type.STRING },
+          silhouette: { type: Type.STRING },
+          fabricAllocations: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                garmentId: { type: Type.STRING },
+                garmentName: { type: Type.STRING },
+                fabricType: { type: Type.STRING, enum: VALID_FABRIC_ENUM },
+                colorHex: { type: Type.STRING },
+                sectionsUsed: { type: Type.ARRAY, items: { type: Type.STRING } },
+                roleInDesign: { type: Type.STRING },
+                estimatedAreaCm2: { type: Type.NUMBER },
               },
+              required: [
+                'garmentId',
+                'garmentName',
+                'fabricType',
+                'colorHex',
+                'sectionsUsed',
+                'roleInDesign',
+                'estimatedAreaCm2',
+              ],
             },
-            patternPieces: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  id: { type: Type.STRING },
-                  name: { type: Type.STRING },
-                  quantity: { type: Type.NUMBER },
-                  widthCm: { type: Type.NUMBER },
-                  heightCm: { type: Type.NUMBER },
-                  seamAllowanceCm: { type: Type.NUMBER },
-                  requiredMaterial: { type: Type.STRING },
-                  sourceGarmentId: { type: Type.STRING },
-                  sourceGarmentName: { type: Type.STRING },
-                  grainLocked: { type: Type.BOOLEAN },
-                  stretchRequired: { type: Type.STRING },
-                },
-                required: [
-                  'id',
-                  'name',
-                  'quantity',
-                  'widthCm',
-                  'heightCm',
-                  'seamAllowanceCm',
-                  'requiredMaterial',
-                  'sourceGarmentId',
-                  'sourceGarmentName',
-                  'grainLocked',
-                  'stretchRequired',
-                ],
-              },
-            },
-            additionalMaterials: { type: Type.ARRAY, items: { type: Type.STRING } },
-            cuttingInstructions: { type: Type.ARRAY, items: { type: Type.STRING } },
-            sewingSequence: { type: Type.ARRAY, items: { type: Type.STRING } },
-            assemblyNotes: { type: Type.STRING },
-            estimatedLaborHours: { type: Type.NUMBER },
           },
-          required: [
-            'name',
-            'description',
-            'silhouette',
-            'fabricAllocations',
-            'patternPieces',
-            'additionalMaterials',
-            'cuttingInstructions',
-            'sewingSequence',
-            'assemblyNotes',
-            'estimatedLaborHours',
-          ],
+          patternPieces: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                name: { type: Type.STRING },
+                quantity: { type: Type.NUMBER },
+                widthCm: { type: Type.NUMBER },
+                heightCm: { type: Type.NUMBER },
+                seamAllowanceCm: { type: Type.NUMBER },
+                requiredMaterial: { type: Type.STRING },
+                sourceGarmentId: { type: Type.STRING },
+                sourceGarmentName: { type: Type.STRING },
+                grainLocked: { type: Type.BOOLEAN },
+                stretchRequired: { type: Type.STRING, enum: VALID_STRETCH_ENUM },
+              },
+              required: [
+                'id',
+                'name',
+                'quantity',
+                'widthCm',
+                'heightCm',
+                'seamAllowanceCm',
+                'requiredMaterial',
+                'sourceGarmentId',
+                'sourceGarmentName',
+                'grainLocked',
+                'stretchRequired',
+              ],
+            },
+          },
+          additionalMaterials: { type: Type.ARRAY, items: { type: Type.STRING } },
+          cuttingInstructions: { type: Type.ARRAY, items: { type: Type.STRING } },
+          sewingSequence: { type: Type.ARRAY, items: { type: Type.STRING } },
+          assemblyNotes: { type: Type.STRING },
+          estimatedLaborHours: { type: Type.NUMBER },
         },
+        required: [
+          'name',
+          'description',
+          'silhouette',
+          'fabricAllocations',
+          'patternPieces',
+          'additionalMaterials',
+          'cuttingInstructions',
+          'sewingSequence',
+          'assemblyNotes',
+          'estimatedLaborHours',
+        ],
       },
     });
 
-    const refined = JSON.parse((response.text ?? '{}').trim());
-    return res.json({ refined });
+    const refined = safeParseGeminiJson<Record<string, unknown>>(responseText);
+    return res.json({ refined, model: modelUsed });
   } catch (error) {
     console.error(
       'AI refinement error:',
       error instanceof Error ? error.message : 'Unknown error',
     );
-    return res.status(500).json({
-      error: 'Erro ao refinar a proposta com IA.',
-    });
+    const isPt = req.body?.language !== 'en';
+    const mapped = classifyGeminiError(
+      error,
+      isPt,
+      'Erro ao refinar a proposta com IA.',
+      'Failed to refine design proposal with AI.',
+    );
+    return res.status(mapped.status).json({ error: mapped.message });
   }
 });
 
@@ -676,6 +933,35 @@ app.post('/api/ai/generate-visual', requireVerifiedFirebaseUser, async (req: Aut
         : 'AI image generation unavailable with current key/quota. Showing schematic technical flat.',
     });
   }
+});
+
+// Prevent any unmatched /api/* route from falling through to Vite or SPA HTML fallback
+app.all('/api/*', (req, res) => {
+  return res.status(404).json({
+    error: `Rota de API não encontrada: ${req.method} ${req.originalUrl}`,
+  });
+});
+
+// Express JSON error middleware: ensures body-parser errors (invalid JSON, payload >8mb)
+// and unexpected exceptions on /api/* ALWAYS return valid JSON instead of default HTML pages
+app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+  if (!req.path.startsWith('/api')) {
+    return next(err);
+  }
+  if (err?.type === 'entity.too.large' || err?.status === 413) {
+    return res.status(413).json({
+      error: 'O pedido excede o tamanho máximo permitido (8 MB).',
+    });
+  }
+  if (err instanceof SyntaxError && (err as any)?.status === 400 && 'body' in err) {
+    return res.status(400).json({
+      error: 'Corpo JSON do pedido inválido.',
+    });
+  }
+  console.error('Unhandled /api error:', err instanceof Error ? err.message : 'Unknown error');
+  return res.status(Number(err?.status) || 500).json({
+    error: 'Erro interno no servidor de API.',
+  });
 });
 
 async function startServer() {

@@ -8,6 +8,7 @@ import type {
   SessionSourceGarment,
 } from '../types/studio';
 import { sanitizeSourceGarmentForPersistence } from './imagePrivacy';
+import { normalizeAiConcepts, parseApiJsonResponse, resolveApiUrl } from './apiResponse';
 
 export interface AiGarmentRecognitionResult {
   suggestedName: string;
@@ -27,8 +28,16 @@ export interface AiGarmentRecognitionResult {
   confidenceNote: string;
 }
 
+const API_BASE_URL =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? (import.meta.env.VITE_API_BASE_URL as string | undefined)
+    : undefined;
+
 async function getAuthHeaders(): Promise<Record<string, string>> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
   const user = auth.currentUser;
   if (user) {
     const idToken = await user.getIdToken();
@@ -43,17 +52,26 @@ export async function analyzeGarmentWithAi(params: {
   aiProcessingConsent: boolean;
   language: Language;
 }): Promise<AiGarmentRecognitionResult> {
+  const endpoint = '/api/ai/analyze-garment';
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/ai/analyze-garment', {
+  const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
     method: 'POST',
     headers,
     body: JSON.stringify(params),
   });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'Falha na análise de IA.');
+  const data = await parseApiJsonResponse<{ analysis: AiGarmentRecognitionResult }>(
+    res,
+    params.language,
+    endpoint,
+  );
+  if (!data.analysis) {
+    throw new Error(
+      params.language === 'en'
+        ? 'AI analysis returned an incomplete response.'
+        : 'A análise de IA devolveu uma resposta incompleta.',
+    );
   }
-  return data.analysis as AiGarmentRecognitionResult;
+  return data.analysis;
 }
 
 export async function generateDesignProposalsWithAi(params: {
@@ -63,11 +81,12 @@ export async function generateDesignProposalsWithAi(params: {
   finalGarmentMeasurements?: FinalGarmentMeasurements;
   language: Language;
 }): Promise<FashionConcept[]> {
+  const endpoint = '/api/ai/generate-designs';
   const headers = await getAuthHeaders();
   // Privacy: NEVER send source photos to design generation — send sanitized metadata summaries only
   const sanitizedGarments = params.garments.map(sanitizeSourceGarmentForPersistence);
 
-  const res = await fetch('/api/ai/generate-designs', {
+  const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -78,27 +97,29 @@ export async function generateDesignProposalsWithAi(params: {
       language: params.language,
     }),
   });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'Falha na geração de propostas IA.');
+
+  const data = await parseApiJsonResponse<{ concepts?: unknown[]; model?: string }>(
+    res,
+    params.language,
+    endpoint,
+  );
+
+  const concepts = normalizeAiConcepts(
+    data.concepts ?? [],
+    params.brief,
+    params.garments,
+    params.language,
+  );
+
+  if (concepts.length === 0) {
+    throw new Error(
+      params.language === 'en'
+        ? 'Gemini did not return any design concepts. Please try again.'
+        : 'O Google Gemini não devolveu propostas de design. Tente novamente.',
+    );
   }
 
-  return (data.concepts ?? []).slice(0, 3).map((c: any, idx: number) => ({
-    ...c,
-    id: c.id || `ai-proposal-${Date.now()}-${idx + 1}`,
-    targetCategory: params.brief.targetCategory,
-    cutId: params.brief.targetCutId,
-    cutLabel: c.cutLabel || params.brief.targetCutLabel,
-    validationStage: 'preliminary_technical',
-    originalGarmentIds: params.garments.map((g) => g.id),
-    visualKind: 'schematic_flat' as const,
-    visualSourceNote:
-      params.language === 'en'
-        ? 'AI design concept with schematic technical flat preview'
-        : 'Proposta de design IA com desenho técnico esquemático',
-    refinementHistory: [],
-    isDemoConcept: false,
-  }));
+  return concepts;
 }
 
 export async function refineProposalWithAi(params: {
@@ -107,10 +128,11 @@ export async function refineProposalWithAi(params: {
   garments: SessionSourceGarment[];
   language: Language;
 }): Promise<FashionConcept> {
+  const endpoint = '/api/ai/refine-design';
   const headers = await getAuthHeaders();
   const sanitizedGarments = params.garments.map(sanitizeSourceGarmentForPersistence);
 
-  const res = await fetch('/api/ai/refine-design', {
+  const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -120,14 +142,24 @@ export async function refineProposalWithAi(params: {
       language: params.language,
     }),
   });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'Falha no refinamento com IA.');
+
+  const data = await parseApiJsonResponse<{ refined?: Partial<FashionConcept> }>(
+    res,
+    params.language,
+    endpoint,
+  );
+
+  if (!data.refined) {
+    throw new Error(
+      params.language === 'en'
+        ? 'AI refinement returned an incomplete response.'
+        : 'O refinamento com IA devolveu uma resposta incompleta.',
+    );
   }
-  const refined = data.refined;
+
   return {
     ...params.concept,
-    ...refined,
+    ...data.refined,
     validationStage: 'preliminary_technical',
     refinementHistory: [...params.concept.refinementHistory, params.instruction],
   };
@@ -137,8 +169,9 @@ export async function generateProposalVisualWithAi(params: {
   concept: FashionConcept;
   language: Language;
 }): Promise<{ available: boolean; dataUrl?: string; reason?: string }> {
+  const endpoint = '/api/ai/generate-visual';
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/ai/generate-visual', {
+  const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -149,14 +182,22 @@ export async function generateProposalVisualWithAi(params: {
       language: params.language,
     }),
   });
-  if (!res.ok) {
+
+  try {
+    return await parseApiJsonResponse<{
+      available: boolean;
+      dataUrl?: string;
+      reason?: string;
+    }>(res, params.language, endpoint);
+  } catch (err) {
     return {
       available: false,
       reason:
-        params.language === 'en'
-          ? 'Sign in with Firebase to request live AI visual generation.'
-          : 'Inicie sessão no Firebase para gerar imagem por IA em direto.',
+        err instanceof Error
+          ? err.message
+          : params.language === 'en'
+            ? 'Live AI visual generation is unavailable right now.'
+            : 'A geração de imagem IA em direto está indisponível neste momento.',
     };
   }
-  return (await res.json()) as { available: boolean; dataUrl?: string; reason?: string };
 }
