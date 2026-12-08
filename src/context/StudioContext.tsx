@@ -351,6 +351,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : 'Sessão iniciada no Atelier Firebase.',
       );
     } catch (error: any) {
+      const code = String(error?.code || '');
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      if (code === 'auth/unauthorized-domain' || String(error?.message || '').includes('unauthorized-domain')) {
+        showToast(
+          'warning',
+          language === 'en'
+            ? `Sign-in is blocked on "${host}" (unauthorized Firebase domain). Open the published Google AI Studio / Cloud Run app link so Firebase Login and live Gemini AI work.`
+            : `O login está bloqueado em "${host}" (domínio não autorizado no Firebase). Abra a aplicação pelo link publicado no Google AI Studio (Cloud Run) para usar o Login Google e a IA Gemini em direto.`,
+        );
+        return;
+      }
       showToast(
         'warning',
         error?.message ||
