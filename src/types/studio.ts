@@ -379,7 +379,11 @@ export interface FeasibilityReport {
   calculatedAt: string;
 }
 
-export type ProposalVisualKind = 'ai_generated' | 'demo_example' | 'schematic_flat';
+export type ProposalVisualKind =
+  | 'ai_generated'
+  | 'demo_example'
+  | 'schematic_flat'
+  | 'local_realistic';
 
 export interface FashionConcept {
   id: string;

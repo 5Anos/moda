@@ -355,7 +355,7 @@ export const TRANSLATIONS: Record<
       dreamLabel: 'Descreve a peça que imaginas',
       dreamPlaceholder:
         'Ex.: Quero um vestido de noite sofisticado de estilo rock com corte assimétrico, cintura marcada e contraste de texturas entre a ganga e a lã preta...',
-      generateLocalBtn: 'Gerar 3 Propostas (Motor Próprio · Offline)',
+      generateLocalBtn: 'Gerar 3 Propostas Realistas (Offline)',
       regenerateVariationsBtn: 'Gerar 3 Novas Variações',
       generateLiveAiBtn: 'Gerar com IA Gemini (Servidor)',
       generateDemoBtn: 'Gerar 3 Propostas de Demonstração (0 créditos)',
@@ -719,7 +719,7 @@ export const TRANSLATIONS: Record<
       dreamLabel: 'Describe your desired garment',
       dreamPlaceholder:
         'E.g. I want a sophisticated rock-style evening dress with an asymmetrical silhouette, sculpted waist, and contrasting denim and black wool textures...',
-      generateLocalBtn: 'Generate 3 Proposals (Built-In Engine · Offline)',
+      generateLocalBtn: 'Generate 3 Realistic Proposals (Offline)',
       regenerateVariationsBtn: 'Generate 3 New Variations',
       generateLiveAiBtn: 'Generate with Gemini AI (Server)',
       generateDemoBtn: 'Generate 3 Demo Proposals (0 credits)',

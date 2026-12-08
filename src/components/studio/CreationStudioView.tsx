@@ -6,8 +6,8 @@ import {
   Check,
   CheckCircle2,
   Columns,
+  Download,
   Edit3,
-  Image as ImageIcon,
   Lock,
   Plus,
   RefreshCw,
@@ -36,22 +36,20 @@ import type {
   TempSourcePhoto,
 } from '../../types/studio';
 import { AI_RECOMMEND_CUT_ID, getCutLabel, getCutsForCategory } from '../../data/cutCatalog';
-import { buildDemoExampleProposals } from '../../data/seedStudio';
 import {
   createTemporarySourcePhoto,
   MAX_PHOTOS_PER_GARMENT,
   revokeGarmentPhotoUrls,
 } from '../../lib/imagePrivacy';
-import {
-  analyzeGarmentWithAi,
-  generateDesignProposalsWithAi,
-  generateProposalVisualWithAi,
-  refineProposalWithAi,
-} from '../../lib/aiClient';
+import { analyzeGarmentWithAi } from '../../lib/aiClient';
 import {
   generateLocalCreativeProposals,
   refineProposalLocally,
 } from '../../engine/localCreativeEngine';
+import {
+  renderRealisticProposalPhoto,
+  sampleDominantColorFromPhotoUrl,
+} from '../../engine/realisticGarmentCompositor';
 import { cm2ToM2, decomposeGarmentPanels, summarizeGarmentRecovery } from '../../engine/textileRecovery';
 import { StudioImage, TechnicalFlatIllustration } from '../GarmentIllustration';
 
@@ -259,8 +257,6 @@ export const CreationStudioView: React.FC = () => {
   const [refineText, setRefineText] = useState('');
   const [refining, setRefining] = useState(false);
   const [refineNotice, setRefineNotice] = useState<string | null>(null);
-  const [generatingVisual, setGeneratingVisual] = useState(false);
-  const [visualNotice, setVisualNotice] = useState<string | null>(null);
   const [customTitle, setCustomTitle] = useState('');
   const [saveVisualConsent, setSaveVisualConsent] = useState(false);
   const [savingCreation, setSavingCreation] = useState(false);
@@ -352,9 +348,12 @@ export const CreationStudioView: React.FC = () => {
       }
     }
     if (added.length > 0) {
+      const sampledHex = await sampleDominantColorFromPhotoUrl(added[0].objectUrl);
       setDraft((prev) => ({
         ...prev,
         tempPhotos: [...prev.tempPhotos, ...added],
+        mainColorHex:
+          sampledHex && prev.tempPhotos.length === 0 ? sampledHex : prev.mainColorHex,
       }));
     }
   };
@@ -628,89 +627,69 @@ export const CreationStudioView: React.FC = () => {
     updateSessionBrief({ styles: nextStyles });
   };
 
-  const handleGenerateLiveAi = async () => {
+  const handleGenerateLocalEngine = async () => {
     setGenerationError(null);
     if (session.sourceGarments.length === 0) {
       setGenerationError(
         isEn
-          ? 'Add at least one source garment in Step 1 before generating proposals.'
-          : 'Adicione pelo menos uma peça de origem no Passo 1 antes de gerar propostas.',
+          ? 'Add at least one source garment (or load the 4 demo garments in Step 1) first.'
+          : 'Adicione pelo menos uma peça de origem (ou carregue as 4 peças de exemplo no Passo 1) primeiro.',
       );
       return;
     }
-    if (!firebaseUser) {
-      setGenerationError(
-        isEn
-          ? 'Live Gemini AI generation requires signing in with Google (Firebase). You can also test the full workflow with "Generate 3 Demo Proposals (0 credits)".'
-          : 'A geração em direto com Google Gemini requer início de sessão com Google (Firebase). Pode também testar o fluxo completo com "Gerar 3 Propostas de Demonstração (0 créditos)".',
-      );
-      return;
-    }
+
     setGenerating(true);
     try {
-      const proposals = await generateDesignProposalsWithAi({
+      const nextSeed = localVariationSeed;
+      const localProposals = generateLocalCreativeProposals({
         garments: session.sourceGarments,
         brief: session.brief,
         bodyMeasurements: session.bodyMeasurements,
         finalGarmentMeasurements: session.finalGarmentMeasurements,
         language,
+        variationIndex: nextSeed,
       });
-      if (proposals.length === 0) {
-        throw new Error(isEn ? 'No proposals returned by AI.' : 'A IA não devolveu propostas.');
-      }
-      setSessionProposals(proposals, 'live_ai');
-      recordLocalCreditUsage(3, isEn ? 'Generated 3 AI design proposals' : 'Geração de 3 propostas IA');
-      setCustomTitle(proposals[0]?.name ?? '');
-    } catch (err) {
-      setGenerationError(err instanceof Error ? err.message : 'Failed to generate proposals.');
+
+      // Render photorealistic studio garment photographs for ALL 3 proposals 100% offline in the browser,
+      // directly draping the user's uploaded garment photos (or woven textile textures) onto real studio folds.
+      const renderedProposals = await Promise.all(
+        localProposals.map(async (proposal, idx): Promise<FashionConcept> => {
+          try {
+            const visual = await renderRealisticProposalPhoto({
+              concept: proposal,
+              proposalIndex: idx,
+              garments: session.sourceGarments,
+              variationSeed: nextSeed,
+            });
+            const note =
+              visual.usedRealPhotosCount > 0
+                ? isEn
+                  ? `Realistic studio composite using ${visual.usedRealPhotosCount} of your uploaded garment photo(s) mapped onto real studio drapery (100% offline).`
+                  : `Fotomontagem realista de estúdio com ${visual.usedRealPhotosCount} foto(s) real(is) das peças que carregou aplicadas em drapeado real (100% offline).`
+                : isEn
+                  ? 'Realistic studio composite using woven textile textures matched to your source garments (upload garment photos in Step 1 to drape your real prints & fabrics).'
+                  : 'Fotomontagem realista de estúdio com texturas têxteis fiéis às suas peças (carregue fotos das roupas no Passo 1 para aplicar os seus padrões e tecidos reais).';
+
+            return {
+              ...proposal,
+              previewImageUrl: visual.dataUrl,
+              visualKind: 'local_realistic',
+              visualSourceNote: note,
+            };
+          } catch {
+            return proposal;
+          }
+        }),
+      );
+
+      setLocalVariationSeed((prev) => prev + 1);
+      setSessionProposals(renderedProposals, 'local_engine');
+      setActivePreviewTab('front');
+      setCustomTitle(renderedProposals[0]?.name ?? '');
+      setRefineNotice(null);
     } finally {
       setGenerating(false);
     }
-  };
-
-  const handleGenerateLocalEngine = () => {
-    setGenerationError(null);
-    if (session.sourceGarments.length === 0) {
-      setGenerationError(
-        isEn
-          ? 'Add at least one source garment (or load the 4 demo garments in Step 1) first.'
-          : 'Adicione pelo menos uma peça de origem (ou carregue as 4 peças de exemplo no Passo 1) primeiro.',
-      );
-      return;
-    }
-    const nextSeed = localVariationSeed;
-    const localProposals = generateLocalCreativeProposals({
-      garments: session.sourceGarments,
-      brief: session.brief,
-      bodyMeasurements: session.bodyMeasurements,
-      finalGarmentMeasurements: session.finalGarmentMeasurements,
-      language,
-      variationIndex: nextSeed,
-    });
-    setLocalVariationSeed((prev) => prev + 1);
-    setSessionProposals(localProposals, 'local_engine');
-    setCustomTitle(localProposals[0]?.name ?? '');
-    setRefineNotice(null);
-    setVisualNotice(null);
-  };
-
-  const handleGenerateDemo = () => {
-    setGenerationError(null);
-    if (session.sourceGarments.length === 0) {
-      setGenerationError(
-        isEn
-          ? 'Add at least one source garment (or load the 4 demo garments in Step 1) first.'
-          : 'Adicione pelo menos uma peça de origem (ou carregue as 4 peças de exemplo no Passo 1) primeiro.',
-      );
-      return;
-    }
-    const demoProposals = buildDemoExampleProposals(
-      session.sourceGarments,
-      session.brief,
-      language,
-    );
-    setSessionProposals(demoProposals, 'demo_example');
-    setCustomTitle(demoProposals[0]?.name ?? '');
   };
 
   // ==================== STEP 4 HANDLERS ====================
@@ -718,85 +697,57 @@ export const CreationStudioView: React.FC = () => {
     if (!selectedProposal || !refineText.trim()) return;
     setRefineNotice(null);
     const instruction = refineText.trim();
-
-    if (
-      !firebaseUser ||
-      session.generationMode === 'local_engine' ||
-      session.generationMode === 'demo_example'
-    ) {
+    setRefining(true);
+    try {
       const { updated, changesSummary } = refineProposalLocally({
         concept: selectedProposal,
         instruction,
         garments: session.sourceGarments,
         language,
       });
-      updateSessionProposal(updated);
+
+      const proposalIndex = Math.max(
+        0,
+        session.proposals.findIndex((p) => p.id === selectedProposal.id),
+      );
+      let finalUpdated: FashionConcept = updated;
+      try {
+        const visual = await renderRealisticProposalPhoto({
+          concept: updated,
+          proposalIndex,
+          garments: session.sourceGarments,
+          variationSeed: Math.max(0, localVariationSeed - 1),
+        });
+        finalUpdated = {
+          ...updated,
+          previewImageUrl: visual.dataUrl,
+          visualKind: 'local_realistic',
+        };
+      } catch {
+        // Keep existing preview if canvas rendering fails
+      }
+
+      updateSessionProposal(finalUpdated);
+      setActivePreviewTab('front');
       setRefineText('');
       setRefineNotice(changesSummary);
-      return;
-    }
-
-    setRefining(true);
-    try {
-      const refined = await refineProposalWithAi({
-        concept: selectedProposal,
-        instruction,
-        garments: session.sourceGarments,
-        language,
-      });
-      updateSessionProposal(refined);
-      recordLocalCreditUsage(1, isEn ? 'Refined AI design proposal' : 'Refinamento de proposta IA');
-      setRefineText('');
-      setRefineNotice(
-        isEn
-          ? 'Proposal refined and re-evaluated against your recovered panels.'
-          : 'Proposta refinada e reavaliada face aos seus painéis recuperados.',
-      );
-    } catch (err) {
-      setRefineNotice(err instanceof Error ? err.message : 'Refinement failed.');
     } finally {
       setRefining(false);
     }
   };
 
-  const handleGenerateVisual = async () => {
-    if (!selectedProposal) return;
-    setVisualNotice(null);
-    if (!firebaseUser) {
-      setVisualNotice(
-        isEn
-          ? 'Live AI image generation requires Firebase sign-in and a configured GEMINI_IMAGE_MODEL key.'
-          : 'A geração de imagem IA em direto requer início de sessão no Firebase e configuração do modelo GEMINI_IMAGE_MODEL no servidor.',
-      );
-      return;
-    }
-    setGeneratingVisual(true);
-    try {
-      const res = await generateProposalVisualWithAi({
-        concept: selectedProposal,
-        language,
-      });
-      if (res.available && res.dataUrl) {
-        updateSessionProposal({
-          ...selectedProposal,
-          previewImageUrl: res.dataUrl,
-          visualKind: 'ai_generated',
-          visualSourceNote: isEn
-            ? 'Generated via Gemini image model (kept transiently until you accept with consent)'
-            : 'Gerado pelo modelo de imagem Gemini (temporário até aceitar com consentimento)',
-        });
-        recordLocalCreditUsage(2, isEn ? 'Generated AI visual preview' : 'Geração de visual IA');
-      } else {
-        setVisualNotice(
-          res.reason ||
-            (isEn
-              ? 'Live AI image generation is not configured on this server. Showing technical flat schematic instead.'
-              : 'A geração de imagem IA não está configurada neste servidor. A apresentar o desenho técnico esquemático.'),
-        );
-      }
-    } finally {
-      setGeneratingVisual(false);
-    }
+  const handleDownloadPreview = () => {
+    if (!selectedProposal?.previewImageUrl) return;
+    const link = document.createElement('a');
+    link.href = selectedProposal.previewImageUrl;
+    const safeName = (customTitle || selectedProposal.name || 'atelier-reverie')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '');
+    link.download = `${safeName || 'proposta'}.jpg`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const handleAcceptAndSave = async () => {
@@ -2077,7 +2028,7 @@ export const CreationStudioView: React.FC = () => {
             </div>
           )}
 
-          {/* Action Bar: Built-In Creative Engine (Offline) + Optional Server Gemini + Demo */}
+          {/* Action Bar: Single Clean Offline Realistic 3-Proposal Generator */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <button
               type="button"
@@ -2088,34 +2039,19 @@ export const CreationStudioView: React.FC = () => {
               <span>{t.common.back}</span>
             </button>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                disabled={generating}
-                onClick={handleGenerateLocalEngine}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
-              >
-                <Wand2 className="w-3.5 h-3.5 text-[#C7B8A1]" />
-                <span>{t.create.generateLocalBtn}</span>
-              </button>
-              <button
-                type="button"
-                disabled={generating}
-                onClick={() => void handleGenerateLiveAi()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#8C7355]" />
-                <span>{generating ? t.create.generating : t.create.generateLiveAiBtn}</span>
-              </button>
-              <button
-                type="button"
-                disabled={generating}
-                onClick={handleGenerateDemo}
-                className="px-3.5 py-2.5 border border-[#E5DFD5] bg-white text-[#5C564F] text-xs hover:text-[#141413] hover:bg-[#FAF8F5] disabled:opacity-50 cursor-pointer"
-              >
-                {t.create.generateDemoBtn}
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={generating}
+              onClick={() => void handleGenerateLocalEngine()}
+              className="inline-flex items-center gap-2.5 px-6 py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
+            >
+              {generating ? (
+                <RefreshCw className="w-4 h-4 animate-spin text-[#C7B8A1]" />
+              ) : (
+                <Wand2 className="w-4 h-4 text-[#C7B8A1]" />
+              )}
+              <span>{generating ? t.create.generating : t.create.generateLocalBtn}</span>
+            </button>
           </div>
         </div>
       )}
@@ -2167,11 +2103,12 @@ export const CreationStudioView: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleGenerateLocalEngine}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#141413] text-[#FAF8F5] font-medium hover:bg-[#2B2A27] cursor-pointer"
+                    disabled={generating}
+                    onClick={() => void handleGenerateLocalEngine()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#141413] text-[#FAF8F5] font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>{t.create.regenerateVariationsBtn}</span>
+                    <RefreshCw className={`w-3.5 h-3.5 ${generating ? 'animate-spin' : ''}`} />
+                    <span>{generating ? t.create.generating : t.create.regenerateVariationsBtn}</span>
                   </button>
                   <button
                     type="button"
@@ -2184,64 +2121,111 @@ export const CreationStudioView: React.FC = () => {
                 </div>
               </div>
 
-              {/* 3 Distinct Proposal Cards */}
-              <div className="grid md:grid-cols-3 gap-4">
-                {session.proposals.map((prop, index) => {
-                  const selected = selectedProposal?.id === prop.id;
-                  const status = prop.feasibilityReport?.status;
-                  return (
-                    <button
-                      key={prop.id}
-                      type="button"
-                      onClick={() => {
-                        selectSessionProposal(prop.id);
-                        setCustomTitle(prop.name);
-                        setVisualNotice(null);
-                      }}
-                      className={`text-left p-5 border transition-colors cursor-pointer flex flex-col justify-between gap-4 ${
-                        selected
-                          ? 'bg-[#141413] text-[#FAF8F5] border-[#141413]'
-                          : 'bg-white text-[#141413] border-[#E5DFD5] hover:border-[#8C7355]'
-                      }`}
-                    >
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-                          <span className={selected ? 'text-[#C7B8A1]' : 'text-[#8C7355]'}>
-                            0{index + 1} · {t.styles[prop.style]}
-                          </span>
-                          <span className={selected ? 'text-[#C7B8A1]' : 'text-[#5C564F]'}>
-                            ~{prop.estimatedLaborHours}h
-                          </span>
-                        </div>
-                        <h3 className="font-editorial text-xl font-normal">{prop.name}</h3>
-                        <p
-                          className={`text-xs leading-relaxed line-clamp-3 ${
-                            selected ? 'text-[#E5DFD5]' : 'text-[#5C564F]'
-                          }`}
-                        >
-                          {prop.description}
-                        </p>
-                      </div>
+              {/* 3 Distinct Realistic Visual Proposal Cards — ALWAYS 3 visible side-by-side on mobile & desktop */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs text-[#5C564F]">
+                  <span className="font-medium text-[#141413]">
+                    {isEn
+                      ? `3 Generated Proposals — tap any option to inspect`
+                      : `3 Propostas Geradas — toque em cada opção para comparar`}
+                  </span>
+                  <span className="font-mono text-[11px] text-[#8C7355]">
+                    {session.proposals.length}/3
+                  </span>
+                </div>
 
-                      <div className="pt-3 border-t border-current/15 flex items-center justify-between text-[11px] font-mono">
-                        <span>{prop.cutLabel}</span>
-                        {status && (
+                <div className="grid grid-cols-3 gap-2.5 md:gap-5">
+                  {session.proposals.map((prop, index) => {
+                    const selected = selectedProposal?.id === prop.id;
+                    const status = prop.feasibilityReport?.status;
+                    return (
+                      <button
+                        key={prop.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          selectSessionProposal(prop.id);
+                          setCustomTitle(prop.name);
+                          setActivePreviewTab('front');
+                        }}
+                        className={`text-left border transition-all cursor-pointer flex flex-col overflow-hidden ${
+                          selected
+                            ? 'bg-[#141413] text-[#FAF8F5] border-[#141413] ring-2 ring-[#8C7355]/50'
+                            : 'bg-white text-[#141413] border-[#E5DFD5] hover:border-[#8C7355]'
+                        }`}
+                      >
+                        {/* Realistic Garment Photograph Thumbnail directly inside each of the 3 cards */}
+                        <div className="relative aspect-[3/4] w-full bg-[#EFEAE1] overflow-hidden border-b border-current/10">
+                          {prop.previewImageUrl ? (
+                            <img
+                              src={prop.previewImageUrl}
+                              alt={prop.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center p-2">
+                              <TechnicalFlatIllustration
+                                concept={prop}
+                                view="front"
+                                targetCategory={prop.targetCategory}
+                              />
+                            </div>
+                          )}
                           <span
-                            className={`px-1.5 py-0.5 ${
-                              status === 'FEASIBLE'
-                                ? 'bg-[#1B6B4A] text-white'
-                                : status === 'NOT_FEASIBLE'
-                                  ? 'bg-[#8C2F2B] text-white'
-                                  : 'bg-[#8C7355] text-white'
+                            className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono ${
+                              selected
+                                ? 'bg-[#141413] text-[#FAF8F5]'
+                                : 'bg-white/90 text-[#141413]'
                             }`}
                           >
-                            {t.feasibilityStatuses[status]}
+                            0{index + 1}
                           </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
+                        </div>
+
+                        <div className="p-2.5 md:p-4 flex flex-col justify-between flex-1 gap-2">
+                          <div className="space-y-1">
+                            <div className="hidden md:flex items-center justify-between gap-2 text-[11px] font-mono">
+                              <span className={selected ? 'text-[#C7B8A1]' : 'text-[#8C7355]'}>
+                                {t.styles[prop.style]}
+                              </span>
+                              <span className={selected ? 'text-[#C7B8A1]' : 'text-[#5C564F]'}>
+                                ~{prop.estimatedLaborHours}h
+                              </span>
+                            </div>
+                            <h3 className="font-editorial text-xs sm:text-sm md:text-lg font-normal leading-snug line-clamp-2">
+                              {prop.name}
+                            </h3>
+                            <p
+                              className={`max-md:hidden text-xs leading-relaxed line-clamp-2 ${
+                                selected ? 'text-[#E5DFD5]' : 'text-[#5C564F]'
+                              }`}
+                            >
+                              {prop.description}
+                            </p>
+                          </div>
+
+                          <div className="pt-2 border-t border-current/15 flex flex-wrap items-center justify-between gap-1 text-[10px] md:text-[11px] font-mono">
+                            <span className="truncate max-w-full">{prop.cutLabel}</span>
+                            {status && (
+                              <span
+                                className={`hidden sm:inline-block px-1.5 py-0.5 ${
+                                  status === 'FEASIBLE'
+                                    ? 'bg-[#1B6B4A] text-white'
+                                    : status === 'NOT_FEASIBLE'
+                                      ? 'bg-[#8C2F2B] text-white'
+                                      : 'bg-[#8C7355] text-white'
+                                }`}
+                              >
+                                {t.feasibilityStatuses[status]}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Side-by-Side Comparison Matrix */}
@@ -2321,67 +2305,116 @@ export const CreationStudioView: React.FC = () => {
                   <div className="lg:col-span-5 bg-white border border-[#E5DFD5] p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F2EDE6]">
                       <div className="flex gap-1 text-xs">
-                        {(['front', 'back', 'side', 'swatches'] as const).map((tab) => (
+                        {(
+                          [
+                            ['front', isEn ? 'Realistic Photo' : 'Foto Realista'],
+                            ['back', isEn ? 'Technical Flat' : 'Desenho Técnico'],
+                            ['swatches', isEn ? 'Fabrics Used' : 'Tecidos Usados'],
+                          ] as const
+                        ).map(([tab, label]) => (
                           <button
                             key={tab}
                             type="button"
                             onClick={() => setActivePreviewTab(tab)}
-                            className={`px-2.5 py-1 cursor-pointer ${
+                            className={`px-2.5 py-1 cursor-pointer whitespace-nowrap ${
                               activePreviewTab === tab
                                 ? 'bg-[#141413] text-[#FAF8F5]'
                                 : 'text-[#5C564F] hover:text-[#141413]'
                             }`}
                           >
-                            {t.create.views[tab]}
+                            {label}
                           </button>
                         ))}
                       </div>
                       <span className="text-[10px] font-mono text-[#8C7355]">
-                        {selectedProposal.visualKind === 'ai_generated'
+                        {selectedProposal.visualKind === 'local_realistic'
                           ? isEn
-                            ? 'AI VISUAL'
-                            : 'VISUAL IA'
-                          : selectedProposal.visualKind === 'demo_example'
-                            ? isEn
-                              ? 'DEMO VISUAL'
-                              : 'VISUAL DEMO'
-                            : isEn
-                              ? 'TECHNICAL FLAT'
-                              : 'DESENHO TÉCNICO'}
+                            ? 'OFFLINE STUDIO COMPOSITE'
+                            : 'FOTO DE ESTÚDIO · OFFLINE'
+                          : isEn
+                            ? 'TECHNICAL FLAT'
+                            : 'DESENHO TÉCNICO'}
                       </span>
                     </div>
 
                     {activePreviewTab === 'swatches' ? (
                       <div className="space-y-3 py-2">
-                        {selectedProposal.fabricAllocations.map((alloc, i) => (
-                          <div
-                            key={`${alloc.garmentId}-${i}`}
-                            className="flex items-start gap-3 p-3 bg-[#FAF8F5] border border-[#E5DFD5] text-xs"
-                          >
+                        {selectedProposal.fabricAllocations.map((alloc, i) => {
+                          const srcGarment = session.sourceGarments.find(
+                            (g) => g.id === alloc.garmentId,
+                          );
+                          const realThumb = srcGarment?.tempPhotos?.[0]?.objectUrl;
+                          return (
                             <div
-                              className="w-8 h-8 border border-[#141413]/20 shrink-0"
-                              style={{ backgroundColor: alloc.colorHex }}
-                            />
-                            <div className="min-w-0">
-                              <p className="font-medium text-[#141413]">{alloc.garmentName}</p>
-                              <p className="text-[#5C564F]">{alloc.roleInDesign}</p>
-                              <p className="text-[11px] font-mono text-[#8C7355] mt-0.5">
-                                {t.fabrics[alloc.fabricType]} · ~
-                                {cm2ToM2(alloc.estimatedAreaCm2).toFixed(2)} m²
-                              </p>
+                              key={`${alloc.garmentId}-${i}`}
+                              className="flex items-start gap-3 p-3 bg-[#FAF8F5] border border-[#E5DFD5] text-xs"
+                            >
+                              {realThumb ? (
+                                <img
+                                  src={realThumb}
+                                  alt={alloc.garmentName}
+                                  referrerPolicy="no-referrer"
+                                  className="w-10 h-10 object-cover border border-[#141413]/20 shrink-0"
+                                />
+                              ) : (
+                                <div
+                                  className="w-10 h-10 border border-[#141413]/20 shrink-0"
+                                  style={{ backgroundColor: alloc.colorHex }}
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <p className="font-medium text-[#141413]">{alloc.garmentName}</p>
+                                <p className="text-[#5C564F]">{alloc.roleInDesign}</p>
+                                <p className="text-[11px] font-mono text-[#8C7355] mt-0.5">
+                                  {t.fabrics[alloc.fabricType]} · ~
+                                  {cm2ToM2(alloc.estimatedAreaCm2).toFixed(2)} m²
+                                </p>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     ) : activePreviewTab === 'front' && selectedProposal.previewImageUrl ? (
-                      <div className="space-y-2">
-                        <StudioImage
-                          src={selectedProposal.previewImageUrl}
-                          alt={selectedProposal.name}
-                          className="w-full max-h-[380px] object-cover border border-[#E5DFD5]"
-                        />
+                      <div className="space-y-3">
+                        <div className="aspect-[3/4] w-full bg-[#EFEAE1] border border-[#E5DFD5] overflow-hidden">
+                          <StudioImage
+                            src={selectedProposal.previewImageUrl}
+                            alt={selectedProposal.name}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        {/* Source Fabrics Strip showing actual uploaded photos / fabric colors draped onto this proposal */}
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {selectedProposal.fabricAllocations.map((alloc, i) => {
+                            const srcGarment = session.sourceGarments.find(
+                              (g) => g.id === alloc.garmentId,
+                            );
+                            const realThumb = srcGarment?.tempPhotos?.[0]?.objectUrl;
+                            return (
+                              <div
+                                key={`${alloc.garmentId}-strip-${i}`}
+                                className="inline-flex items-center gap-1.5 text-[11px] text-[#5C564F]"
+                              >
+                                {realThumb ? (
+                                  <img
+                                    src={realThumb}
+                                    alt={alloc.garmentName}
+                                    referrerPolicy="no-referrer"
+                                    className="w-4 h-4 object-cover border border-[#141413]/20"
+                                  />
+                                ) : (
+                                  <span
+                                    className="w-3.5 h-3.5 inline-block border border-[#141413]/20"
+                                    style={{ backgroundColor: alloc.colorHex }}
+                                  />
+                                )}
+                                <span className="truncate max-w-[140px]">{alloc.garmentName}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
                         {selectedProposal.visualSourceNote && (
-                          <p className="text-[11px] text-[#5C564F]">
+                          <p className="text-[11px] text-[#5C564F] leading-relaxed">
                             {selectedProposal.visualSourceNote}
                           </p>
                         )}
@@ -2390,34 +2423,32 @@ export const CreationStudioView: React.FC = () => {
                       <div className="space-y-2">
                         <TechnicalFlatIllustration
                           concept={selectedProposal}
-                          view={activePreviewTab}
+                          view={activePreviewTab === 'back' ? 'front' : activePreviewTab}
                           targetCategory={selectedProposal.targetCategory}
                         />
                         <p className="text-[11px] text-[#5C564F] text-center">
                           {isEn
-                            ? 'Schematic 2D flat illustration tinted with your actual source garment colors.'
-                            : 'Desenho técnico esquemático 2D com as cores reais das suas peças de origem.'}
+                            ? 'Technical 2D pattern schematic with real dimensions and seam allowance.'
+                            : 'Desenho técnico 2D do molde com dimensões reais e margem de costura.'}
                         </p>
                       </div>
                     )}
 
-                    {/* Optional Live AI Image Generation */}
-                    <div className="pt-3 border-t border-[#F2EDE6] space-y-2">
-                      <button
-                        type="button"
-                        disabled={generatingVisual}
-                        onClick={() => void handleGenerateVisual()}
-                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 border border-[#E5DFD5] bg-[#FAF8F5] text-xs text-[#141413] hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
-                      >
-                        <ImageIcon className="w-3.5 h-3.5 text-[#8C7355]" />
-                        <span>
-                          {generatingVisual ? t.common.loading : t.create.generateVisualBtn}
-                        </span>
-                      </button>
-                      {visualNotice && (
-                        <p className="text-[11px] text-[#5C564F] leading-relaxed">{visualNotice}</p>
-                      )}
-                    </div>
+                    {/* Offline Photo Export Button */}
+                    {selectedProposal.previewImageUrl && (
+                      <div className="pt-3 border-t border-[#F2EDE6]">
+                        <button
+                          type="button"
+                          onClick={handleDownloadPreview}
+                          className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 border border-[#E5DFD5] bg-[#FAF8F5] text-xs text-[#141413] hover:bg-[#F2EDE6] cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[#8C7355]" />
+                          <span>
+                            {isEn ? 'Download Studio Photo (.jpg)' : 'Guardar Foto Realista (.jpg)'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {/* Right: Honest Feasibility + Conversational Refinement + Explicit Acceptance */}
