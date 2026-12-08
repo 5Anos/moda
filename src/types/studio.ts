@@ -13,16 +13,18 @@ export type GarmentCategory =
   | 'blouse'
   | 'top'
   | 'corset'
+  | 'fabric_remnant'
   | 'other';
 
 export type TargetGarmentCategory =
   | 'dress'
   | 'skirt'
+  | 'trousers'
   | 'jacket'
   | 'coat'
-  | 'trousers'
-  | 'top'
   | 'shirt'
+  | 'blouse'
+  | 'top'
   | 'corset'
   | 'two_piece'
   | 'custom';
@@ -52,7 +54,8 @@ export type FabricType =
   | 'silk'
   | 'leather'
   | 'elastane'
-  | 'mixed';
+  | 'mixed'
+  | 'unknown';
 
 export type GarmentCondition = 'excellent' | 'good' | 'fair' | 'worn';
 
@@ -74,17 +77,31 @@ export type PhotoAngle =
   | 'seams'
   | 'pockets'
   | 'fastenings'
+  | 'damage_detail'
   | 'disassembled';
 
-export interface GarmentPhoto {
+/**
+ * TEMPORARY MEMORY-ONLY PHOTOGRAPH.
+ * Never persisted to Firestore, Firebase Storage, localStorage, or IndexedDB.
+ * Revoked via URL.revokeObjectURL on removal, session discard, acceptance, or sign-out.
+ */
+export interface TempSourcePhoto {
   id: string;
   angle: PhotoAngle;
-  url: string;
+  /** Temporary browser Object URL (blob:...) or bundled demo preview path */
+  objectUrl: string;
+  /** Compressed in-memory data URL used transiently ONLY for active Gemini API analysis */
+  transientDataUrl?: string;
+  mimeType: string;
+  sizeBytes: number;
+  widthPx?: number;
+  heightPx?: number;
   caption?: string;
-  uploadedAt: string;
+  addedAt: string;
 }
 
-export interface GarmentMeasurements {
+/** 1. Source Garment Physical Measurements (flat garment before disassembly) */
+export interface SourceGarmentMeasurements {
   lengthCm?: number;
   widthCm?: number;
   waistCm?: number;
@@ -94,6 +111,7 @@ export interface GarmentMeasurements {
   provenance: DataProvenance;
 }
 
+/** 2. Recovered Fabric Panel Measurements (usable cloth sections from disassembly) */
 export interface RecoveredPanel {
   id: string;
   garmentId: string;
@@ -116,13 +134,41 @@ export interface RecoveredPanel {
   confirmedDisassembled: boolean;
 }
 
-export interface Garment {
+/** 3. Body Measurements (session-only unless user explicitly saves to profile or accepts project) */
+export interface BodyMeasurements {
+  bustCm?: number;
+  waistCm?: number;
+  hipsCm?: number;
+  shoulderWidthCm?: number;
+  heightCm?: number;
+  armLengthCm?: number;
+  inseamCm?: number;
+  easePreference: 'close' | 'standard' | 'relaxed';
+  provenance?: DataProvenance;
+}
+
+/** 4. Final Target Garment Measurements (desired finished dimensions) */
+export interface FinalGarmentMeasurements {
+  targetLengthCm?: number;
+  targetWaistCm?: number;
+  targetBustOrChestCm?: number;
+  targetHipCm?: number;
+  targetSleeveLengthCm?: number;
+  targetInseamCm?: number;
+  targetHemWidthCm?: number;
+  fitNotes?: string;
+}
+
+/**
+ * TEMPORARY SOURCE GARMENT inside an active CreationSession.
+ * Original photos remain strictly in React memory and are stripped prior to saving any project.
+ */
+export interface SessionSourceGarment {
   id: string;
-  ownerId: string;
   name: string;
   category: GarmentCategory;
   brand?: string;
-  commercialSize: 'XS' | 'S' | 'M' | 'L' | 'XL' | 'XXL' | 'Other';
+  commercialSize: 'XS' | 'S' | 'M' | 'L' | 'XL' | 'XXL' | 'Other' | 'Unknown';
   mainColor: string;
   mainColorHex: string;
   secondaryColors: string[];
@@ -130,14 +176,17 @@ export interface Garment {
   visibleDamage: string;
   stains: string;
   existingModifications: string;
+  comments: string;
   fabricType: FabricType;
-  composition: string;
+  composition: string; // Explicitly 'Desconhecida' / 'Unknown' if not known from label
+  compositionConfirmed: boolean;
   thickness: FabricThickness;
   weightGsm?: number;
   texture: string;
   stretch: StretchLevel;
-  photos: GarmentPhoto[];
-  measurements: GarmentMeasurements;
+  /** Strictly temporary in-memory photos (NEVER persisted) */
+  tempPhotos: TempSourcePhoto[];
+  measurements: SourceGarmentMeasurements;
   aiAnalysis?: {
     silhouette: string;
     visibleConstruction: string[];
@@ -154,41 +203,60 @@ export interface Garment {
   usableCuttingAreaCm2: number;
   disassemblyConfirmed: boolean;
   provenance: DataProvenance;
-  createdAt: string;
-  updatedAt: string;
+  isDemoSample?: boolean;
 }
 
-export interface MaterialInventoryItem {
+/**
+ * SANITIZED SOURCE MATERIAL SUMMARY stored inside an accepted DesignProject.
+ * Guaranteed to contain ZERO original source garment photographs or base64 image data.
+ */
+export interface SourceMaterialSummary {
   id: string;
-  ownerId: string;
-  garmentId: string;
-  garmentName: string;
-  panelId: string;
-  panelName: string;
-  material: FabricType;
-  color: string;
-  colorHex: string;
-  lengthCm: number;
-  widthCm: number;
-  grainDirection: 'vertical' | 'horizontal' | 'bias' | 'knit_course';
+  name: string;
+  category: GarmentCategory;
+  commercialSize: SessionSourceGarment['commercialSize'];
+  mainColor: string;
+  mainColorHex: string;
+  fabricType: FabricType;
+  composition: string;
+  compositionConfirmed: boolean;
+  thickness: FabricThickness;
+  weightGsm?: number;
   stretch: StretchLevel;
-  totalAreaCm2: number;
-  reservedAreaCm2: number;
-  consumedAreaCm2: number;
-  remainingAreaCm2: number;
-  associatedProjectIds: string[];
+  condition: GarmentCondition;
+  visibleDamage: string;
+  measurements: SourceGarmentMeasurements;
+  recoveredPanels: RecoveredPanel[];
+  originalAreaCm2: number;
+  estimatedRecoverableAreaCm2: number;
+  confirmedRecoveredAreaCm2: number;
+  usableCuttingAreaCm2: number;
+  disassemblyConfirmed: boolean;
   provenance: DataProvenance;
-  updatedAt: string;
+}
+
+export interface TargetCutOption {
+  id: string;
+  category: TargetGarmentCategory;
+  labelPt: string;
+  labelEn: string;
+  descriptionPt: string;
+  descriptionEn: string;
+  recommendedEase: 'close' | 'standard' | 'relaxed';
 }
 
 export interface DesignBrief {
   selectedGarmentIds: string[];
   targetCategory: TargetGarmentCategory;
+  /** Dynamic category-specific cut ID or 'ai_recommend' */
+  targetCutId: string;
+  targetCutLabel: string;
   styles: FashionStyle[];
   preferredColors: string;
   silhouette: string;
   length: 'mini' | 'midi' | 'maxi' | 'cropped' | 'standard';
   neckline: string;
+  collar: string;
   sleeveType: string;
   waistline: string;
   fit: 'fitted' | 'tailored' | 'relaxed' | 'structured' | 'asymmetrical';
@@ -196,17 +264,28 @@ export interface DesignBrief {
   textureCombinations: string;
   complexity: 'simple' | 'intermediate' | 'couture';
   dreamDescription: string;
+  additionalInstructions: string;
 }
 
+/**
+ * Honest technical maturity / feasibility statuses.
+ * Never overclaims production readiness from commercial sizes or rectangular approximations alone.
+ */
 export type ValidationStage =
-  | 'creative_inspiration'
+  | 'creative_concept'
   | 'preliminary_technical'
+  | 'measurements_required'
   | 'technically_evaluated'
+  | 'feasible_with_additional_materials'
+  | 'not_feasible'
+  | 'requires_atelier_validation'
   | 'production_ready';
 
 export type FeasibilityStatus =
   | 'FEASIBLE'
   | 'FEASIBLE_WITH_ADDITIONAL_MATERIALS'
+  | 'MEASUREMENTS_REQUIRED'
+  | 'REQUIRES_ATELIER_VALIDATION'
   | 'NOT_FEASIBLE';
 
 export interface PatternPiece {
@@ -257,6 +336,8 @@ export interface PanelCuttingLayout {
   colorHex: string;
   panelWidthCm: number;
   panelHeightCm: number;
+  effectiveWidthCm: number;
+  effectiveHeightCm: number;
   grainDirection: string;
   placements: CuttingPlacement[];
   usedAreaCm2: number;
@@ -275,7 +356,13 @@ export interface UnplacedPiece {
 
 export interface FeasibilityReport {
   status: FeasibilityStatus;
+  validationStage: ValidationStage;
+  geometryApproximation: 'rectangular_preliminary';
+  allPanelsPhysicallyMeasured: boolean;
+  geometryChecksPassed: boolean;
+  atelierValidated: boolean;
   summary: string;
+  missingMeasurements: string[];
   totalRequiredAreaCm2: number;
   totalAvailableAreaCm2: number;
   totalAllocatedAreaCm2: number;
@@ -292,10 +379,15 @@ export interface FeasibilityReport {
   calculatedAt: string;
 }
 
+export type ProposalVisualKind = 'ai_generated' | 'demo_example' | 'schematic_flat';
+
 export interface FashionConcept {
   id: string;
   name: string;
   description: string;
+  targetCategory: TargetGarmentCategory;
+  cutId: string;
+  cutLabel: string;
   style: FashionStyle;
   silhouette: string;
   validationStage: ValidationStage;
@@ -309,21 +401,36 @@ export interface FashionConcept {
   assemblyNotes: string;
   estimatedLaborHours: number;
   complexity: 'simple' | 'intermediate' | 'couture';
+  /** Transient generated visual or demo visual; only saved if user explicitly consents upon acceptance */
   previewImageUrl?: string;
+  visualKind: ProposalVisualKind;
+  visualSourceNote?: string;
   paletteHexes: string[];
   refinementHistory: string[];
   feasibilityReport?: FeasibilityReport;
+  isDemoConcept?: boolean;
 }
 
-export interface BodyMeasurements {
-  bustCm: number;
-  waistCm: number;
-  hipsCm: number;
-  shoulderWidthCm: number;
-  heightCm: number;
-  armLengthCm: number;
-  inseamCm: number;
-  easePreference: 'close' | 'standard' | 'relaxed';
+export type CreationStep = 'sources' | 'measurements' | 'design_brief' | 'proposals';
+
+/**
+ * TEMPORARY IN-MEMORY CREATION SESSION.
+ * Holds source garments, temporary photos, measurements, brief, and 3 proposals
+ * ONLY until the user explicitly accepts and saves a DesignProject or discards the session.
+ */
+export interface CreationSession {
+  sessionId: string;
+  step: CreationStep;
+  sourceGarments: SessionSourceGarment[];
+  bodyMeasurements: BodyMeasurements;
+  saveBodyToProfile: boolean;
+  finalGarmentMeasurements: FinalGarmentMeasurements;
+  brief: DesignBrief;
+  proposals: FashionConcept[];
+  selectedProposalId: string | null;
+  generationMode: 'live_ai' | 'demo_example' | null;
+  hasUnsavedChanges: boolean;
+  startedAt: string;
 }
 
 export interface CostAssumptions {
@@ -367,13 +474,24 @@ export interface SustainabilityMetrics {
   isConfirmedMeasurement: boolean;
 }
 
+/**
+ * PERSISTENT ACCEPTED DESIGN PROJECT.
+ * Saved ONLY when the user explicitly accepts a generated design.
+ * Never contains original source garment photographs.
+ */
 export interface DesignProject {
   id: string;
   ownerId: string;
   title: string;
   brief: DesignBrief;
+  /** Sanitized metadata summaries of source garments (zero source photos) */
+  sourceMaterials: SourceMaterialSummary[];
+  /** Accepted concept + optional alternatives from the session (stripped of unapproved data URLs) */
   concepts: FashionConcept[];
   selectedConceptId: string;
+  /** Optional generated visual URL saved to Firebase Storage ONLY with explicit customer consent */
+  acceptedVisualUrl?: string;
+  acceptedVisualSavedWithConsent: boolean;
   validationStage: ValidationStage;
   feasibilityReport?: FeasibilityReport;
   costEstimateDiy?: CostBreakdown;
@@ -381,10 +499,11 @@ export interface DesignProject {
   costAssumptions: CostAssumptions;
   sustainability: SustainabilityMetrics;
   bodyMeasurements?: BodyMeasurements;
-  materialsReserved: boolean;
-  materialsConsumed: boolean;
+  finalGarmentMeasurements?: FinalGarmentMeasurements;
+  atelierValidated: boolean;
   isFavorite: boolean;
-  status: 'draft' | 'evaluated' | 'quotation_requested' | 'in_production' | 'completed';
+  isDemoProject?: boolean;
+  status: 'accepted' | 'evaluated' | 'quotation_requested' | 'in_production' | 'completed';
   createdAt: string;
   updatedAt: string;
 }
@@ -396,10 +515,10 @@ export interface PartnerAtelier {
   specialties: string[];
   hourlyRateEur: number;
   leadTimeDays: number;
-  rating: number;
-  completedProjects: number;
   bioPt: string;
   bioEn: string;
+  /** Explicitly separates demonstration placeholder entries from real onboarded partners */
+  isDemoExample: boolean;
   verified: boolean;
 }
 
@@ -412,9 +531,10 @@ export interface Quotation {
   atelierName: string;
   requestedAt: string;
   estimatedTotalEur: number;
-  quotedTotalEur: number;
+  quotedTotalEur: number | null;
   leadTimeDays: number;
-  status: 'requested' | 'quoted' | 'approved' | 'declined';
+  status: 'requested' | 'awaiting_atelier_response' | 'quoted' | 'approved' | 'declined';
+  isDemoSimulation?: boolean;
   notes: string;
   updatedAt: string;
 }
@@ -438,6 +558,7 @@ export interface Order {
     | 'quality_check'
     | 'shipped'
     | 'delivered';
+  isDemoSimulation?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -465,7 +586,7 @@ export interface SubscriptionPlan {
   name: string;
   audiencePt: string;
   audienceEn: string;
-  monthlyPriceEur: number | null; // null = configurable by admin
+  monthlyPriceEur: number | null;
   aiCreditsIncluded: number;
   featuresPt: string[];
   featuresEn: string[];
@@ -481,6 +602,7 @@ export interface PlatformConfig {
   defaultDeliveryEur: number;
   paymentGatewayConfigured: boolean;
   paymentProviderName: string;
+  partnerNetworkConfigured: boolean;
   updatedAt: string;
 }
 
@@ -495,22 +617,25 @@ export interface UserProfile {
   planId: string;
   gdprConsent: boolean;
   gdprConsentAt?: string;
-  bodyMeasurements: BodyMeasurements;
+  /** Explicit consent required before sending temporary photos to Google Gemini for analysis */
+  aiProcessingConsent: boolean;
+  aiProcessingConsentAt?: string;
+  bodyMeasurements?: BodyMeasurements;
   createdAt: string;
   updatedAt: string;
 }
 
+/**
+ * Streamlined session-based creation studio navigation.
+ * Removes permanent digital wardrobe & material inventory sections.
+ */
 export type StudioSection =
   | 'dashboard'
-  | 'wardrobe'
-  | 'add_garment'
-  | 'materials'
-  | 'designer'
+  | 'create'
   | 'creations'
   | 'patterns'
   | 'cost_estimator'
-  | 'atelier'
-  | 'orders'
+  | 'orders_quotes'
   | 'account'
   | 'settings'
   | 'admin';

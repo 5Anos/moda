@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private user profile, body measurements, GDPR consents, and credit summary.",
+      "description": "Private user profile, optional saved body measurements, explicit GDPR & AI processing consents, and credit summary.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -14,76 +14,41 @@
         "aiCredits": { "type": "number" },
         "planId": { "type": "string", "maxLength": 64 },
         "gdprConsent": { "type": "boolean" },
+        "aiProcessingConsent": { "type": "boolean" },
         "bodyMeasurements": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email", "displayName", "preferredLanguage", "role", "aiCredits", "planId", "gdprConsent", "createdAt", "updatedAt"]
-    },
-    "Garment": {
-      "title": "Garment",
-      "description": "Existing wardrobe garment with multi-panel textile recovery breakdown and measurements.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "maxLength": 160 },
-        "category": { "type": "string", "maxLength": 40 },
-        "commercialSize": { "type": "string", "maxLength": 16 },
-        "mainColor": { "type": "string", "maxLength": 60 },
-        "mainColorHex": { "type": "string", "maxLength": 16 },
-        "condition": { "type": "string", "enum": ["excellent", "good", "fair", "worn"] },
-        "fabricType": { "type": "string", "maxLength": 40 },
-        "composition": { "type": "string", "maxLength": 200 },
-        "thickness": { "type": "string", "enum": ["light", "medium", "heavy"] },
-        "stretch": { "type": "string", "enum": ["none", "low", "medium", "high"] },
-        "originalAreaCm2": { "type": "number" },
-        "estimatedRecoverableAreaCm2": { "type": "number" },
-        "confirmedRecoveredAreaCm2": { "type": "number" },
-        "usableCuttingAreaCm2": { "type": "number" },
-        "disassemblyConfirmed": { "type": "boolean" },
-        "provenance": { "type": "string", "maxLength": 40 },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["id", "ownerId", "name", "category", "fabricType", "condition", "disassemblyConfirmed", "createdAt", "updatedAt"]
-    },
-    "MaterialInventoryItem": {
-      "title": "MaterialInventoryItem",
-      "description": "Confirmed recovered fabric panel tracked in the user's Material Library.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "garmentId": { "type": "string", "maxLength": 128 },
-        "garmentName": { "type": "string", "maxLength": 160 },
-        "panelId": { "type": "string", "maxLength": 128 },
-        "panelName": { "type": "string", "maxLength": 160 },
-        "material": { "type": "string", "maxLength": 40 },
-        "color": { "type": "string", "maxLength": 60 },
-        "colorHex": { "type": "string", "maxLength": 16 },
-        "totalAreaCm2": { "type": "number" },
-        "reservedAreaCm2": { "type": "number" },
-        "consumedAreaCm2": { "type": "number" },
-        "remainingAreaCm2": { "type": "number" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["id", "ownerId", "garmentId", "panelId", "panelName", "material", "totalAreaCm2", "reservedAreaCm2", "consumedAreaCm2", "remainingAreaCm2", "updatedAt"]
+      "required": ["uid", "email", "displayName", "preferredLanguage", "role", "aiCredits", "planId", "gdprConsent", "aiProcessingConsent", "createdAt", "updatedAt"]
     },
     "DesignProject": {
       "title": "DesignProject",
-      "description": "Upcycling design project with brief, AI concepts, feasibility report, cost estimates, and sustainability data.",
+      "description": "Explicitly accepted circular design project. Never contains original source garment photographs.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "maxLength": 180 },
         "selectedConceptId": { "type": "string", "maxLength": 128 },
-        "validationStage": { "type": "string", "enum": ["creative_inspiration", "preliminary_technical", "technically_evaluated", "production_ready"] },
-        "materialsReserved": { "type": "boolean" },
-        "materialsConsumed": { "type": "boolean" },
+        "acceptedVisualUrl": { "type": "string", "maxLength": 1200 },
+        "acceptedVisualSavedWithConsent": { "type": "boolean" },
+        "validationStage": {
+          "type": "string",
+          "enum": [
+            "creative_concept",
+            "preliminary_technical",
+            "measurements_required",
+            "technically_evaluated",
+            "feasible_with_additional_materials",
+            "not_feasible",
+            "requires_atelier_validation",
+            "production_ready"
+          ]
+        },
+        "atelierValidated": { "type": "boolean" },
         "isFavorite": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["draft", "evaluated", "quotation_requested", "in_production", "completed"] },
+        "isDemoProject": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["accepted", "evaluated", "quotation_requested", "in_production", "completed"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -91,7 +56,7 @@
     },
     "Quotation": {
       "title": "Quotation",
-      "description": "Professional atelier quotation request tied to a user's validated design project.",
+      "description": "Atelier quotation request tied to an accepted design project.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -101,18 +66,18 @@
         "atelierId": { "type": "string", "maxLength": 128 },
         "atelierName": { "type": "string", "maxLength": 160 },
         "estimatedTotalEur": { "type": "number" },
-        "quotedTotalEur": { "type": "number" },
+        "quotedTotalEur": { "type": ["number", "null"] },
         "leadTimeDays": { "type": "number" },
-        "status": { "type": "string", "enum": ["requested", "quoted", "approved", "declined"] },
+        "status": { "type": "string", "enum": ["requested", "awaiting_atelier_response", "quoted", "approved", "declined"] },
         "notes": { "type": "string", "maxLength": 1000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "ownerId", "projectId", "atelierId", "atelierName", "estimatedTotalEur", "quotedTotalEur", "status", "createdAt", "updatedAt"]
+      "required": ["id", "ownerId", "projectId", "atelierId", "atelierName", "estimatedTotalEur", "status", "createdAt", "updatedAt"]
     },
     "Order": {
       "title": "Order",
-      "description": "Tailoring production order derived from an approved quotation.",
+      "description": "Production order derived from an approved quotation.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -132,7 +97,7 @@
     },
     "NotificationItem": {
       "title": "NotificationItem",
-      "description": "User-scoped notification message.",
+      "description": "User-scoped workflow notification.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -147,7 +112,7 @@
     },
     "PlatformConfig": {
       "title": "PlatformConfig",
-      "description": "Admin-managed commercial pricing defaults, VAT, commissions, and payment gateway status.",
+      "description": "Admin-managed commercial defaults, VAT, commissions, and partner/payment configuration status.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 64 },
@@ -158,6 +123,7 @@
         "defaultDeliveryEur": { "type": "number" },
         "paymentGatewayConfigured": { "type": "boolean" },
         "paymentProviderName": { "type": "string", "maxLength": 100 },
+        "partnerNetworkConfigured": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "brandName", "defaultHourlyRateEur", "defaultVatPercent", "defaultPlatformFeePercent", "updatedAt"]
@@ -166,27 +132,19 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user account profiles (strictly owner-only or admin access for PII protection)."
-    },
-    "/garments/{garmentId}": {
-      "schema": { "$ref": "#/entities/Garment" },
-      "description": "User-owned digital wardrobe garments and recovered panel specifications."
-    },
-    "/materialInventory/{itemId}": {
-      "schema": { "$ref": "#/entities/MaterialInventoryItem" },
-      "description": "Confirmed recovered fabric inventory panels tracked per user."
+      "description": "Private user account profiles (strictly owner-only or admin access; role/aiCredits/planId protected against client self-modification)."
     },
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/DesignProject" },
-      "description": "Saved AI fashion upcycling design projects, feasibility reports, and cost estimates."
+      "description": "Accepted circular fashion design projects (stripped of all original source photographs)."
     },
     "/quotations/{quotationId}": {
       "schema": { "$ref": "#/entities/Quotation" },
-      "description": "Atelier quotation requests and offers."
+      "description": "Atelier quotation requests tied to accepted projects."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer production orders tracked with partner ateliers."
+      "description": "Customer production orders derived from approved quotations."
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/NotificationItem" },
@@ -198,7 +156,7 @@
     },
     "/admins/{adminUid}": {
       "schema": "AdminRegistry",
-      "description": "Trusted administrator UID registry managed out-of-band or by bootstrapped super-admin."
+      "description": "Trusted administrator UID registry."
     }
   }
 }

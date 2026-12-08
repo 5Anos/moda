@@ -9,6 +9,7 @@ import type {
   RecoveredPanel,
   StretchLevel,
   UnplacedPiece,
+  ValidationStage,
 } from '../types/studio';
 import { STANDARD_SEAM_ALLOWANCE_CM } from './textileRecovery';
 
@@ -26,19 +27,52 @@ const STRETCH_RANK: Record<StretchLevel, number> = {
   high: 3,
 };
 
-/**
- * Compatible fabric pairings when exact source garment panel is full
- */
 function isMaterialCompatible(panelMaterial: FabricType, requiredMaterial: FabricType): boolean {
   if (panelMaterial === requiredMaterial) return true;
-  if (requiredMaterial === 'mixed') return true;
+  if (requiredMaterial === 'mixed' || requiredMaterial === 'unknown') return true;
   return false;
 }
 
 /**
- * Real 2D shelf-based guillotine bin packing on a single recovered fabric panel.
+ * Independent geometric invariant validator:
+ * Verifies ZERO pairwise rectangle overlap and strict boundary containment within panel edges.
+ */
+export function verifyPanelLayoutGeometry(layout: PanelCuttingLayout): {
+  valid: boolean;
+  violations: string[];
+} {
+  const violations: string[] = [];
+  const eps = 0.05;
+
+  for (let i = 0; i < layout.placements.length; i++) {
+    const a = layout.placements[i];
+    if (a.widthCm <= 0 || a.heightCm <= 0) {
+      violations.push(`Placement ${a.pieceName} has non-positive dimensions.`);
+    }
+    if (a.xCm < -eps || a.yCm < -eps) {
+      violations.push(`Placement ${a.pieceName} starts outside panel origin.`);
+    }
+    if (a.xCm + a.widthCm > layout.panelWidthCm + eps || a.yCm + a.heightCm > layout.panelHeightCm + eps) {
+      violations.push(`Placement ${a.pieceName} overflows panel bounds (${layout.panelWidthCm}×${layout.panelHeightCm} cm).`);
+    }
+
+    for (let j = i + 1; j < layout.placements.length; j++) {
+      const b = layout.placements[j];
+      const overlapsX = a.xCm + eps < b.xCm + b.widthCm && b.xCm + eps < a.xCm + a.widthCm;
+      const overlapsY = a.yCm + eps < b.yCm + b.heightCm && b.yCm + eps < a.yCm + a.heightCm;
+      if (overlapsX && overlapsY) {
+        violations.push(`Overlap detected between ${a.pieceName} and ${b.pieceName} on panel ${layout.panelName}.`);
+      }
+    }
+  }
+
+  return { valid: violations.length === 0, violations };
+}
+
+/**
+ * Real 2D guillotine bin packing on a single recovered fabric panel.
  * Respects panel usable dimensions (deducting seam edge margin & damage zone),
- * pattern seam allowances, and grain-line orientation locks.
+ * pattern seam allowances, grain-line orientation locks, and stretch requirements.
  */
 function packPiecesIntoPanel(
   panel: RecoveredPanel,
@@ -55,13 +89,11 @@ function packPiecesIntoPanel(
   effectivePanelWidth: number;
   effectivePanelHeight: number;
 } {
-  // Usable rectangular cutting zone after outer edge allowance and damage deduction
   const edgeMargin = STANDARD_SEAM_ALLOWANCE_CM;
   const damageFactor = Math.sqrt(Math.max(0.1, 1 - panel.damagePercent / 100));
   const effectivePanelWidth = Math.max(0, Math.floor((panel.widthCm - edgeMargin * 2) * damageFactor));
   const effectivePanelHeight = Math.max(0, Math.floor((panel.lengthCm - edgeMargin * 2) * damageFactor));
 
-  // Free rectangles (guillotine free list)
   let freeRects: Rect[] =
     effectivePanelWidth > 0 && effectivePanelHeight > 0
       ? [{ x: 0, y: 0, w: effectivePanelWidth, h: effectivePanelHeight }]
@@ -71,19 +103,29 @@ function packPiecesIntoPanel(
   const remainingPieces: typeof piecesToPlace = [];
   let usedAreaCm2 = 0;
 
-  // Sort largest area first for tighter nesting
   const sorted = [...piecesToPlace].sort(
     (a, b) => b.effectiveW * b.effectiveH - a.effectiveW * a.effectiveH,
   );
 
   for (const item of sorted) {
+    // Reject placement if piece requires higher stretch than this panel provides
+    if (
+      item.piece.stretchRequired !== 'none' &&
+      STRETCH_RANK[panel.stretch] < STRETCH_RANK[item.piece.stretchRequired]
+    ) {
+      remainingPieces.push(item);
+      continue;
+    }
+
+    // Do not allow 90-degree rotation if grainLocked OR panel is knit_course with directional stretch
+    const allowRotation = !item.piece.grainLocked && panel.grainDirection !== 'knit_course';
+
     let bestRectIdx = -1;
     let bestRotated = false;
     let bestWaste = Infinity;
 
     for (let i = 0; i < freeRects.length; i++) {
       const r = freeRects[i];
-      // Try unrotated (respecting grain)
       if (item.effectiveW <= r.w && item.effectiveH <= r.h) {
         const waste = r.w * r.h - item.effectiveW * item.effectiveH;
         if (waste < bestWaste) {
@@ -92,8 +134,7 @@ function packPiecesIntoPanel(
           bestRotated = false;
         }
       }
-      // Try rotated 90 deg ONLY when piece is NOT grain-locked
-      if (!item.piece.grainLocked && item.effectiveH <= r.w && item.effectiveW <= r.h) {
+      if (allowRotation && item.effectiveH <= r.w && item.effectiveW <= r.h) {
         const waste = r.w * r.h - item.effectiveW * item.effectiveH;
         if (waste < bestWaste) {
           bestWaste = waste;
@@ -129,7 +170,6 @@ function packPiecesIntoPanel(
 
     usedAreaCm2 += Math.round(placedW * placedH);
 
-    // Split remaining space (guillotine split along longer remaining axis)
     freeRects.splice(bestRectIdx, 1);
     const rightW = chosen.w - placedW;
     const bottomH = chosen.h - placedH;
@@ -148,7 +188,6 @@ function packPiecesIntoPanel(
       freeRects.push({ x: chosen.x, y: chosen.y + placedH, w: placedW, h: bottomH });
     }
 
-    // Filter tiny slivers (< 4cm)
     freeRects = freeRects.filter((fr) => fr.w >= 4 && fr.h >= 4);
   }
 
@@ -162,20 +201,25 @@ function packPiecesIntoPanel(
 }
 
 /**
- * Smart Fabric Optimizer + Garment Feasibility Report Engine.
- * Performs actual geometric 2D packing across all available recovered panels,
- * checks stretch/material compatibility, and produces an honest feasibility assessment.
+ * Smart Fabric Optimizer + Honest Technical Feasibility Engine.
+ * - Uses 2D bounding-box rectangular approximation and explicitly labels it as 'rectangular_preliminary'.
+ * - Validates zero overlap, panel boundary containment, grain locks, stretch, and material compatibility.
+ * - NEVER declares 'production_ready' without physically measured panels + zero unplaced pieces +
+ *   zero compatibility issues + explicit atelier validation.
+ * - Returns 'MEASUREMENTS_REQUIRED' / 'measurements_required' when active panels lack physical measurements.
  */
 export function runSmartFabricOptimization(params: {
   patternPieces: PatternPiece[];
   availablePanels: RecoveredPanel[];
   additionalMaterials?: string[];
+  atelierValidated?: boolean;
   language?: Language;
 }): FeasibilityReport {
   const isEn = params.language === 'en';
-  const usablePanels = params.availablePanels.filter((p) => p.usability !== 'unusable' && p.usableAreaCm2 > 0);
+  const usablePanels = params.availablePanels.filter(
+    (p) => p.usability !== 'unusable' && p.usableAreaCm2 > 0,
+  );
 
-  // Expand pattern pieces by quantity (including seam allowances on all 4 sides)
   const expandedPieces: Array<{
     piece: PatternPiece;
     instanceIndex: number;
@@ -199,12 +243,12 @@ export function runSmartFabricOptimization(params: {
   );
   const totalAvailableAreaCm2 = usablePanels.reduce((sum, p) => sum + p.usableAreaCm2, 0);
 
-  // Check stretch/material compatibility
   const materialCompatibilityIssues: string[] = [];
   for (const piece of params.patternPieces) {
     const matchingPanels = usablePanels.filter(
       (p) =>
-        (p.garmentId === piece.sourceGarmentId || isMaterialCompatible(p.material, piece.requiredMaterial)),
+        p.garmentId === piece.sourceGarmentId ||
+        isMaterialCompatible(p.material, piece.requiredMaterial),
     );
     if (matchingPanels.length === 0) {
       materialCompatibilityIssues.push(
@@ -224,16 +268,13 @@ export function runSmartFabricOptimization(params: {
     }
   }
 
-  // Group and pack pieces into panels, preferring their assigned sourceGarmentId first, then compatible material
   let unallocated = [...expandedPieces];
   const panelLayouts: PanelCuttingLayout[] = [];
   let totalAllocatedAreaCm2 = 0;
 
-  // Sort largest usable panels first
   const orderedPanels = [...usablePanels].sort((a, b) => b.usableAreaCm2 - a.usableAreaCm2);
 
   for (const panel of orderedPanels) {
-    // Select pieces matching this panel's source garment or compatible material
     const candidates = unallocated.filter(
       (item) =>
         item.piece.sourceGarmentId === panel.garmentId ||
@@ -241,6 +282,8 @@ export function runSmartFabricOptimization(params: {
     );
 
     if (candidates.length === 0) {
+      const edgeMargin = STANDARD_SEAM_ALLOWANCE_CM;
+      const damageFactor = Math.sqrt(Math.max(0.1, 1 - panel.damagePercent / 100));
       panelLayouts.push({
         panelId: panel.id,
         panelName: panel.name,
@@ -249,6 +292,8 @@ export function runSmartFabricOptimization(params: {
         colorHex: panel.colorHex,
         panelWidthCm: panel.widthCm,
         panelHeightCm: panel.lengthCm,
+        effectiveWidthCm: Math.max(0, Math.floor((panel.widthCm - edgeMargin * 2) * damageFactor)),
+        effectiveHeightCm: Math.max(0, Math.floor((panel.lengthCm - edgeMargin * 2) * damageFactor)),
         grainDirection: panel.grainDirection,
         placements: [],
         usedAreaCm2: 0,
@@ -258,7 +303,6 @@ export function runSmartFabricOptimization(params: {
       continue;
     }
 
-    // Prioritize pieces explicitly assigned to this garment
     candidates.sort((a, b) => {
       const aMatch = a.piece.sourceGarmentId === panel.garmentId ? 1 : 0;
       const bMatch = b.piece.sourceGarmentId === panel.garmentId ? 1 : 0;
@@ -289,6 +333,8 @@ export function runSmartFabricOptimization(params: {
       colorHex: panel.colorHex,
       panelWidthCm: panel.widthCm,
       panelHeightCm: panel.lengthCm,
+      effectiveWidthCm: packed.effectivePanelWidth,
+      effectiveHeightCm: packed.effectivePanelHeight,
       grainDirection: panel.grainDirection,
       placements: packed.placements,
       usedAreaCm2: packed.usedAreaCm2,
@@ -297,6 +343,18 @@ export function runSmartFabricOptimization(params: {
     });
   }
 
+  // Independent geometric assertion across every active panel layout
+  const geometryViolations: string[] = [];
+  for (const layout of panelLayouts) {
+    if (layout.placements.length > 0) {
+      const check = verifyPanelLayoutGeometry(layout);
+      if (!check.valid) {
+        geometryViolations.push(...check.violations);
+      }
+    }
+  }
+  const geometryChecksPassed = geometryViolations.length === 0;
+
   const unplacedPieces: UnplacedPiece[] = unallocated.map((u) => ({
     pieceId: u.piece.id,
     pieceName: `${u.piece.name} (#${u.instanceIndex})`,
@@ -304,30 +362,61 @@ export function runSmartFabricOptimization(params: {
     requiredHeightCm: u.effectiveH,
     requiredMaterial: u.piece.requiredMaterial,
     reason: isEn
-      ? `Exceeds remaining usable dimensions (${u.effectiveW} × ${u.effectiveH} cm with seam allowance) in available ${u.piece.requiredMaterial} panels.`
-      : `Excede as dimensões úteis disponíveis (${u.effectiveW} × ${u.effectiveH} cm com margem de costura) nos painéis de ${u.piece.requiredMaterial}.`,
+      ? `Exceeds remaining usable dimensions (${u.effectiveW} × ${u.effectiveH} cm with seam allowance) or stretch/grain constraints in available ${u.piece.requiredMaterial} panels.`
+      : `Excede as dimensões úteis disponíveis (${u.effectiveW} × ${u.effectiveH} cm com margem de costura) ou restrições de fio/elasticidade nos painéis de ${u.piece.requiredMaterial}.`,
   }));
 
   const unplacedRatio =
     expandedPieces.length > 0 ? unplacedPieces.length / expandedPieces.length : 1;
 
-  const hasUnconfirmedPanels = usablePanels.some(
-    (p) => p.provenance === 'ai_estimated' || p.provenance === 'visually_detected',
+  // Check physical measurement status specifically on panels used (or all usable panels if none placed)
+  const usedPanelIds = new Set(
+    panelLayouts.filter((l) => l.placements.length > 0).map((l) => l.panelId),
+  );
+  const relevantPanels =
+    usedPanelIds.size > 0
+      ? usablePanels.filter((p) => usedPanelIds.has(p.id))
+      : usablePanels;
+
+  const unmeasuredPanels = relevantPanels.filter((p) => p.provenance !== 'physically_measured');
+  const allPanelsPhysicallyMeasured =
+    relevantPanels.length > 0 && unmeasuredPanels.length === 0;
+
+  const missingMeasurements = unmeasuredPanels.map((p) =>
+    isEn
+      ? `Physical panel dimensions (L × W cm) for "${p.name}" (${p.garmentName})`
+      : `Dimensões físicas (C × L cm) do painel "${p.name}" (${p.garmentName})`,
   );
 
-  // Determine strict feasibility status
+  const atelierValidated = Boolean(params.atelierValidated);
+
+  // Strict, honest feasibility & validation stage classification
   let status: FeasibilityStatus;
-  if (expandedPieces.length === 0 || usablePanels.length === 0) {
+  let validationStage: ValidationStage;
+
+  if (expandedPieces.length === 0 || usablePanels.length === 0 || !geometryChecksPassed) {
     status = 'NOT_FEASIBLE';
-  } else if (unplacedPieces.length === 0 && (params.additionalMaterials?.length ?? 0) <= 3) {
-    status = 'FEASIBLE';
-  } else if (unplacedRatio <= 0.35) {
+    validationStage = 'not_feasible';
+  } else if (unplacedRatio > 0.35 || materialCompatibilityIssues.length > 0 && unplacedPieces.length > 0) {
+    status = 'NOT_FEASIBLE';
+    validationStage = 'not_feasible';
+  } else if (!allPanelsPhysicallyMeasured) {
+    status = 'MEASUREMENTS_REQUIRED';
+    validationStage = 'measurements_required';
+  } else if (unplacedPieces.length > 0) {
     status = 'FEASIBLE_WITH_ADDITIONAL_MATERIALS';
+    validationStage = 'feasible_with_additional_materials';
+  } else if (materialCompatibilityIssues.length > 0) {
+    status = 'REQUIRES_ATELIER_VALIDATION';
+    validationStage = 'requires_atelier_validation';
+  } else if (atelierValidated) {
+    status = 'FEASIBLE';
+    validationStage = 'production_ready';
   } else {
-    status = 'NOT_FEASIBLE';
+    status = 'FEASIBLE';
+    validationStage = 'technically_evaluated';
   }
 
-  // Used panels total gross area for realistic cutting loss reporting
   const activePanels = panelLayouts.filter((l) => l.placements.length > 0);
   const activePanelsGrossArea = activePanels.reduce((s, l) => s + l.panelAreaCm2, 0);
   const cuttingLossAreaCm2 = Math.max(0, activePanelsGrossArea - totalAllocatedAreaCm2);
@@ -337,12 +426,19 @@ export function runSmartFabricOptimization(params: {
       ? Math.min(100, Math.round((totalAllocatedAreaCm2 / activePanelsGrossArea) * 100))
       : 0;
 
-  const technicalLimitations: string[] = [...materialCompatibilityIssues];
-  if (hasUnconfirmedPanels) {
+  const technicalLimitations: string[] = [
+    isEn
+      ? 'Preliminary 2D rectangular bounding-box nesting: curved armholes, darts, and irregular panel edges require physical pattern drafting before final cutting.'
+      : 'Aninhamento 2D preliminar por caixas retangulares: cavas curvas, pinças e bordas irregulares exigem modelagem física antes do corte definitivo.',
+    ...materialCompatibilityIssues,
+    ...geometryViolations,
+  ];
+
+  if (!allPanelsPhysicallyMeasured) {
     technicalLimitations.push(
       isEn
-        ? 'Some panel dimensions are still AI-estimated. Physically measure disassembled panels before final cutting.'
-        : 'Algumas dimensões de painéis são ainda estimativas de IA. Meça fisicamente os painéis desmontados antes do corte final.',
+        ? `${unmeasuredPanels.length} panel(s) rely on commercial size or AI estimates. Physically measure each recovered panel in centimeters before declaring technical feasibility.`
+        : `${unmeasuredPanels.length} painel(éis) dependem de tamanho comercial ou estimativa IA. Meça fisicamente cada painel recuperado em centímetros antes de validar a confeção.`,
     );
   }
   if (unplacedPieces.length > 0) {
@@ -354,22 +450,29 @@ export function runSmartFabricOptimization(params: {
   }
 
   const recommendedModifications: string[] = [];
+  if (!allPanelsPhysicallyMeasured) {
+    recommendedModifications.push(
+      isEn
+        ? 'Measure the actual length and width of each usable panel after unpicking seams and update the panel table.'
+        : 'Meça o comprimento e a largura reais de cada painel útil após desmanchar as costuras e atualize a tabela de painéis.',
+    );
+  }
   if (unplacedPieces.length > 0) {
     recommendedModifications.push(
       isEn
         ? 'Split wide skirt or bodice panels into vertical princess-seam sub-panels so they fit narrower trouser/jeans legs.'
-        : 'Divida os painéis largos da saia ou corpete em recortes princesa verticais para encaixarem nas pernas das calças.',
+        : 'Divida painéis largos em recortes princesa verticais para encaixarem em painéis mais estreitos.',
     );
     recommendedModifications.push(
       isEn
-        ? 'Shorten garment hem by 8–12 cm or add a contrasting panel from a secondary garment.'
-        : 'Encurte a bainha em 8–12 cm ou introduza um painel contrastante de outra peça do guarda-roupa.',
+        ? 'Shorten garment hem by 8–12 cm or add a contrasting panel from an additional source piece.'
+        : 'Encurte a bainha em 8–12 cm ou introduza um painel contrastante de outra peça de origem.',
     );
   } else {
     recommendedModifications.push(
       isEn
-        ? 'Pre-press all recovered panels and mark grain lines with tailor chalk before cutting.'
-        : 'Passe a ferro todos os painéis recuperados e marque o fio direito com giz de alfaiate antes de cortar.',
+        ? 'Pre-press all recovered panels, verify grain lines with tailor chalk, and check curved pattern templates before cutting.'
+        : 'Passe a ferro os painéis recuperados, marque o fio direito com giz de alfaiate e confirme os contornos curvos do molde antes de cortar.',
     );
   }
 
@@ -377,13 +480,13 @@ export function runSmartFabricOptimization(params: {
     status === 'NOT_FEASIBLE'
       ? isEn
         ? [
-            'Structured patchwork corset bodice paired with an asymmetrical midi wrap skirt',
-            'Cropped tailored multi-texture rock jacket with contrasting knit cuffs',
-            'Two-piece sleeveless tailored top and paneled A-line mini skirt',
+            'Structured patchwork bodice paired with a paneled midi wrap skirt',
+            'Cropped tailored multi-texture jacket with contrasting trims',
+            'Two-piece sleeveless tailored top and paneled A-line skirt',
           ]
         : [
-            'Corpete estruturado em patchwork combinado com saia midi assimétrica transpassada',
-            'Casaco curto de alfaiataria rock multi-textura com punhos em malha contrastante',
+            'Corpete estruturado em recortes combinado com saia midi transpassada',
+            'Casaco curto multi-textura com acabamentos contrastantes',
             'Conjunto de duas peças: top estruturado sem mangas e saia evasê em painéis',
           ]
       : [];
@@ -399,20 +502,38 @@ export function runSmartFabricOptimization(params: {
 
   const summary =
     status === 'FEASIBLE'
-      ? isEn
-        ? `All ${expandedPieces.length} pattern pieces fit within your recovered textile panels at ${utilizationPercent}% cutting efficiency.`
-        : `Todas as ${expandedPieces.length} peças do molde encaixam nos painéis têxteis recuperados com ${utilizationPercent}% de aproveitamento de corte.`
-      : status === 'FEASIBLE_WITH_ADDITIONAL_MATERIALS'
+      ? atelierValidated
         ? isEn
-          ? `${expandedPieces.length - unplacedPieces.length} of ${expandedPieces.length} pieces fit directly; minor supplementary fabric or panel piecing is needed.`
-          : `${expandedPieces.length - unplacedPieces.length} de ${expandedPieces.length} peças encaixam diretamente; é necessário tecido complementar ou recorte adicional.`
+          ? `All ${expandedPieces.length} pattern pieces fit physically measured panels (${utilizationPercent}% efficiency) and have atelier validation.`
+          : `Todas as ${expandedPieces.length} peças do molde encaixam nos painéis medidos fisicamente (${utilizationPercent}% de aproveitamento) e têm validação de ateliê.`
         : isEn
-          ? `Current recovered panels cannot cover ${unplacedPieces.length} critical pattern pieces. Review modifications or alternative designs below.`
-          : `Os painéis recuperados atuais não cobrem ${unplacedPieces.length} peças críticas do molde. Consulte as modificações ou alternativas sugeridas.`;
+          ? `Preliminary 2D check passed: all ${expandedPieces.length} pieces fit physically measured panels (${utilizationPercent}% efficiency). Ready for atelier pattern sign-off.`
+          : `Avaliação técnica 2D concluída: as ${expandedPieces.length} peças encaixam nos painéis medidos fisicamente (${utilizationPercent}% de aproveitamento). Aguarda validação final de ateliê.`
+      : status === 'MEASUREMENTS_REQUIRED'
+        ? isEn
+          ? `Preliminary concept only: ${unmeasuredPanels.length} source panel(s) lack physical centimeter measurements. Measure recovered panels before final cutting.`
+          : `Apenas avaliação preliminar: faltam medições físicas em centímetros em ${unmeasuredPanels.length} painel(éis). Meça os painéis recuperados antes do corte.`
+        : status === 'FEASIBLE_WITH_ADDITIONAL_MATERIALS'
+          ? isEn
+            ? `${expandedPieces.length - unplacedPieces.length} of ${expandedPieces.length} pieces fit directly; supplementary fabric or panel piecing is needed.`
+            : `${expandedPieces.length - unplacedPieces.length} de ${expandedPieces.length} peças encaixam diretamente; é necessário tecido complementar ou emenda.`
+          : status === 'REQUIRES_ATELIER_VALIDATION'
+            ? isEn
+              ? 'Geometric fit succeeded, but material or elasticity compatibility issues require review by a tailor.'
+              : 'O encaixe geométrico resultou, mas existem alertas de compatibilidade de tecido ou elasticidade que requerem validação de ateliê.'
+            : isEn
+              ? `Current recovered panels cannot cover ${unplacedPieces.length} critical pattern pieces. Review modifications or alternative designs below.`
+              : `Os painéis recuperados atuais não cobrem ${unplacedPieces.length} peças críticas do molde. Consulte as modificações ou alternativas sugeridas.`;
 
   return {
     status,
+    validationStage,
+    geometryApproximation: 'rectangular_preliminary',
+    allPanelsPhysicallyMeasured,
+    geometryChecksPassed,
+    atelierValidated,
     summary,
+    missingMeasurements,
     totalRequiredAreaCm2,
     totalAvailableAreaCm2,
     totalAllocatedAreaCm2,

@@ -1,0 +1,1236 @@
+# ATELIER REVERIE — COMPLETE REFACTOR AND IMPROVEMENT OF THE EXISTING AI FASHION UPCYCLING PLATFORM
+
+## 1. PRIMARY INSTRUCTION — MODIFY THE EXISTING APPLICATION
+
+Act as a senior full-stack software engineer, AI application architect, fashion technology specialist, textile recovery specialist, technical pattern development specialist and UX/UI designer.
+
+You must work directly on the existing Atelier Reverie codebase.
+
+**Do not create a new application from scratch. Do not replace the existing application with a generic template. Do not discard existing features that are already working correctly.**
+
+First inspect the complete existing project, understand its architecture, dependencies, components, data structures, design engines, backend, Firebase implementation, AI integration, tests and translations.
+
+Then implement the changes described in this specification directly in the existing codebase.
+
+Do not stop after describing a plan. The task is to modify the actual application.
+
+If a feature already exists and works correctly, preserve and improve it rather than rebuilding it unnecessarily.
+
+If a feature exists but is incomplete, incorrect or misleading, correct it.
+
+If a feature was added based on an incorrect interpretation of the product, remove it or transform it into the correct functionality.
+
+Do not silently skip requirements. If a requirement cannot be fully implemented with the available APIs, dependencies or environment, implement the most appropriate honest fallback and clearly document the limitation.
+
+Before making significant changes, preserve the existing project structure and avoid destructive database operations.
+
+---
+
+# 2. THE ACTUAL BUSINESS CONCEPT
+
+Atelier Reverie is a commercial AI-powered fashion upcycling studio.
+
+It allows a customer to use existing clothes and fabrics to create a new garment with the help of artificial intelligence.
+
+The customer submits photographs of the clothes or fabrics they want to reuse, identifies their materials, provides the relevant measurements, chooses what they want to create, selects preferred cuts and styles, and receives three personalised fashion design proposals.
+
+The AI must consider the actual materials and dimensions supplied by the customer.
+
+The platform then assesses whether the proposed garment can realistically be made from those materials.
+
+The customer can compare the proposals, request modifications, select a preferred design and proceed with DIY instructions, a production quotation or an atelier service.
+
+The platform should feel like a personalised digital fashion atelier.
+
+## IMPORTANT: WHAT THIS APPLICATION IS NOT
+
+The platform is NOT:
+- A digital wardrobe.
+- A personal clothing inventory.
+- A catalogue of every garment owned by the customer.
+- A permanent registration system for personal clothes.
+- A permanent personal fabric stock-management application.
+- A wardrobe organisation tool.
+
+These are not the intended product.
+
+Do not introduce these concepts into the new application architecture.
+
+The central purpose is to create new fashion garments from existing clothing and fabrics.
+
+---
+
+# 3. PRESERVE THE EXISTING WORK THAT IS ALREADY USEFUL
+
+The current project contains substantial useful implementation. Preserve it wherever possible.
+
+Inspect and reuse the existing components and modules, including:
+
+- `src/App.tsx`
+- `src/components/LandingPage.tsx`
+- `src/components/studio/StudioShell.tsx`
+- `src/components/studio/DashboardView.tsx`
+- `src/components/studio/DesignerView.tsx`
+- `src/components/studio/WardrobeView.tsx`
+- `src/components/studio/MaterialsView.tsx`
+- `src/components/studio/PatternsView.tsx`
+- `src/components/studio/CostEstimatorView.tsx`
+- `src/components/studio/CreationsAtelierOrdersView.tsx`
+- `src/components/studio/AccountSettingsAdminView.tsx`
+- `src/components/GarmentIllustration.tsx`
+- `src/context/StudioContext.tsx`
+- `src/types/studio.ts`
+- `src/data/seedStudio.ts`
+- `src/engine/textileRecovery.ts`
+- `src/engine/fabricOptimizer.ts`
+- `src/engine/costEstimator.ts`
+- `src/lib/aiClient.ts`
+- `src/lib/firebase.ts`
+- `src/lib/firestoreStore.ts`
+- `src/i18n/translations.ts`
+- `server.ts`
+- `firestore.rules`
+- the existing unit tests.
+
+Preserve the current Atelier Reverie brand and its premium editorial aesthetic.
+
+Maintain the current visual language, typography, colours, responsive layout and overall quality unless a particular component needs improvement.
+
+Do not remove the existing landing page or turn the product into a completely different visual design.
+
+---
+
+# 4. CORRECT THE APPLICATION ARCHITECTURE: CREATION SESSIONS INSTEAD OF A DIGITAL WARDROBE
+
+The most important architectural change is to separate temporary creation inputs from saved commercial projects.
+
+The customer must be able to start creating immediately without first registering clothes in a personal wardrobe.
+
+Create a temporary `CreationSession` structure.
+
+A creation session contains the information needed to generate and evaluate designs:
+
+- Source garment photographs.
+- Source garment descriptions.
+- Fabric characteristics.
+- Material composition, when known.
+- Measurements.
+- Recovered fabric panel information.
+- Target garment.
+- Preferred cut.
+- Design style.
+- Body and garment measurements.
+- AI-generated concepts.
+- Feasibility assessments.
+
+This information remains temporary until the customer explicitly decides to save an accepted design.
+
+The temporary session must not automatically create permanent Firestore garment documents or a permanent material inventory.
+
+## Remove or transform the existing wardrobe functionality
+
+The current `WardrobeView.tsx` and `MaterialsView.tsx` must be reviewed carefully.
+
+Remove their permanent wardrobe and material-stock-management behaviour.
+
+Do not simply hide their navigation entries while keeping the old data model active.
+
+Reuse any useful input forms, textile analysis interfaces, panel editors and material information components by transforming them into steps within the new creation workflow.
+
+Remove:
+- Permanent personal garment registration.
+- Permanent wardrobe lists.
+- Permanent personal clothing records.
+- Permanent personal material inventory.
+- Automatic reservations from a personal fabric inventory.
+- Automatic material consumption from a permanent inventory.
+- Dashboard statistics based on wardrobe size or personal fabric stock.
+- Plans or subscription benefits based on the number of registered wardrobe garments.
+
+Do not unnecessarily delete the technical textile recovery and optimisation engines. Those are useful and must be adapted to temporary creation sessions.
+
+The customer must be able to introduce source garments again in a future session whenever needed. Do not assume that previous garments remain registered.
+
+---
+
+# 5. IMAGE HANDLING AND DATA STORAGE — CRITICAL REQUIREMENT
+
+The customer will upload photographs of clothing they want to reuse.
+
+These source photographs are temporary inputs for AI analysis.
+
+**Do not permanently store original source garment photographs in Firebase Storage or Cloud Firestore.**
+
+This is a non-negotiable architectural requirement.
+
+Implement the following:
+
+### During a creation session
+
+- Hold source images temporarily in application memory.
+- Use temporary browser object URLs where appropriate.
+- Revoke object URLs when images are removed or the session ends.
+- Send images securely to the backend for AI analysis.
+- Process images using supported Gemini image-input capabilities.
+- Do not create permanent Firebase Storage objects for source garments.
+- Do not store source photographs as base64 values in Firestore.
+- Do not store source photographs in localStorage or IndexedDB.
+- Do not cache source photographs permanently in the browser.
+- Do not include image contents in logs, analytics or error reports.
+- Clear temporary image data when the user discards or completes the session, or signs out.
+- Warn the user before navigating away from an active session containing unsaved work.
+
+Use suitable image compression and validation before sending requests.
+
+Implement sensible limits for file type, dimensions, individual file size and total request size.
+
+If the backend needs temporary image processing, use memory or appropriately managed temporary storage and ensure temporary files are removed after processing.
+
+Do not let image-processing failures silently cause images to be stored permanently as a fallback.
+
+### Important distinction concerning external AI processing
+
+Explain clearly that the source photographs are sent to Google Gemini for AI processing.
+
+Do not claim that Google itself never processes or retains data. Follow the actual provider's applicable API terms and configured data-handling policies.
+
+The platform's own data model must not create a permanent source-photo archive.
+
+### When a customer accepts a design
+
+Only after an explicit acceptance and save action may the application persist the approved project.
+
+The accepted project may contain:
+- The selected design concept.
+- The accepted generated fashion visual, where the customer agrees to save it.
+- Design specifications.
+- Material descriptions.
+- Confirmed measurements.
+- Pattern and feasibility information.
+- Cost estimates.
+- Project status.
+- Quotations and production information.
+
+Do not automatically save the original source photographs with the accepted project.
+
+The customer may explicitly authorise temporary access to original photographs when requesting a production quotation, if that is genuinely needed. Such access must have a defined purpose and retention period.
+
+---
+
+# 6. THE CORRECT CUSTOMER JOURNEY
+
+The application must be organised around the following workflow.
+
+## STEP 1 — START A NEW CREATION
+
+The main dashboard must have a prominent action:
+
+Portuguese: "Criar uma nova peça"
+
+English: "Create a new garment"
+
+A customer must be able to start a new design session immediately.
+
+Do not ask the customer to register garments in a wardrobe first.
+
+## STEP 2 — SELECT AND UPLOAD THE SOURCE CLOTHES
+
+Allow the customer to add several different garments or fabric pieces to the same creation session.
+
+For example:
+- Jeans.
+- Trousers.
+- Skirts.
+- Shirts.
+- T-shirts.
+- Sweaters.
+- Jackets.
+- Coats.
+- Dresses.
+- Other textile pieces.
+
+Allow several photographs for each source garment.
+
+Suggested photographs:
+- Front.
+- Back.
+- Side.
+- Fabric close-up.
+- Seams and construction details.
+- Labels and composition information.
+- Damaged areas.
+- Disassembled fabric panels, if available.
+
+Allow the customer to add, replace or remove source garments before generating designs.
+
+Multiple source garments must be usable together to create one new garment.
+
+## STEP 3 — MATERIAL IDENTIFICATION
+
+For each source garment, provide fields for:
+
+- Garment type.
+- Main fabric type.
+- Composition, if known.
+- Colour.
+- Secondary colours.
+- Commercial size.
+- Thickness.
+- Weight in GSM, if known.
+- Stretch and elasticity.
+- Texture.
+- Condition.
+- Visible damage.
+- Stains.
+- Existing modifications.
+- Additional comments.
+
+Use Gemini image analysis to suggest information from the photographs.
+
+The customer must be able to review, correct and confirm the suggestions.
+
+Clearly distinguish visually detected information, AI-estimated information and user-confirmed information.
+
+Never invent exact fibre composition based on an ordinary photograph.
+
+If the composition is unknown, record it as unknown.
+
+## STEP 4 — MEASUREMENTS
+
+This step must distinguish four separate kinds of measurements:
+
+**A. Source garment measurements**
+
+Measurements of the original clothing, such as garment length, chest width, waist, hip width, sleeve length or other relevant dimensions.
+
+**B. Recovered fabric panel measurements**
+
+Measurements of the actual fabric sections that can be used, including length, useful width, damage, seams and grain direction.
+
+**C. Body measurements**
+
+The customer's measurements, if needed for a fitted garment.
+
+**D. Final garment measurements**
+
+The desired finished dimensions of the newly created garment.
+
+Do not confuse these measurement types.
+
+A commercial size such as S, M, L or XL is not an exact measurement.
+
+A photograph without a calibrated scale cannot establish the exact physical dimensions of fabric.
+
+When dimensions are missing, guide the customer through the relevant measurements and explain how to obtain them.
+
+Allow customers to explore design concepts before all technical measurements are available, but label these proposals as preliminary where necessary.
+
+Do not claim production feasibility without sufficient measurement information.
+
+Body measurements entered during a session must not automatically become permanent profile data. Save them only as part of an explicitly accepted project or when the customer separately chooses to save their size profile.
+
+---
+
+# 7. PRESERVE AND IMPROVE THE EXISTING AI FASHION DESIGNER
+
+This is a core feature and the current application already contains a useful implementation.
+
+The existing `DesignerView.tsx` includes a design brief, selected garment types, style preferences, concept generation, comparison and refinement.
+
+**Preserve this creative workflow. Do not remove it or replace it with a generic image generator.**
+
+Refactor it so that it receives the temporary source garments and materials supplied in the current creation session.
+
+## STEP 5 — CHOOSE WHAT TO CREATE
+
+The customer must select the type of garment they want to make.
+
+Include:
+
+- Dress.
+- Skirt.
+- Trousers.
+- Jacket.
+- Coat.
+- Shirt.
+- Blouse.
+- Top.
+- Corset.
+- Two-piece outfit.
+- Custom garment.
+
+Allow the customer to describe a custom design in natural language.
+
+## STEP 6 — SELECT THE PREFERRED CUT
+
+After the customer chooses the garment category, the application must dynamically show relevant cut and silhouette options.
+
+The available choices must change according to the selected garment.
+
+Examples:
+
+**Trousers**
+- Straight-leg.
+- Wide-leg.
+- Palazzo.
+- Flare.
+- Bootcut.
+- Slim.
+- Tapered.
+- Barrel.
+- Cropped.
+
+**Skirts**
+- Pencil.
+- A-line.
+- Circle.
+- Wrap.
+- Pleated.
+- Asymmetric.
+- Gathered.
+- Mini.
+- Midi.
+- Maxi.
+
+**Dresses**
+- A-line.
+- Sheath.
+- Wrap.
+- Fit-and-flare.
+- Slip dress.
+- Shirt dress.
+- Empire waist.
+- Asymmetric.
+- Oversized.
+- Structured.
+
+**Jackets and coats**
+- Tailored.
+- Cropped.
+- Boxy.
+- Oversized.
+- Fitted.
+- Structured.
+- Asymmetric.
+- Longline.
+
+**Tops and shirts**
+- Fitted.
+- Relaxed.
+- Cropped.
+- Oversized.
+- Wrap.
+- Peplum.
+- Structured.
+- Asymmetric.
+
+Provide suitable cut options for the remaining garment categories as well.
+
+These are examples, not a closed list.
+
+Allow the customer to select a preferred cut or ask AI to recommend cuts that best suit the available fabrics.
+
+This must be a genuine interactive design choice, not merely a text label in the generated concept.
+
+## STEP 7 — SELECT THE STYLE AND DESIGN DETAILS
+
+Preserve and improve the existing style selection.
+
+Include:
+- Rock.
+- Punk.
+- Gothic.
+- Elegant.
+- Luxury.
+- Party.
+- Vintage.
+- Bohemian.
+- Minimalist.
+- Casual.
+- Streetwear.
+- Avant-garde.
+- Romantic.
+- Futuristic.
+
+Allow one or multiple style selections.
+
+Include optional preferences for:
+- Commercial size.
+- Body measurements.
+- Final garment measurements.
+- Fit.
+- Length.
+- Neckline.
+- Collar.
+- Sleeve type.
+- Waistline.
+- Colour preferences.
+- Decorative details.
+- Texture combinations.
+- Complexity.
+- Personal instructions.
+
+The user experience must be guided and intuitive. Do not overwhelm customers with mandatory fields that are unnecessary for their chosen garment.
+
+---
+
+# 8. GENERATE THREE DISTINCT AI DESIGN PROPOSALS
+
+When the customer submits the design brief, generate exactly three distinct fashion proposals.
+
+Each proposal must use the information from the current creation session.
+
+The AI must consider:
+- Actual submitted source garments.
+- Confirmed fabric information.
+- Available measurements.
+- Target garment category.
+- Selected cut.
+- Selected style.
+- Desired size and finished dimensions.
+- Any additional customer instructions.
+
+The three proposals should be meaningfully different in construction, silhouette, material allocation or design details.
+
+Do not generate three nearly identical descriptions.
+
+Each proposal must explain:
+
+1. Proposed garment.
+2. Cut and silhouette.
+3. Style.
+4. Materials used.
+5. Which source garments contribute to the design.
+6. Which fabric sections are proposed for each area.
+7. Approximate material requirements.
+8. Additional materials required, if any.
+9. Construction complexity.
+10. Technical limitations and uncertainty.
+
+## Personalised visual generation
+
+Generate an individual fashion visual for each proposal using a supported image-generation capability.
+
+The visual must be based on the actual design concept, source materials and selected style.
+
+Do not use unrelated stock images or generic garment pictures as if they were generated from the customer's materials.
+
+Where supported, provide front, back and side views.
+
+Store generated images temporarily during the design session.
+
+Only save an accepted design visual to Firebase Storage when the customer explicitly saves the selected project.
+
+If genuine image generation is unavailable, clearly label any schematic or illustrative fallback. Do not pretend that a generic illustration is a personalised AI-generated design.
+
+Check the actual capabilities and model identifiers supported by the installed Google GenAI SDK.
+
+Do not hardcode guessed or unsupported model identifiers.
+
+Keep text generation and image generation configuration separate where required.
+
+---
+
+# 9. DESIGN COMPARISON AND CONVERSATIONAL REFINEMENT
+
+Preserve and improve the existing concept comparison and refinement experience.
+
+The customer must be able to:
+
+- Compare all three proposals.
+- Open each proposal.
+- Review materials and cut details.
+- Request changes in natural language.
+- Change the cut.
+- Change the style.
+- Adjust length and fit.
+- Modify decorative details.
+- Request a different use of the submitted fabrics.
+- Generate new alternatives.
+- Return to the brief and change preferences.
+
+Example instructions:
+
+- "Make the trousers wider."
+- "Use more of the denim."
+- "Make the dress shorter."
+- "Keep the original collar."
+- "Make it more elegant and less punk."
+- "Use the black fabric for the main body."
+- "Show me another skirt cut."
+
+When refining a proposal, preserve the customer's original material constraints unless the customer explicitly changes them.
+
+Do not lose the creation session when new proposals are generated.
+
+---
+
+# 10. SEPARATE CREATIVE AI FROM TECHNICAL FEASIBILITY
+
+This is one of the most important technical requirements.
+
+The AI fashion designer creates creative proposals.
+
+A separate deterministic textile and geometric validation engine must evaluate whether a proposed design can realistically be produced.
+
+A language model must never invent physical measurements or independently certify production feasibility.
+
+Preserve and improve:
+
+- `src/engine/textileRecovery.ts`
+- `src/engine/fabricOptimizer.ts`
+- `src/components/studio/PatternsView.tsx`
+- the existing technical data structures in `src/types/studio.ts`.
+
+## Textile recovery
+
+The textile recovery engine must work on the materials supplied in the current creation session.
+
+It should consider:
+- Measured panel dimensions.
+- Useful fabric area.
+- Seams and seam allowances.
+- Damaged and stained areas.
+- Grain direction.
+- Bias direction.
+- Stretch direction.
+- Fabric thickness.
+- Material composition, when known.
+- Fabric compatibility.
+- Cutting loss and margins.
+
+AI-estimated values must remain separate from physically measured values.
+
+A user confirming that a garment has been dismantled does not prove that the fabric panels have been measured.
+
+A commercial clothing size does not prove that a certain amount of fabric is available.
+
+## Geometry and cutting optimisation
+
+The existing fabric optimiser uses simplified geometric assumptions.
+
+Improve it so that it can validate actual pattern-piece placement against usable fabric-panel boundaries.
+
+Where technically feasible, implement geometric outlines and checks for:
+- Piece overlap.
+- Panel boundaries.
+- Piece containment.
+- Seam allowances.
+- Grain alignment.
+- Rotation restrictions.
+- Stretch direction.
+- Fabric compatibility.
+- Cutting margins.
+- Required quantities of pattern pieces.
+
+Do not use total fabric area as the only feasibility test.
+
+A pattern can have a smaller total area than the available fabric and still fail to fit into the actual panel shapes.
+
+If the current implementation can only validate rectangles or approximate shapes, explicitly label the result as preliminary.
+
+Never present a simplified geometric calculation as a professional-grade cutting validation system.
+
+## Feasibility statuses
+
+Implement clear, honest statuses:
+
+- Creative concept.
+- Preliminary technical assessment.
+- Measurements required.
+- Technically evaluated.
+- Feasible with additional materials.
+- Not feasible.
+- Requires professional or atelier validation.
+- Production-ready, only after all required checks and appropriate approval.
+
+The system must never declare a design production-ready merely because the user confirms that a garment has been dismantled.
+
+Production-ready status must require sufficient verified measurements, validated pattern geometry, material checks and all applicable technical approvals.
+
+If a design cannot be made from the submitted materials, explain why and suggest practical alternatives.
+
+---
+
+# 11. PATTERNS AND TECHNICAL SEWING INFORMATION
+
+Preserve and improve the existing pattern and sewing functionality.
+
+For an accepted design, provide technically justified information such as:
+
+- Pattern piece names.
+- Dimensions.
+- Quantities.
+- Seam allowances.
+- Required materials.
+- Grain direction.
+- Cutting guidance.
+- Sewing sequence.
+- Assembly instructions.
+- Additional materials.
+- Missing measurements.
+- Technical warnings.
+
+Where technically possible, support suitable export formats such as PDF and SVG for pattern outputs.
+
+Only offer true-scale, production-oriented patterns when the geometry, dimensions, scale and printing output have been validated.
+
+Do not present a schematic, rectangle approximation or AI-generated description as a professional CAD pattern.
+
+For pattern outputs that remain conceptual, explicitly label them as illustrative or preliminary.
+
+---
+
+# 12. CUSTOMER ACCEPTANCE AND SAVED PROJECTS
+
+After comparing the three proposals, the customer can choose one.
+
+The application should then offer:
+
+- Accept this design.
+- Save my creation.
+- Continue technical validation.
+- View patterns.
+- View cost estimate.
+- Request an atelier quotation.
+- Choose DIY instructions.
+- Request production, when available.
+
+Only an explicit save or acceptance action should create a persistent project in Firestore.
+
+An accepted project must preserve the information needed to continue the process without keeping the original source photographs.
+
+The project can retain:
+- Accepted design.
+- Generated approved visual.
+- Design brief.
+- Source material descriptions.
+- Relevant measurements.
+- Selected cut.
+- Selected style.
+- Pattern information.
+- Technical validation.
+- Cost estimates.
+- Remaining usable material summary, when useful.
+- Project status.
+
+Do not create a permanent personal inventory of the original source garments.
+
+If a project has leftover fabric, the application may record the leftover measurements as part of that accepted project's technical report.
+
+Do not automatically create a global personal fabric inventory or reserve leftover material for future projects.
+
+If the customer wants to use leftover material in another creation, allow them to introduce that material as a source input in the next creation session.
+
+---
+
+# 13. COST ESTIMATION AND COMMERCIAL MODEL
+
+Preserve and improve the existing cost estimator in `src/engine/costEstimator.ts` and `CostEstimatorView.tsx`.
+
+The cost estimate must be linked to the accepted design and its material requirements.
+
+Consider:
+- Additional fabric.
+- Lining.
+- Thread.
+- Zips.
+- Buttons.
+- Fastenings.
+- Decorative accessories.
+- Labour time.
+- Atelier hourly rate.
+- Production service cost.
+- Packaging, where applicable.
+- Delivery.
+- VAT and applicable taxes.
+- Platform fees or commission.
+
+Show a transparent breakdown.
+
+Distinguish clearly between:
+
+1. Indicative system estimate.
+2. Estimate adjusted by the customer.
+3. Quotation confirmed by a real atelier.
+4. Paid order.
+
+Never present an AI or system estimate as an actual confirmed quotation.
+
+Use EUR as the default currency while allowing appropriate configurable business settings.
+
+## DIY option
+
+Allow customers to choose a DIY route and receive the appropriate technical instructions, material requirements and pattern information.
+
+## Atelier option
+
+Allow a customer to request a quotation from a real partner or atelier when the relevant partner service is configured.
+
+Do not invent partner businesses, simulated quotation responses or fake production offers.
+
+Demo data must be clearly labelled as demonstration data and must not appear as real commercial offers.
+
+## Commercial functionality
+
+Preserve the existing commercial direction, including the possibility of:
+- Free and paid plans.
+- AI credits.
+- Additional generation credits.
+- Customer projects.
+- Atelier quotations.
+- Production orders.
+- Platform commissions.
+- Payments.
+
+However, do not claim that subscription billing, payment checkout or production services are operational unless they are actually integrated and configured.
+
+Where payments are not configured, show a truthful disabled or forthcoming state.
+
+---
+
+# 14. DASHBOARD AND NAVIGATION
+
+Refactor the main navigation to reflect the correct product.
+
+Suggested navigation:
+
+- Dashboard.
+- Create a new garment.
+- My creations.
+- Quotations and orders.
+- Account.
+- Settings.
+
+Keep administration as a restricted administrator-only section.
+
+The dashboard should focus on:
+- Starting a new creation.
+- Continuing saved projects.
+- Recently accepted designs.
+- Project status.
+- Quotations and orders.
+- AI credits, if relevant to the customer's plan.
+
+Remove:
+- Number of garments in a digital wardrobe.
+- Total recoverable personal wardrobe area.
+- Personal remaining fabric stock.
+- Other wardrobe-management statistics.
+
+The technical pattern and cost functionality should be accessible from the corresponding project rather than appearing as disconnected personal inventory tools.
+
+Preserve the responsive design and the existing premium editorial interface.
+
+---
+
+# 15. FIREBASE DATA MODEL
+
+Continue using Firebase.
+
+Preserve the existing Firebase Authentication, Cloud Firestore and other useful integrations.
+
+However, make the data model reflect the correct product.
+
+Use Firestore for:
+- User accounts.
+- User preferences.
+- Language.
+- Consent information.
+- Accepted projects.
+- Accepted design information.
+- Quotations.
+- Orders.
+- Notifications.
+- Subscription information.
+- Server-managed AI credit transactions.
+- Administrative platform configuration.
+
+Do not use Firestore for:
+- A digital wardrobe.
+- A permanent personal garment catalogue.
+- A permanent personal fabric inventory.
+- Temporary source garments in an unfinished creation session.
+- Original uploaded source photographs.
+- Base64 image storage.
+
+Use Firebase Storage only when there is a genuine persistence requirement, such as an accepted generated design visual or an authorised project deliverable.
+
+Original source garment photos must never be automatically uploaded to permanent Storage.
+
+Refactor the existing Firestore store and context to support separate temporary creation sessions and persistent accepted projects.
+
+Do not perform destructive migrations of existing user records.
+
+If old wardrobe and material inventory records exist, stop the application from using them and provide a safe migration or deletion process requiring authorised administrative action.
+
+---
+
+# 16. SECURITY AND PRIVACY
+
+Review the complete Firebase and backend security architecture.
+
+The existing `server.ts` contains AI endpoints for garment analysis, concept generation and design refinement.
+
+Protect all sensitive endpoints.
+
+Every endpoint that requires a user account must verify Firebase ID tokens server-side using the Firebase Admin SDK.
+
+Verify:
+- Authentication.
+- User ownership.
+- Project access.
+- Request validity.
+- Payload size.
+- Image types.
+- Rate limits.
+
+Keep all secret keys server-side.
+
+Do not expose Gemini API keys or Firebase Admin credentials in client code.
+
+## AI credits
+
+AI credits must be controlled by the server.
+
+Never allow the client to directly modify:
+- Credit balances.
+- Roles.
+- Admin privileges.
+- Subscription entitlements.
+- Server-managed transactions.
+
+Use Firestore transactions for credit deductions and refunds.
+
+Prevent client-side manipulation of credit balances.
+
+## Firebase rules
+
+Review and correct:
+- `firestore.rules`
+- Firebase Storage security rules, if Storage is used.
+
+Prevent:
+- Unauthenticated access.
+- Cross-user project access.
+- Privilege escalation.
+- Role modification by ordinary customers.
+- Credit manipulation.
+- Unauthorised project or quotation modification.
+- Unauthorised storage access.
+
+Administrator privileges must be verified through trusted server-side or Firebase-managed mechanisms, not user-editable fields or an unverified client-side email comparison.
+
+## Consent
+
+New users must not automatically be considered to have given AI-processing consent.
+
+Provide clear, explicit consent before sending photographs to Google Gemini for analysis.
+
+Explain:
+- What data is processed.
+- Why it is processed.
+- Which external AI service is involved.
+- That source photographs are not retained as a permanent clothing inventory by Atelier Reverie.
+- Which project information may be saved after acceptance.
+
+Allow the customer to discard temporary session data.
+
+Provide appropriate account deletion and personal-data export functions.
+
+Do not display a success message if the backend deletion operation has failed.
+
+---
+
+# 17. PORTUGUESE AND ENGLISH
+
+The default application language must be Portuguese of Portugal (`pt-PT`).
+
+English (`en`) must be the second available language.
+
+Preserve and improve the existing language selector and translation system.
+
+All interface content must be localised:
+- Navigation.
+- Buttons.
+- Forms.
+- Labels.
+- Validation.
+- Error messages.
+- Notifications.
+- AI explanations.
+- Status labels.
+- Confirmation messages.
+- Empty states.
+- Technical reports.
+- Cost breakdowns.
+
+Use natural European Portuguese, not Brazilian Portuguese.
+
+Do not mix Portuguese and English in the same interface.
+
+The application must open in Portuguese of Portugal by default unless the user changes the preference.
+
+The language must remain consistent throughout the application.
+
+---
+
+# 18. AI INTEGRATION AND STRUCTURED RESPONSES
+
+Inspect the existing Google GenAI integration and verify the actual supported capabilities of the installed SDK.
+
+Do not assume that the currently configured model identifiers are valid.
+
+Use appropriate server-side configuration, such as:
+
+- `GEMINI_API_KEY`
+- `GEMINI_TEXT_MODEL`
+- `GEMINI_IMAGE_MODEL`
+
+Use model identifiers supported by the SDK and the actual available services.
+
+Separate:
+- Image and garment analysis.
+- Structured fashion concept generation.
+- Concept refinement.
+- Image generation.
+
+Use validated structured outputs wherever possible.
+
+The AI must:
+- Distinguish visual observations from estimates.
+- Ask for missing measurements.
+- Avoid inventing textile composition.
+- Avoid inventing physical panel dimensions.
+- Follow the selected garment category.
+- Follow the preferred cut.
+- Respect the selected style.
+- Respect the submitted source materials.
+- Identify additional materials.
+- Explain uncertainty.
+- Explain technical limitations.
+
+Validate AI responses before passing them to the application engines.
+
+Handle malformed responses and API failures without breaking the application.
+
+If image generation is unavailable, make the limitation clear and use an honest schematic fallback.
+
+---
+
+# 19. REMOVE DEMONSTRATION BEHAVIOUR FROM REAL CUSTOMER FLOWS
+
+Review the seed data and demonstration features in `src/data/seedStudio.ts` and other components.
+
+Keep useful demonstration assets for development, testing or clearly labelled visual examples where appropriate.
+
+However:
+- Do not automatically load demo garments into a customer's account.
+- Do not create real-looking personal wardrobes from seed data.
+- Do not present example generated proposals as results from the customer's actual uploaded materials.
+- Do not present fictional atelier partners as real businesses.
+- Do not simulate a real quotation or production confirmation.
+- Do not charge credits for a demonstration result.
+- Do not let demo concepts be mistaken for real AI results.
+
+The existing reference concept loader must be restricted to a clearly labelled development or demonstration environment.
+
+Real users must receive real results from the current creation session or an honest error message.
+
+---
+
+# 20. TESTING AND ACCEPTANCE CRITERIA
+
+Update and extend the current tests.
+
+Do not remove tests just to make the project pass.
+
+The final implementation must satisfy the following requirements.
+
+## Creation session
+
+- A customer can start creating without a digital wardrobe.
+- Several source garments can be added to one temporary session.
+- Several photos can be added for each source garment.
+- Items can be edited and removed before generation.
+- Material information is editable.
+- Measurements are distinguishable by type and provenance.
+- The customer can select a target garment.
+- Cut options change according to the selected garment category.
+- Style and design preferences work.
+- Exactly three distinct design proposals are requested.
+- The customer can compare and refine concepts.
+- The creation session is preserved while concepts are refined.
+
+## Image handling
+
+- Original source images are not stored in Firestore.
+- Original source images are not uploaded to permanent Firebase Storage.
+- Original source images are not stored in localStorage or IndexedDB.
+- Source images are not included in logs.
+- Temporary image data is cleared when a session is discarded or completed.
+- The accepted project does not automatically retain original source photographs.
+- An accepted design image may be saved only after explicit acceptance and save.
+
+## Technical feasibility
+
+- Commercial size alone is not treated as a measured fabric panel.
+- AI-estimated measurements are not treated as physically confirmed measurements.
+- Confirmation of disassembly alone does not establish measured fabric dimensions.
+- Missing measurements prevent production-ready status.
+- Geometric placement is validated rather than relying only on total area.
+- Fabric compatibility is checked.
+- Cutting constraints are respected.
+- Infeasible concepts are not labelled as feasible.
+- Additional materials are identified.
+- Preliminary calculations are labelled as preliminary.
+- Pattern outputs do not claim production readiness without proper validation.
+
+## Persistence
+
+- Temporary creation sessions do not automatically generate permanent garment records.
+- Only accepted projects are persisted.
+- Saved projects can be retrieved by their owner.
+- Source photographs are not automatically retained.
+- The platform does not create permanent wardrobe or material inventory records.
+- Project-specific leftover material information is not automatically converted into a global inventory.
+
+## Security
+
+- Unauthenticated protected AI requests are rejected.
+- Users cannot change their own AI credits.
+- Users cannot assign themselves administrator privileges.
+- Users cannot read or modify another customer's projects.
+- Storage rules prevent unauthorised access.
+- Backend ownership checks are implemented.
+- Account deletion reports success only after successful backend completion.
+
+## Build and tests
+
+Run:
+
+`npm test`
+
+`npm run lint`
+
+`npm run build`
+
+Fix the errors introduced by the refactor.
+
+Do not claim that external Gemini or Firebase integration has been tested against live services when the required credentials are unavailable.
+
+Use suitable mocks for automated tests that do not require live credentials.
+
+Document which tests passed, which failed and which require external configuration.
+
+---
+
+# 21. IMPLEMENTATION ORDER
+
+Implement the changes in this order:
+
+**Phase 1 — Correct the product architecture**
+- Remove the permanent wardrobe concept.
+- Remove permanent personal garment and material inventory workflows.
+- Create the temporary creation-session model.
+- Preserve accepted projects.
+
+**Phase 2 — Correct the creation experience**
+- Add source garments and temporary photographs.
+- Add material identification and measurements.
+- Preserve the existing fashion designer.
+- Improve garment-category-specific cut options.
+- Preserve three-proposal generation, comparison and refinement.
+
+**Phase 3 — Improve AI and technical validation**
+- Correct the Gemini endpoints.
+- Improve material analysis.
+- Separate estimated and physically measured dimensions.
+- Improve textile recovery.
+- Improve geometric cutting validation.
+- Correct production-readiness rules.
+
+**Phase 4 — Correct persistence and security**
+- Refactor Firestore.
+- Keep source photographs temporary.
+- Correct authentication and authorisation.
+- Protect AI credits.
+- Review Firestore and Storage rules.
+- Correct consent and deletion workflows.
+
+**Phase 5 — Preserve and complete commercial functionality**
+- Keep accepted projects.
+- Keep cost estimates.
+- Keep DIY and atelier routes.
+- Preserve quotations and orders.
+- Correct the status of payments, plans and credits.
+
+**Phase 6 — Finalise the experience**
+- Update the dashboard and navigation.
+- Complete Portuguese and English localisation.
+- Update tests.
+- Run the production build.
+- Document remaining limitations.
+
+---
+
+# 22. FINAL INSTRUCTIONS — DO NOT MISINTERPRET THE PRODUCT
+
+The following principles must be respected throughout implementation:
+
+1. Atelier Reverie is an AI-powered fashion upcycling studio, not a digital wardrobe.
+
+2. Customers upload photographs of the specific clothes they want to reuse for a particular creation session.
+
+3. Original source photographs must not become a permanent personal photo or garment inventory.
+
+4. Customers describe materials and provide relevant physical measurements.
+
+5. Customers choose what they want to create.
+
+6. The application must show relevant cut options for the chosen garment category.
+
+7. Customers select their preferred cut and style.
+
+8. The AI generates exactly three personalised design proposals based on the supplied materials and preferences.
+
+9. Customers can compare proposals and request refinements.
+
+10. The selected design must undergo an honest technical feasibility assessment.
+
+11. A design must never be declared production-ready based on invented measurements or simplified assumptions.
+
+12. Accepted projects, cost estimates, technical information, quotations and orders can be saved.
+
+13. The existing useful work must be preserved and improved.
+
+14. The application must remain Portuguese-first, with English available.
+
+15. No unrelated features should be added.
+
+**Do not remove the existing three-proposal AI fashion design experience. Do not remove the category-specific cut selection. Do not replace the actual creation process with a generic AI image generator.**
+
+The final application must be an improved version of the existing Atelier Reverie project.
+
+It must implement the original business idea faithfully: enabling customers to turn clothes and fabrics they already have into new fashion designs through a guided AI creation process, with genuine cut preferences, three individual design proposals, realistic material constraints, technical assessment and a route to DIY or professional production.
+
+## FINAL DELIVERY REPORT
+
+After modifying the project, provide:
+
+1. A clear summary of the changes.
+2. The components and files modified.
+3. The old wardrobe and inventory functionality removed or transformed.
+4. Confirmation that the three-proposal design workflow remains functional.
+5. Confirmation that source photographs are not permanently stored by the application.
+6. The actual state of the textile recovery and geometric validation engines.
+7. Security changes made.
+8. Tests executed and their actual results.
+9. Any limitations that remain.
+10. Any Firebase, Gemini, hosting, payment or other configuration still required.
+
+Be accurate and transparent.
+
+Do not say that the application is finished, fully functional or production-ready unless the code, tests and integrations genuinely support that conclusion.
+
+**Implement the corrections directly in the existing Atelier Reverie codebase. Do not merely explain how to implement them.**

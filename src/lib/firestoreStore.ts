@@ -9,14 +9,14 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadString } from 'firebase/storage';
 import { db, handleFirestoreError, OperationType, storage } from './firebase';
+import { stripSourcePhotosForPersistence } from './imagePrivacy';
 import type {
   DesignProject,
-  Garment,
-  MaterialInventoryItem,
   NotificationItem,
   Order,
   PlatformConfig,
@@ -41,25 +41,33 @@ function normalizeTimestamps<T extends Record<string, any>>(data: T): T {
 }
 
 /**
- * Uploads a compressed base64 garment photo to Firebase Storage when authenticated,
- * returning its persistent download URL. Falls back gracefully if Storage bucket rules reject.
+ * Uploads ONLY an explicitly accepted AI-generated design visual to Firebase Storage,
+ * and ONLY when the customer explicitly consented to saving the generated visual.
+ * Original uploaded source garment photographs are NEVER uploaded to Storage.
  */
-export async function uploadGarmentPhotoToStorage(
+export async function uploadAcceptedDesignVisualToStorage(
   uid: string,
-  garmentId: string,
-  photoId: string,
+  projectId: string,
   dataUrl: string,
-): Promise<string> {
+): Promise<string | null> {
+  if (!dataUrl.startsWith('data:image/')) {
+    return null;
+  }
   try {
     const safeUid = SAFE_ID(uid);
-    const safeGarment = SAFE_ID(garmentId);
-    const safePhoto = SAFE_ID(photoId);
-    const storageRef = ref(storage, `users/${safeUid}/garments/${safeGarment}/${safePhoto}.jpg`);
+    const safeProject = SAFE_ID(projectId);
+    const storageRef = ref(
+      storage,
+      `users/${safeUid}/accepted-designs/${safeProject}/accepted-visual.png`,
+    );
     await uploadString(storageRef, dataUrl, 'data_url');
     return await getDownloadURL(storageRef);
-  } catch {
-    // Return original data URL if Firebase Storage bucket is not initialized yet
-    return dataUrl;
+  } catch (err) {
+    console.error(
+      'Accepted design visual storage upload skipped:',
+      err instanceof Error ? err.message : 'Storage unavailable',
+    );
+    return null;
   }
 }
 
@@ -69,169 +77,71 @@ export async function loadUserProfile(uid: string): Promise<UserProfile | null> 
   try {
     const snap = await getDoc(doc(db, 'users', SAFE_ID(uid)));
     if (!snap.exists()) return null;
-    return normalizeTimestamps(snap.data()) as UserProfile;
+    const raw = normalizeTimestamps(snap.data()) as UserProfile;
+    return {
+      ...raw,
+      aiProcessingConsent: Boolean(raw.aiProcessingConsent),
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
+/**
+ * Creates a brand-new user profile with explicit false consents by default,
+ * or updates ONLY user-editable fields (never mutating protected role/aiCredits/planId fields on update).
+ */
 export async function saveUserProfile(profile: UserProfile, isNew: boolean): Promise<void> {
   const safeUid = SAFE_ID(profile.uid);
   const path = `users/${safeUid}`;
   try {
-    const payload: Record<string, any> = {
-      uid: safeUid,
-      email: MAX_STR(profile.email, 254),
-      displayName: MAX_STR(profile.displayName || 'Utilizador Atelier', 120),
+    const docRef = doc(db, 'users', safeUid);
+    if (isNew) {
+      const createPayload: Record<string, any> = {
+        uid: safeUid,
+        email: MAX_STR(profile.email, 254),
+        displayName: MAX_STR(profile.displayName || 'Membro Atelier', 120),
+        preferredLanguage: profile.preferredLanguage === 'en' ? 'en' : 'pt-PT',
+        role: profile.role === 'admin' ? 'admin' : 'customer',
+        aiCredits: Math.max(0, Math.min(25, Number(profile.aiCredits) || 15)),
+        planId: 'free',
+        gdprConsent: Boolean(profile.gdprConsent),
+        aiProcessingConsent: Boolean(profile.aiProcessingConsent),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (profile.photoURL) createPayload.photoURL = MAX_STR(profile.photoURL, 600);
+      if (profile.gdprConsentAt) createPayload.gdprConsentAt = MAX_STR(profile.gdprConsentAt, 64);
+      if (profile.aiProcessingConsentAt) {
+        createPayload.aiProcessingConsentAt = MAX_STR(profile.aiProcessingConsentAt, 64);
+      }
+      if (profile.bodyMeasurements) createPayload.bodyMeasurements = profile.bodyMeasurements;
+      await setDoc(docRef, createPayload);
+      return;
+    }
+
+    // Protected fields (role, aiCredits, planId) are intentionally excluded on client profile updates
+    const updatePayload: Record<string, any> = {
+      displayName: MAX_STR(profile.displayName || 'Membro Atelier', 120),
       preferredLanguage: profile.preferredLanguage === 'en' ? 'en' : 'pt-PT',
-      role: profile.role === 'admin' ? 'admin' : 'customer',
-      aiCredits: Math.max(0, Math.min(100000, Number(profile.aiCredits) || 0)),
-      planId: MAX_STR(profile.planId || 'free', 64),
       gdprConsent: Boolean(profile.gdprConsent),
-      bodyMeasurements: profile.bodyMeasurements,
+      aiProcessingConsent: Boolean(profile.aiProcessingConsent),
       updatedAt: serverTimestamp(),
     };
-    if (profile.photoURL) payload.photoURL = MAX_STR(profile.photoURL, 600);
-    if (profile.gdprConsentAt) payload.gdprConsentAt = MAX_STR(profile.gdprConsentAt, 64);
-
-    if (isNew) {
-      payload.createdAt = serverTimestamp();
-      await setDoc(doc(db, 'users', safeUid), payload);
-    } else {
-      const existingSnap = await getDoc(doc(db, 'users', safeUid));
-      if (!existingSnap.exists()) {
-        payload.createdAt = serverTimestamp();
-        await setDoc(doc(db, 'users', safeUid), payload);
-      } else {
-        payload.createdAt = existingSnap.data().createdAt;
-        await setDoc(doc(db, 'users', safeUid), payload);
-      }
+    if (profile.photoURL) updatePayload.photoURL = MAX_STR(profile.photoURL, 600);
+    if (profile.gdprConsentAt) updatePayload.gdprConsentAt = MAX_STR(profile.gdprConsentAt, 64);
+    if (profile.aiProcessingConsentAt) {
+      updatePayload.aiProcessingConsentAt = MAX_STR(profile.aiProcessingConsentAt, 64);
     }
+    if (profile.bodyMeasurements) updatePayload.bodyMeasurements = profile.bodyMeasurements;
+
+    await updateDoc(docRef, updatePayload);
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
-// ==================== GARMENTS ====================
-export async function fetchUserGarments(uid: string): Promise<Garment[]> {
-  const path = 'garments';
-  try {
-    const q = query(collection(db, path), where('ownerId', '==', uid), limit(60));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => normalizeTimestamps(d.data()) as Garment);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function saveGarmentDoc(garment: Garment): Promise<void> {
-  const id = SAFE_ID(garment.id);
-  const path = `garments/${id}`;
-  try {
-    const docRef = doc(db, 'garments', id);
-    const existingSnap = await getDoc(docRef);
-
-    // Strip oversized inline data URLs if > 40KB so Firestore doc stays lean & under 1MB
-    const sanitizedPhotos = (garment.photos ?? []).slice(0, 12).map((p) => ({
-      ...p,
-      url: p.url.length > 60000 ? p.url.slice(0, 0) : p.url,
-    })).filter((p) => p.url.length > 0);
-
-    const payload: Record<string, any> = {
-      id,
-      ownerId: SAFE_ID(garment.ownerId),
-      name: MAX_STR(garment.name, 160),
-      category: MAX_STR(garment.category, 40),
-      commercialSize: MAX_STR(garment.commercialSize, 16),
-      mainColor: MAX_STR(garment.mainColor, 60),
-      mainColorHex: MAX_STR(garment.mainColorHex, 16),
-      secondaryColors: (garment.secondaryColors ?? []).slice(0, 10),
-      condition: garment.condition,
-      visibleDamage: MAX_STR(garment.visibleDamage, 300),
-      stains: MAX_STR(garment.stains, 200),
-      existingModifications: MAX_STR(garment.existingModifications, 200),
-      fabricType: MAX_STR(garment.fabricType, 40),
-      composition: MAX_STR(garment.composition, 200),
-      thickness: garment.thickness,
-      texture: MAX_STR(garment.texture, 200),
-      stretch: garment.stretch,
-      photos: sanitizedPhotos,
-      measurements: garment.measurements,
-      recoveredPanels: (garment.recoveredPanels ?? []).slice(0, 24),
-      originalAreaCm2: Number(garment.originalAreaCm2) || 0,
-      estimatedRecoverableAreaCm2: Number(garment.estimatedRecoverableAreaCm2) || 0,
-      confirmedRecoveredAreaCm2: Number(garment.confirmedRecoveredAreaCm2) || 0,
-      usableCuttingAreaCm2: Number(garment.usableCuttingAreaCm2) || 0,
-      disassemblyConfirmed: Boolean(garment.disassemblyConfirmed),
-      provenance: MAX_STR(garment.provenance, 40),
-      updatedAt: serverTimestamp(),
-      createdAt: existingSnap.exists() ? existingSnap.data().createdAt : serverTimestamp(),
-    };
-    if (garment.brand) payload.brand = MAX_STR(garment.brand, 100);
-    if (typeof garment.weightGsm === 'number') payload.weightGsm = garment.weightGsm;
-    if (garment.aiAnalysis) payload.aiAnalysis = garment.aiAnalysis;
-
-    await setDoc(docRef, payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function deleteGarmentDoc(garmentId: string): Promise<void> {
-  const id = SAFE_ID(garmentId);
-  const path = `garments/${id}`;
-  try {
-    await deleteDoc(doc(db, 'garments', id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
-// ==================== MATERIAL INVENTORY ====================
-export async function fetchMaterialInventory(uid: string): Promise<MaterialInventoryItem[]> {
-  const path = 'materialInventory';
-  try {
-    const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => normalizeTimestamps(d.data()) as MaterialInventoryItem);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function saveMaterialInventoryDoc(item: MaterialInventoryItem): Promise<void> {
-  const id = SAFE_ID(item.id);
-  const path = `materialInventory/${id}`;
-  try {
-    const payload = {
-      id,
-      ownerId: SAFE_ID(item.ownerId),
-      garmentId: SAFE_ID(item.garmentId),
-      garmentName: MAX_STR(item.garmentName, 160),
-      panelId: SAFE_ID(item.panelId),
-      panelName: MAX_STR(item.panelName, 160),
-      material: MAX_STR(item.material, 40),
-      color: MAX_STR(item.color, 60),
-      colorHex: MAX_STR(item.colorHex, 16),
-      lengthCm: Number(item.lengthCm) || 0,
-      widthCm: Number(item.widthCm) || 0,
-      grainDirection: MAX_STR(item.grainDirection, 32),
-      stretch: item.stretch,
-      totalAreaCm2: Number(item.totalAreaCm2) || 0,
-      reservedAreaCm2: Number(item.reservedAreaCm2) || 0,
-      consumedAreaCm2: Number(item.consumedAreaCm2) || 0,
-      remainingAreaCm2: Number(item.remainingAreaCm2) || 0,
-      associatedProjectIds: (item.associatedProjectIds ?? []).slice(0, 30),
-      provenance: MAX_STR(item.provenance, 40),
-      updatedAt: serverTimestamp(),
-    };
-    await setDoc(doc(db, 'materialInventory', id), payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-// ==================== PROJECTS ====================
+// ==================== ACCEPTED DESIGN PROJECTS ====================
 export async function fetchUserProjects(uid: string): Promise<DesignProject[]> {
   const path = 'projects';
   try {
@@ -244,32 +154,41 @@ export async function fetchUserProjects(uid: string): Promise<DesignProject[]> {
 }
 
 export async function saveProjectDoc(project: DesignProject): Promise<void> {
-  const id = SAFE_ID(project.id);
+  const cleanProject = stripSourcePhotosForPersistence(project);
+  const id = SAFE_ID(cleanProject.id);
   const path = `projects/${id}`;
   try {
     const docRef = doc(db, 'projects', id);
     const existingSnap = await getDoc(docRef);
     const payload: Record<string, any> = {
       id,
-      ownerId: SAFE_ID(project.ownerId),
-      title: MAX_STR(project.title, 180),
-      brief: project.brief,
-      concepts: (project.concepts ?? []).slice(0, 10),
-      selectedConceptId: MAX_STR(project.selectedConceptId, 128),
-      validationStage: project.validationStage,
-      costAssumptions: project.costAssumptions,
-      sustainability: project.sustainability,
-      materialsReserved: Boolean(project.materialsReserved),
-      materialsConsumed: Boolean(project.materialsConsumed),
-      isFavorite: Boolean(project.isFavorite),
-      status: project.status,
+      ownerId: SAFE_ID(cleanProject.ownerId),
+      title: MAX_STR(cleanProject.title, 180),
+      brief: cleanProject.brief,
+      sourceMaterials: (cleanProject.sourceMaterials ?? []).slice(0, 12),
+      concepts: (cleanProject.concepts ?? []).slice(0, 3),
+      selectedConceptId: MAX_STR(cleanProject.selectedConceptId, 128),
+      acceptedVisualSavedWithConsent: Boolean(cleanProject.acceptedVisualSavedWithConsent),
+      validationStage: cleanProject.validationStage,
+      costAssumptions: cleanProject.costAssumptions,
+      sustainability: cleanProject.sustainability,
+      atelierValidated: Boolean(cleanProject.atelierValidated),
+      isFavorite: Boolean(cleanProject.isFavorite),
+      isDemoProject: Boolean(cleanProject.isDemoProject),
+      status: cleanProject.status,
       updatedAt: serverTimestamp(),
       createdAt: existingSnap.exists() ? existingSnap.data().createdAt : serverTimestamp(),
     };
-    if (project.feasibilityReport) payload.feasibilityReport = project.feasibilityReport;
-    if (project.costEstimateDiy) payload.costEstimateDiy = project.costEstimateDiy;
-    if (project.costEstimateAtelier) payload.costEstimateAtelier = project.costEstimateAtelier;
-    if (project.bodyMeasurements) payload.bodyMeasurements = project.bodyMeasurements;
+    if (cleanProject.acceptedVisualUrl) {
+      payload.acceptedVisualUrl = MAX_STR(cleanProject.acceptedVisualUrl, 1200);
+    }
+    if (cleanProject.feasibilityReport) payload.feasibilityReport = cleanProject.feasibilityReport;
+    if (cleanProject.costEstimateDiy) payload.costEstimateDiy = cleanProject.costEstimateDiy;
+    if (cleanProject.costEstimateAtelier) payload.costEstimateAtelier = cleanProject.costEstimateAtelier;
+    if (cleanProject.bodyMeasurements) payload.bodyMeasurements = cleanProject.bodyMeasurements;
+    if (cleanProject.finalGarmentMeasurements) {
+      payload.finalGarmentMeasurements = cleanProject.finalGarmentMeasurements;
+    }
 
     await setDoc(docRef, payload);
   } catch (error) {
@@ -305,7 +224,7 @@ export async function saveQuotationDoc(quotation: Quotation): Promise<void> {
   try {
     const docRef = doc(db, 'quotations', id);
     const existingSnap = await getDoc(docRef);
-    const payload = {
+    const payload: Record<string, any> = {
       id,
       ownerId: SAFE_ID(quotation.ownerId),
       projectId: SAFE_ID(quotation.projectId),
@@ -314,9 +233,10 @@ export async function saveQuotationDoc(quotation: Quotation): Promise<void> {
       atelierName: MAX_STR(quotation.atelierName, 160),
       requestedAt: MAX_STR(quotation.requestedAt, 64),
       estimatedTotalEur: Number(quotation.estimatedTotalEur) || 0,
-      quotedTotalEur: Number(quotation.quotedTotalEur) || 0,
+      quotedTotalEur: quotation.quotedTotalEur === null ? null : Number(quotation.quotedTotalEur) || 0,
       leadTimeDays: Math.max(1, Number(quotation.leadTimeDays) || 10),
       status: quotation.status,
+      isDemoSimulation: Boolean(quotation.isDemoSimulation),
       notes: MAX_STR(quotation.notes, 1000),
       updatedAt: serverTimestamp(),
       createdAt: existingSnap.exists() ? existingSnap.data().createdAt : serverTimestamp(),
@@ -355,6 +275,7 @@ export async function saveOrderDoc(order: Order): Promise<void> {
       totalPriceEur: Number(order.totalPriceEur) || 0,
       paymentStatus: order.paymentStatus,
       productionStatus: order.productionStatus,
+      isDemoSimulation: Boolean(order.isDemoSimulation),
       updatedAt: serverTimestamp(),
       createdAt: existingSnap.exists() ? existingSnap.data().createdAt : serverTimestamp(),
     };
@@ -394,6 +315,50 @@ export async function saveNotificationDoc(notif: NotificationItem): Promise<void
   }
 }
 
+export async function markNotificationReadDoc(id: string): Promise<void> {
+  const safeId = SAFE_ID(id);
+  const path = `notifications/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'notifications', safeId), { read: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ==================== GDPR DATA DELETION (TRUTHFUL) ====================
+/**
+ * Deletes all user-owned Firestore documents across projects, quotations, orders,
+ * notifications, legacy garments/materialInventory collections, and user profile.
+ * Propagates any error honestly so UI never claims false deletion success.
+ */
+export async function deleteAllUserCloudData(uid: string): Promise<{ deletedCount: number }> {
+  const safeUid = SAFE_ID(uid);
+  const collectionsToPurge = [
+    'projects',
+    'quotations',
+    'orders',
+    'notifications',
+    'garments',
+    'materialInventory',
+  ];
+  let deletedCount = 0;
+
+  for (const colName of collectionsToPurge) {
+    const q = query(collection(db, colName), where('ownerId', '==', safeUid), limit(200));
+    const snap = await getDocs(q);
+    await Promise.all(
+      snap.docs.map(async (d) => {
+        await deleteDoc(d.ref);
+        deletedCount += 1;
+      }),
+    );
+  }
+
+  await deleteDoc(doc(db, 'users', safeUid));
+  deletedCount += 1;
+  return { deletedCount };
+}
+
 // ==================== PLATFORM CONFIG (ADMIN) ====================
 export async function loadPlatformConfig(): Promise<PlatformConfig | null> {
   const path = 'platformConfig/default';
@@ -418,6 +383,7 @@ export async function savePlatformConfigDoc(config: PlatformConfig): Promise<voi
       defaultDeliveryEur: Number(config.defaultDeliveryEur) || 6.5,
       paymentGatewayConfigured: Boolean(config.paymentGatewayConfigured),
       paymentProviderName: MAX_STR(config.paymentProviderName, 100),
+      partnerNetworkConfigured: Boolean(config.partnerNetworkConfigured),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

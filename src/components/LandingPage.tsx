@@ -163,7 +163,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
                   <span className="font-mono tabular-nums">PT-PT / EN</span>
                   <span aria-hidden="true">·</span>
                   <span>
-                    {language === 'en' ? 'Partner Ateliers in Portugal' : 'Ateliês Parceiros em Portugal'}
+                    {language === 'en'
+                      ? 'Zero Source Photo Retention (GDPR)'
+                      : 'Zero Retenção de Fotos de Origem (RGPD)'}
                   </span>
                 </div>
               </div>
@@ -187,8 +189,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
             <div className="max-w-2xl mb-12">
               <p className="text-xs text-[#8C7355] mb-3">
                 {language === 'en'
-                  ? 'UPLOAD → ANALYZE → RECOVER → DESIGN → OPTIMIZE → CREATE'
-                  : 'CARREGAR → ANALISAR → RECUPERAR → DESENHAR → OTIMIZAR → CRIAR'}
+                  ? 'TEMP PHOTOS → MEASUREMENTS → CUT & STYLE → 3 AI PROPOSALS → ACCEPT → PATTERNS'
+                  : 'FOTOS TEMPORÁRIAS → MEDIDAS → CORTE E ESTILO → 3 PROPOSTAS IA → ACEITAR → MOLDES'}
               </p>
               <h2 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
                 {t.landing.journeyTitle}
@@ -333,13 +335,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
             <div className="space-y-2 max-w-xl">
               <p className="text-xs text-[#C7B8A1]">
                 {language === 'en'
-                  ? 'Lisbon · Porto · Guimarães Partner Network'
-                  : 'Rede de Ateliês Parceiros · Lisboa · Porto · Guimarães'}
+                  ? 'Private Creation Sessions · Exportable Technical Dossiers · Zero Source Photo Storage'
+                  : 'Sessões Privadas de Criação · Dossiers Técnicos Exportáveis · Zero Retenção de Fotos'}
               </p>
               <h2 className="font-editorial text-3xl sm:text-4xl font-normal text-[#FAF8F5]">
                 {language === 'en'
-                  ? 'Ready to transform your wardrobe into bespoke couture?'
-                  : 'Pronta para transformar o teu guarda-roupa em peças de autor?'}
+                  ? 'Ready to transform old clothes into a bespoke new creation?'
+                  : 'Pronta para transformar roupa antiga numa peça completamente nova?'}
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-4">

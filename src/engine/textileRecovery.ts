@@ -2,18 +2,18 @@ import type {
   DataProvenance,
   FabricThickness,
   FabricType,
-  Garment,
   GarmentCategory,
   GarmentCondition,
-  MaterialInventoryItem,
   RecoveredPanel,
+  SessionSourceGarment,
+  SourceMaterialSummary,
   StretchLevel,
 } from '../types/studio';
 
 /**
  * Conservative textile recovery anatomy templates per garment category.
  * Dimensions are in centimeters for a baseline commercial size M; scaled conservatively
- * by commercial size ONLY as an initial estimate (never treated as exact measurement).
+ * by commercial size ONLY as an initial preliminary estimate (never treated as exact measurement).
  */
 interface PanelTemplate {
   sectionType: string;
@@ -26,7 +26,7 @@ interface PanelTemplate {
   defaultUsability: RecoveredPanel['usability'];
 }
 
-const SIZE_ESTIMATE_MULTIPLIER: Record<Garment['commercialSize'], number> = {
+const SIZE_ESTIMATE_MULTIPLIER: Record<SessionSourceGarment['commercialSize'], number> = {
   XS: 0.88,
   S: 0.94,
   M: 1.0,
@@ -34,13 +34,14 @@ const SIZE_ESTIMATE_MULTIPLIER: Record<Garment['commercialSize'], number> = {
   XL: 1.14,
   XXL: 1.21,
   Other: 1.0,
+  Unknown: 0.96, // Conservative default when commercial size is unknown
 };
 
 const CONDITION_LOSS_FACTOR: Record<GarmentCondition, number> = {
   excellent: 0.05,
   good: 0.1,
-  fair: 0.2,
-  worn: 0.35,
+  fair: 0.22,
+  worn: 0.38,
 };
 
 /** Standard seam allowance & cutting margin deduction (conservative) */
@@ -120,6 +121,9 @@ const CATEGORY_PANEL_TEMPLATES: Record<GarmentCategory, PanelTemplate[]> = {
     { sectionType: 'front_busk_panels', namePt: 'Painéis Frontais Estruturados', nameEn: 'Structured Front Panels', shape: 'curved', baseLengthCm: 32, baseWidthCm: 38, grainDirection: 'vertical', defaultUsability: 'medium' },
     { sectionType: 'back_lacing_panels', namePt: 'Painéis Traseiros', nameEn: 'Back Panels', shape: 'curved', baseLengthCm: 30, baseWidthCm: 36, grainDirection: 'vertical', defaultUsability: 'medium' },
   ],
+  fabric_remnant: [
+    { sectionType: 'remnant_sheet', namePt: 'Retalho Principal de Tecido', nameEn: 'Main Fabric Remnant', shape: 'rectangle', baseLengthCm: 100, baseWidthCm: 75, grainDirection: 'vertical', defaultUsability: 'high' },
+  ],
   other: [
     { sectionType: 'main_front', namePt: 'Painel Principal A', nameEn: 'Primary Panel A', shape: 'rectangle', baseLengthCm: 60, baseWidthCm: 45, grainDirection: 'vertical', defaultUsability: 'high' },
     { sectionType: 'main_back', namePt: 'Painel Principal B', nameEn: 'Primary Panel B', shape: 'rectangle', baseLengthCm: 60, baseWidthCm: 45, grainDirection: 'vertical', defaultUsability: 'high' },
@@ -140,7 +144,6 @@ export function calculatePanelUsableArea(
   const safeWidth = Math.max(0, widthCm);
   const grossAreaCm2 = Math.round(safeLength * safeWidth);
 
-  // Deduct seam allowance from each side (2 * 1.5 cm = 3 cm per axis)
   const netLength = Math.max(0, safeLength - STANDARD_SEAM_ALLOWANCE_CM * 2);
   const netWidth = Math.max(0, safeWidth - STANDARD_SEAM_ALLOWANCE_CM * 2);
 
@@ -165,15 +168,15 @@ export function calculatePanelUsableArea(
 }
 
 /**
- * Generates realistic multi-panel fabric breakdown for an existing garment.
- * Uses physical measurements when supplied; otherwise produces conservative AI-estimated panels
- * clearly labeled as 'ai_estimated' (never pretending commercial size is an exact measurement).
+ * Generates conservative multi-panel fabric breakdown for a source garment in a CreationSession.
+ * Uses physical garment dimensions when supplied; otherwise produces preliminary estimates
+ * explicitly marked 'ai_estimated' (never treating a commercial size as an exact measurement).
  */
 export function decomposeGarmentPanels(params: {
   garmentId: string;
   garmentName: string;
   category: GarmentCategory;
-  commercialSize: Garment['commercialSize'];
+  commercialSize: SessionSourceGarment['commercialSize'];
   fabricType: FabricType;
   mainColor: string;
   mainColorHex: string;
@@ -188,19 +191,30 @@ export function decomposeGarmentPanels(params: {
   const sizeMult = SIZE_ESTIMATE_MULTIPLIER[params.commercialSize] ?? 1.0;
   const baseDamage = Math.round((CONDITION_LOSS_FACTOR[params.condition] ?? 0.1) * 100);
 
-  // If user gave physical garment length/width, scale proportionally to the primary panel
+  const hasExplicitLength = Boolean(params.lengthCm && params.lengthCm > 15);
+  const hasExplicitWidth = Boolean(params.widthCm && params.widthCm > 15);
+
   const primaryTemplate = templates[0];
   const lengthScale =
-    params.lengthCm && params.lengthCm > 15 && primaryTemplate
-      ? params.lengthCm / primaryTemplate.baseLengthCm
+    hasExplicitLength && primaryTemplate
+      ? params.lengthCm! / primaryTemplate.baseLengthCm
       : sizeMult;
   const widthScale =
-    params.widthCm && params.widthCm > 15 && primaryTemplate
-      ? params.widthCm / (primaryTemplate.baseWidthCm * (params.category === 'jeans' || params.category === 'trousers' ? 1.8 : 1.0))
+    hasExplicitWidth && primaryTemplate
+      ? params.widthCm! /
+        (primaryTemplate.baseWidthCm *
+          (params.category === 'jeans' || params.category === 'trousers' ? 1.8 : 1.0))
       : sizeMult;
 
   const clampedLengthScale = Math.min(1.6, Math.max(0.6, lengthScale));
   const clampedWidthScale = Math.min(1.6, Math.max(0.6, widthScale));
+
+  // IMPORTANT HONESTY RULE: Derived panels from whole-garment estimates remain 'ai_estimated'
+  // unless both length & width were supplied physically AND caller explicitly marks physical measurement.
+  const panelProvenance: DataProvenance =
+    params.provenance === 'physically_measured' && hasExplicitLength && hasExplicitWidth
+      ? 'physically_measured'
+      : 'ai_estimated';
 
   return templates.map((tpl, idx) => {
     const lengthCm = Math.round(tpl.baseLengthCm * clampedLengthScale);
@@ -237,17 +251,17 @@ export function decomposeGarmentPanels(params: {
       stretch: params.stretch,
       damagePercent: baseDamage,
       usability,
-      provenance: params.provenance,
+      provenance: panelProvenance,
       confirmedDisassembled: false,
     };
   });
 }
 
 /**
- * Computes the 4 separate textile recovery records required by specification:
+ * Computes the 4 separate textile recovery records:
  * 1. Original garment dimensions (gross area)
  * 2. Estimated recoverable fabric
- * 3. Confirmed recovered fabric
+ * 3. Confirmed recovered fabric (ONLY from physically measured panels)
  * 4. Usable cutting area
  */
 export function summarizeGarmentRecovery(panels: RecoveredPanel[]): {
@@ -266,7 +280,9 @@ export function summarizeGarmentRecovery(panels: RecoveredPanel[]): {
     if (panel.usability !== 'unusable') {
       const recovered = Math.round(panel.grossAreaCm2 * (1 - panel.damagePercent / 100));
       estimatedRecoverableAreaCm2 += recovered;
-      if (panel.confirmedDisassembled || panel.provenance === 'physically_measured') {
+      // HONESTY RULE: Clicking "disassembled" alone without physical panel measurements
+      // must NOT inflate confirmed recovered area.
+      if (panel.provenance === 'physically_measured') {
         confirmedRecoveredAreaCm2 += recovered;
       }
       usableCuttingAreaCm2 += panel.usableAreaCm2;
@@ -284,88 +300,39 @@ export function summarizeGarmentRecovery(panels: RecoveredPanel[]): {
 /**
  * Detects missing physical measurements so the system never invents exact fabric quantities.
  */
-export function detectMissingMeasurements(garment: Pick<Garment, 'category' | 'measurements' | 'weightGsm'>): string[] {
+export function detectMissingMeasurements(
+  garment: Pick<SessionSourceGarment | SourceMaterialSummary, 'category' | 'measurements' | 'weightGsm' | 'compositionConfirmed'>,
+): string[] {
   const missing: string[] = [];
   if (!garment.measurements.lengthCm) missing.push('lengthCm');
   if (!garment.measurements.widthCm) missing.push('widthCm');
-  if ((garment.category === 'jeans' || garment.category === 'trousers' || garment.category === 'skirt') && !garment.measurements.waistCm) {
+  if (
+    (garment.category === 'jeans' || garment.category === 'trousers' || garment.category === 'skirt') &&
+    !garment.measurements.waistCm
+  ) {
     missing.push('waistCm');
   }
-  if ((garment.category === 'shirt' || garment.category === 'sweater' || garment.category === 'jacket' || garment.category === 'coat') && !garment.measurements.chestCm) {
+  if (
+    (garment.category === 'shirt' ||
+      garment.category === 'sweater' ||
+      garment.category === 'jacket' ||
+      garment.category === 'coat') &&
+    !garment.measurements.chestCm
+  ) {
     missing.push('chestCm');
   }
   if (!garment.weightGsm) missing.push('weightGsm');
+  if (!garment.compositionConfirmed) missing.push('composition');
   return missing;
 }
 
 /**
- * Converts confirmed disassembled panels of a garment into Material Inventory items.
+ * Verifies whether all usable panels across a set of garments have physically measured dimensions.
  */
-export function createInventoryFromGarment(garment: Garment, ownerId: string, nowIso: string): MaterialInventoryItem[] {
-  return garment.recoveredPanels
-    .filter((p) => p.usability !== 'unusable' && p.usableAreaCm2 > 0)
-    .map((panel) => ({
-      id: `inv_${panel.id}`,
-      ownerId,
-      garmentId: garment.id,
-      garmentName: garment.name,
-      panelId: panel.id,
-      panelName: panel.name,
-      material: panel.material,
-      color: panel.color,
-      colorHex: panel.colorHex,
-      lengthCm: panel.lengthCm,
-      widthCm: panel.widthCm,
-      grainDirection: panel.grainDirection,
-      stretch: panel.stretch,
-      totalAreaCm2: panel.usableAreaCm2,
-      reservedAreaCm2: 0,
-      consumedAreaCm2: 0,
-      remainingAreaCm2: panel.usableAreaCm2,
-      associatedProjectIds: [],
-      provenance: panel.provenance,
-      updatedAt: nowIso,
-    }));
-}
-
-/**
- * Safely reserves or consumes material without double-counting.
- */
-export function reserveMaterialInventory(
-  item: MaterialInventoryItem,
-  areaCm2: number,
-  projectId: string,
-  nowIso: string,
-): MaterialInventoryItem {
-  if (item.associatedProjectIds.includes(projectId)) {
-    return item; // Prevent double-counting the same project
-  }
-  const reservable = Math.min(item.remainingAreaCm2, Math.max(0, Math.round(areaCm2)));
-  return {
-    ...item,
-    reservedAreaCm2: item.reservedAreaCm2 + reservable,
-    remainingAreaCm2: Math.max(0, item.totalAreaCm2 - item.consumedAreaCm2 - (item.reservedAreaCm2 + reservable)),
-    associatedProjectIds: [...item.associatedProjectIds, projectId],
-    updatedAt: nowIso,
-  };
-}
-
-export function consumeReservedInventory(
-  item: MaterialInventoryItem,
-  areaCm2: number,
-  nowIso: string,
-): MaterialInventoryItem {
-  const toConsume = Math.min(item.totalAreaCm2 - item.consumedAreaCm2, Math.max(0, Math.round(areaCm2)));
-  const releasedReserved = Math.min(item.reservedAreaCm2, toConsume);
-  const newReserved = item.reservedAreaCm2 - releasedReserved;
-  const newConsumed = item.consumedAreaCm2 + toConsume;
-  return {
-    ...item,
-    reservedAreaCm2: newReserved,
-    consumedAreaCm2: newConsumed,
-    remainingAreaCm2: Math.max(0, item.totalAreaCm2 - newConsumed - newReserved),
-    updatedAt: nowIso,
-  };
+export function areAllPanelsPhysicallyMeasured(panels: RecoveredPanel[]): boolean {
+  const usable = panels.filter((p) => p.usability !== 'unusable' && p.usableAreaCm2 > 0);
+  if (usable.length === 0) return false;
+  return usable.every((p) => p.provenance === 'physically_measured');
 }
 
 export function estimateFabricGsm(fabricType: FabricType, thickness: FabricThickness): number {
@@ -379,6 +346,7 @@ export function estimateFabricGsm(fabricType: FabricType, thickness: FabricThick
     silk: 95,
     elastane: 190,
     mixed: 210,
+    unknown: 200,
   };
   const mult = thickness === 'light' ? 0.78 : thickness === 'heavy' ? 1.25 : 1.0;
   return Math.round((base[fabricType] ?? 200) * mult);

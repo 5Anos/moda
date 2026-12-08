@@ -1,59 +1,76 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../lib/firebase';
 import {
-  auth,
-  BOOTSTRAPPED_ADMIN_EMAIL,
-  googleProvider,
-} from '../lib/firebase';
-import {
-  deleteGarmentDoc,
+  deleteAllUserCloudData,
   deleteProjectDoc,
-  fetchMaterialInventory,
-  fetchUserGarments,
   fetchUserNotifications,
   fetchUserOrders,
   fetchUserProjects,
   fetchUserQuotations,
   loadPlatformConfig,
   loadUserProfile,
-  saveGarmentDoc,
-  saveMaterialInventoryDoc,
+  markNotificationReadDoc,
   saveNotificationDoc,
   saveOrderDoc,
   savePlatformConfigDoc,
   saveProjectDoc,
   saveQuotationDoc,
   saveUserProfile,
+  uploadAcceptedDesignVisualToStorage,
 } from '../lib/firestoreStore';
+import {
+  revokeGarmentPhotoUrls,
+  sanitizeSourceGarmentForPersistence,
+  stripSourcePhotosForPersistence,
+} from '../lib/imagePrivacy';
 import type {
   BodyMeasurements,
+  CreationSession,
+  CreationStep,
   CreditTransaction,
+  DesignBrief,
   DesignProject,
-  Garment,
+  FashionConcept,
+  FinalGarmentMeasurements,
   Language,
-  MaterialInventoryItem,
   NotificationItem,
   Order,
   PartnerAtelier,
   PlatformConfig,
   Quotation,
   RecoveredPanel,
+  SessionSourceGarment,
   StudioSection,
   UserProfile,
 } from '../types/studio';
 import {
-  buildUatStarterGarments,
-  DEFAULT_BODY_MEASUREMENTS,
+  buildDemoDesignBrief,
+  buildDemoSampleSessionGarments,
+  createEmptyCreationSession,
   DEFAULT_PLATFORM_CONFIG,
-  PARTNER_ATELIERS,
+  DEMO_BODY_MEASUREMENTS,
+  DEMO_EXAMPLE_ATELIERS,
+  EMPTY_BODY_MEASUREMENTS,
 } from '../data/seedStudio';
 import {
   calculatePanelUsableArea,
-  consumeReservedInventory,
-  createInventoryFromGarment,
-  reserveMaterialInventory,
   summarizeGarmentRecovery,
 } from '../engine/textileRecovery';
+import { runSmartFabricOptimization } from '../engine/fabricOptimizer';
+import {
+  calculateGarmentCost,
+  calculateSustainabilityMetrics,
+  DEFAULT_COST_ASSUMPTIONS,
+} from '../engine/costEstimator';
 import { TRANSLATIONS } from '../i18n/translations';
 
 interface StudioContextValue {
@@ -69,8 +86,35 @@ interface StudioContextValue {
   activeSection: StudioSection;
   setActiveSection: (s: StudioSection) => void;
   profile: UserProfile;
-  garments: Garment[];
-  inventory: MaterialInventoryItem[];
+  /** Strictly in-memory temporary creation session (NEVER persisted to DB/localStorage/IndexedDB) */
+  session: CreationSession;
+  startNewCreationSession: () => void;
+  discardCreationSession: () => void;
+  setSessionStep: (step: CreationStep) => void;
+  loadDemoSessionGarments: () => void;
+  upsertSessionSourceGarment: (garment: SessionSourceGarment) => void;
+  removeSessionSourceGarment: (garmentId: string) => void;
+  updateSessionGarmentPanel: (
+    garmentId: string,
+    panelId: string,
+    updates: Partial<RecoveredPanel>,
+  ) => void;
+  updateSessionBodyMeasurements: (measurements: BodyMeasurements) => void;
+  setSessionSaveBodyToProfile: (save: boolean) => void;
+  updateSessionFinalGarmentMeasurements: (measurements: FinalGarmentMeasurements) => void;
+  updateSessionBrief: (updates: Partial<DesignBrief>) => void;
+  setSessionProposals: (
+    proposals: FashionConcept[],
+    mode: 'live_ai' | 'demo_example',
+  ) => void;
+  selectSessionProposal: (proposalId: string) => void;
+  updateSessionProposal: (proposal: FashionConcept) => void;
+  acceptAndSaveSessionProposal: (options: {
+    proposalId: string;
+    saveGeneratedVisualWithConsent: boolean;
+    customTitle?: string;
+  }) => Promise<DesignProject | null>;
+  /** Persisted accepted DesignProjects ONLY */
   projects: DesignProject[];
   activeProjectId: string | null;
   setActiveProjectId: (id: string | null) => void;
@@ -86,16 +130,9 @@ interface StudioContextValue {
   signInWithGoogle: () => Promise<void>;
   enterDemoMode: () => void;
   signOutUser: () => Promise<void>;
-  loadUatStarterSuite: () => Promise<void>;
-  upsertGarment: (garment: Garment) => Promise<void>;
-  removeGarment: (garmentId: string) => Promise<void>;
-  updateGarmentPanel: (garmentId: string, panelId: string, updates: Partial<RecoveredPanel>) => Promise<void>;
-  confirmGarmentDisassembly: (garmentId: string) => Promise<void>;
   saveProject: (project: DesignProject) => Promise<void>;
   removeProject: (projectId: string) => Promise<void>;
   toggleFavoriteProject: (projectId: string) => Promise<void>;
-  reserveMaterialsForProject: (projectId: string) => Promise<void>;
-  consumeMaterialsForProject: (projectId: string) => Promise<void>;
   requestQuotation: (params: {
     project: DesignProject;
     atelier: PartnerAtelier;
@@ -105,12 +142,12 @@ interface StudioContextValue {
   approveQuotation: (quotationId: string) => Promise<void>;
   advanceOrderStatus: (orderId: string, nextStatus: Order['productionStatus']) => Promise<void>;
   updateProfile: (updates: Partial<UserProfile>) => Promise<void>;
-  updateBodyMeasurements: (measurements: BodyMeasurements) => Promise<void>;
+  grantAiProcessingConsent: () => Promise<void>;
   updatePlatformConfig: (config: PlatformConfig) => Promise<void>;
-  spendAiCredits: (amount: number, reason: string) => Promise<void>;
+  recordLocalCreditUsage: (amount: number, reason: string) => void;
   markNotificationRead: (id: string) => Promise<void>;
   exportPersonalData: () => void;
-  clearPersonalData: () => Promise<void>;
+  clearPersonalData: () => Promise<{ ok: boolean; error?: string }>;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -118,14 +155,14 @@ const StudioContext = createContext<StudioContextValue | null>(null);
 const DEMO_PROFILE: UserProfile = {
   uid: 'demo-atelier-guest',
   email: 'convidada@atelierreverie.pt',
-  displayName: 'Convidada Atelier',
+  displayName: 'Convidada Atelier (Demo)',
   preferredLanguage: 'pt-PT',
-  role: 'admin', // Allows full exploration of Admin console in Demo Preview Mode
-  aiCredits: 25,
+  role: 'admin',
+  aiCredits: 15,
   planId: 'free',
-  gdprConsent: true,
-  gdprConsentAt: new Date().toISOString(),
-  bodyMeasurements: DEFAULT_BODY_MEASUREMENTS,
+  gdprConsent: false,
+  aiProcessingConsent: false,
+  bodyMeasurements: DEMO_BODY_MEASUREMENTS,
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 };
@@ -142,8 +179,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeSection, setActiveSection] = useState<StudioSection>('dashboard');
 
   const [profile, setProfile] = useState<UserProfile>(DEMO_PROFILE);
-  const [garments, setGarments] = useState<Garment[]>([]);
-  const [inventory, setInventory] = useState<MaterialInventoryItem[]>([]);
+  const [session, setSession] = useState<CreationSession>(() =>
+    createEmptyCreationSession('pt-PT'),
+  );
   const [projects, setProjects] = useState<DesignProject[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
@@ -153,19 +191,42 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     {
       id: 'tx-welcome',
       ownerId: 'demo-atelier-guest',
-      amount: 25,
-      reason: 'Créditos iniciais de boas-vindas do estúdio',
+      amount: 15,
+      reason: 'Créditos iniciais da conta',
       createdAt: new Date().toISOString(),
     },
   ]);
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
-  const [toast, setToast] = useState<{ type: 'info' | 'success' | 'warning'; text: string } | null>(null);
+  const [toast, setToast] = useState<{ type: 'info' | 'success' | 'warning'; text: string } | null>(
+    null,
+  );
+
+  // Keep ref to latest session garments so unmount/sign-out always revokes Object URLs
+  const sessionGarmentsRef = useRef<SessionSourceGarment[]>(session.sourceGarments);
+  sessionGarmentsRef.current = session.sourceGarments;
+
+  useEffect(() => {
+    return () => {
+      revokeGarmentPhotoUrls(sessionGarmentsRef.current);
+    };
+  }, []);
+
+  // Warn user before leaving/reloading page if an active creation session has unsaved data
+  useEffect(() => {
+    if (!session.hasUnsavedChanges) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [session.hasUnsavedChanges]);
 
   const showToast = useCallback((type: 'info' | 'success' | 'warning', text: string) => {
     setToast({ type, text });
     window.setTimeout(() => {
       setToast((prev) => (prev?.text === text ? null : prev));
-    }, 4500);
+    }, 5000);
   }, []);
 
   const clearToast = useCallback(() => setToast(null), []);
@@ -199,7 +260,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [firebaseUser, profile.uid],
   );
 
-  // Firebase Auth listener + initial Cloud Firestore hydration
+  // Firebase Auth listener + hydration of ACCEPTED projects only (no permanent wardrobe/inventory)
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
@@ -218,18 +279,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         let loadedProfile = await loadUserProfile(user.uid);
         if (!loadedProfile) {
           const now = new Date().toISOString();
+          // PRIVACY: Explicit consents start FALSE until customer opts in explicitly
           loadedProfile = {
             uid: user.uid,
             email: user.email || '',
-            displayName: user.displayName || 'Atelier Member',
+            displayName: user.displayName || 'Membro Atelier',
             photoURL: user.photoURL || undefined,
             preferredLanguage: language,
             role: isBootstrappedAdmin ? 'admin' : 'customer',
-            aiCredits: 25,
+            aiCredits: 15,
             planId: 'free',
-            gdprConsent: true,
-            gdprConsentAt: now,
-            bodyMeasurements: DEFAULT_BODY_MEASUREMENTS,
+            gdprConsent: false,
+            aiProcessingConsent: false,
             createdAt: now,
             updatedAt: now,
           };
@@ -241,16 +302,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         const [
-          cloudGarments,
-          cloudInventory,
           cloudProjects,
           cloudQuotations,
           cloudOrders,
           cloudNotifications,
           cloudConfig,
         ] = await Promise.all([
-          fetchUserGarments(user.uid),
-          fetchMaterialInventory(user.uid),
           fetchUserProjects(user.uid),
           fetchUserQuotations(user.uid),
           fetchUserOrders(user.uid),
@@ -258,8 +315,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           loadPlatformConfig(),
         ]);
 
-        setGarments(cloudGarments);
-        setInventory(cloudInventory);
         setProjects(cloudProjects);
         if (cloudProjects.length > 0) {
           setActiveProjectId(cloudProjects[0].id);
@@ -291,13 +346,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveSection('dashboard');
       showToast(
         'success',
-        language === 'en' ? 'Signed in to Firebase Atelier.' : 'Sessão iniciada no Atelier Firebase.',
+        language === 'en'
+          ? 'Signed in to Firebase Atelier.'
+          : 'Sessão iniciada no Atelier Firebase.',
       );
     } catch (error: any) {
       showToast(
         'warning',
         error?.message ||
-          (language === 'en' ? 'Google sign-in was cancelled.' : 'O início de sessão com Google foi cancelado.'),
+          (language === 'en'
+            ? 'Google sign-in was cancelled.'
+            : 'O início de sessão com Google foi cancelado.'),
       );
     }
   }, [language, showToast]);
@@ -307,243 +366,428 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setActiveSection('dashboard');
   }, []);
 
+  const discardCreationSession = useCallback(() => {
+    revokeGarmentPhotoUrls(sessionGarmentsRef.current);
+    setSession(createEmptyCreationSession(language, profile.bodyMeasurements));
+  }, [language, profile.bodyMeasurements]);
+
+  const startNewCreationSession = useCallback(() => {
+    revokeGarmentPhotoUrls(sessionGarmentsRef.current);
+    setSession(createEmptyCreationSession(language, profile.bodyMeasurements));
+    setActiveSection('create');
+  }, [language, profile.bodyMeasurements]);
+
   const signOutUser = useCallback(async () => {
+    revokeGarmentPhotoUrls(sessionGarmentsRef.current);
     if (firebaseUser) {
       await signOut(auth);
     }
     setIsDemoMode(false);
-    setGarments([]);
-    setInventory([]);
+    setSession(createEmptyCreationSession(language));
     setProjects([]);
     setActiveProjectId(null);
     setQuotations([]);
     setOrders([]);
     setNotifications([]);
     setProfile(DEMO_PROFILE);
-  }, [firebaseUser]);
+  }, [firebaseUser, language]);
 
-  const loadUatStarterSuite = useCallback(async () => {
-    const ownerId = firebaseUser?.uid || profile.uid;
-    const starter = buildUatStarterGarments(ownerId, language);
-    setGarments((prev) => {
-      const existingIds = new Set(prev.map((g) => g.id));
-      const merged = [...prev, ...starter.filter((g) => !existingIds.has(g.id))];
-      return merged;
-    });
+  // ==================== TEMPORARY SESSION ACTIONS ====================
+  const setSessionStep = useCallback((step: CreationStep) => {
+    setSession((prev) => ({ ...prev, step }));
+  }, []);
 
-    if (firebaseUser) {
-      try {
-        await Promise.all(starter.map((g) => saveGarmentDoc(g)));
-      } catch (error) {
-        console.error('Failed persisting starter garments:', error);
-        showToast(
-          'warning',
-          language === 'en'
-            ? 'Error saving starter garments to Firebase.'
-            : 'Erro ao guardar as peças iniciais no Firebase.',
-        );
-        return;
-      }
-    }
-
-    await pushNotification(
-      'success',
-      language === 'en' ? '4 garments added to My Wardrobe' : '4 peças adicionadas ao Guarda-Roupa',
-      language === 'en'
-        ? 'Denim jeans, black skirt, white cotton shirt, and red sweater are ready for textile recovery and AI design.'
-        : 'Calças de ganga, saia preta, camisa branca e camisola vermelha prontas para recuperação têxtil e design IA.',
-      ownerId,
+  const loadDemoSessionGarments = useCallback(() => {
+    revokeGarmentPhotoUrls(sessionGarmentsRef.current);
+    const demoGarments = buildDemoSampleSessionGarments(language);
+    const demoBrief = buildDemoDesignBrief(
+      demoGarments.map((g) => g.id),
+      language,
     );
+    setSession((prev) => ({
+      ...prev,
+      sourceGarments: demoGarments,
+      bodyMeasurements: prev.bodyMeasurements.bustCm
+        ? prev.bodyMeasurements
+        : { ...DEMO_BODY_MEASUREMENTS },
+      brief: demoBrief,
+      proposals: [],
+      selectedProposalId: null,
+      generationMode: null,
+      hasUnsavedChanges: true,
+    }));
     showToast(
-      'success',
+      'info',
       language === 'en'
-        ? '4 demo garments loaded into My Wardrobe.'
-        : '4 peças de demonstração carregadas em O Meu Guarda-Roupa.',
+        ? '4 temporary demonstration garments loaded into this session (not saved permanently).'
+        : '4 peças temporárias de demonstração carregadas nesta sessão (não guardadas permanentemente).',
     );
-  }, [firebaseUser, language, profile.uid, pushNotification, showToast]);
+  }, [language, showToast]);
 
-  const upsertGarment = useCallback(
-    async (garment: Garment) => {
-      const ownerId = firebaseUser?.uid || profile.uid;
-      const summary = summarizeGarmentRecovery(garment.recoveredPanels);
-      const next: Garment = {
-        ...garment,
-        ownerId,
-        ...summary,
-        updatedAt: new Date().toISOString(),
+  const upsertSessionSourceGarment = useCallback((garment: SessionSourceGarment) => {
+    const summary = summarizeGarmentRecovery(garment.recoveredPanels);
+    const enriched: SessionSourceGarment = { ...garment, ...summary };
+    setSession((prev) => {
+      const exists = prev.sourceGarments.some((g) => g.id === enriched.id);
+      const nextGarments = exists
+        ? prev.sourceGarments.map((g) => (g.id === enriched.id ? enriched : g))
+        : [...prev.sourceGarments, enriched];
+      return {
+        ...prev,
+        sourceGarments: nextGarments,
+        brief: {
+          ...prev.brief,
+          selectedGarmentIds: nextGarments.map((g) => g.id),
+        },
+        hasUnsavedChanges: true,
       };
+    });
+  }, []);
 
-      if (firebaseUser) {
-        await saveGarmentDoc(next);
-      }
+  const removeSessionSourceGarment = useCallback((garmentId: string) => {
+    setSession((prev) => {
+      const target = prev.sourceGarments.find((g) => g.id === garmentId);
+      if (target) revokeGarmentPhotoUrls([target]);
+      const nextGarments = prev.sourceGarments.filter((g) => g.id !== garmentId);
+      return {
+        ...prev,
+        sourceGarments: nextGarments,
+        brief: {
+          ...prev.brief,
+          selectedGarmentIds: nextGarments.map((g) => g.id),
+        },
+        hasUnsavedChanges: nextGarments.length > 0 || prev.proposals.length > 0,
+      };
+    });
+  }, []);
 
-      setGarments((prev) => {
-        const exists = prev.some((g) => g.id === next.id);
-        return exists ? prev.map((g) => (g.id === next.id ? next : g)) : [next, ...prev];
+  const updateSessionGarmentPanel = useCallback(
+    (garmentId: string, panelId: string, updates: Partial<RecoveredPanel>) => {
+      setSession((prev) => {
+        const nextGarments = prev.sourceGarments.map((g) => {
+          if (g.id !== garmentId) return g;
+          const nextPanels = g.recoveredPanels.map((panel) => {
+            if (panel.id !== panelId) return panel;
+            const lengthCm = updates.lengthCm ?? panel.lengthCm;
+            const widthCm = updates.widthCm ?? panel.widthCm;
+            const shape = updates.shape ?? panel.shape;
+            const damagePercent = updates.damagePercent ?? panel.damagePercent;
+            const { grossAreaCm2, usableAreaCm2 } = calculatePanelUsableArea(
+              lengthCm,
+              widthCm,
+              shape,
+              damagePercent,
+            );
+            return {
+              ...panel,
+              ...updates,
+              lengthCm,
+              widthCm,
+              shape,
+              damagePercent,
+              grossAreaCm2,
+              usableAreaCm2,
+              provenance: updates.provenance ?? 'physically_measured',
+            };
+          });
+          const summary = summarizeGarmentRecovery(nextPanels);
+          return { ...g, recoveredPanels: nextPanels, ...summary };
+        });
+        return { ...prev, sourceGarments: nextGarments, hasUnsavedChanges: true };
       });
-
-      await pushNotification(
-        'success',
-        language === 'en' ? 'Garment saved' : 'Peça guardada',
-        language === 'en'
-          ? `"${next.name}" has been updated in your wardrobe.`
-          : `"${next.name}" foi atualizada no teu guarda-roupa.`,
-      );
-      showToast(
-        'success',
-        firebaseUser
-          ? language === 'en'
-            ? `"${next.name}" saved to Firebase.`
-            : `"${next.name}" guardada no Firebase.`
-          : language === 'en'
-            ? `"${next.name}" saved in session preview.`
-            : `"${next.name}" guardada na pré-visualização da sessão.`,
-      );
     },
-    [firebaseUser, language, profile.uid, pushNotification, showToast],
+    [],
   );
 
-  const removeGarment = useCallback(
-    async (garmentId: string) => {
-      if (firebaseUser) {
-        await deleteGarmentDoc(garmentId);
-      }
-      setGarments((prev) => prev.filter((g) => g.id !== garmentId));
-      setInventory((prev) => prev.filter((i) => i.garmentId !== garmentId));
-      showToast(
-        'info',
-        language === 'en' ? 'Garment removed from wardrobe.' : 'Peça eliminada do guarda-roupa.',
-      );
+  const updateSessionBodyMeasurements = useCallback((measurements: BodyMeasurements) => {
+    setSession((prev) => ({
+      ...prev,
+      bodyMeasurements: measurements,
+      hasUnsavedChanges: true,
+    }));
+  }, []);
+
+  const setSessionSaveBodyToProfile = useCallback((save: boolean) => {
+    setSession((prev) => ({ ...prev, saveBodyToProfile: save }));
+  }, []);
+
+  const updateSessionFinalGarmentMeasurements = useCallback(
+    (measurements: FinalGarmentMeasurements) => {
+      setSession((prev) => ({
+        ...prev,
+        finalGarmentMeasurements: measurements,
+        hasUnsavedChanges: true,
+      }));
     },
-    [firebaseUser, language, showToast],
+    [],
   );
 
-  const updateGarmentPanel = useCallback(
-    async (garmentId: string, panelId: string, updates: Partial<RecoveredPanel>) => {
-      const target = garments.find((g) => g.id === garmentId);
-      if (!target) return;
+  const updateSessionBrief = useCallback((updates: Partial<DesignBrief>) => {
+    setSession((prev) => ({
+      ...prev,
+      brief: { ...prev.brief, ...updates },
+      hasUnsavedChanges: true,
+    }));
+  }, []);
 
-      const updatedPanels = target.recoveredPanels.map((panel) => {
-        if (panel.id !== panelId) return panel;
-        const lengthCm = updates.lengthCm ?? panel.lengthCm;
-        const widthCm = updates.widthCm ?? panel.widthCm;
-        const shape = updates.shape ?? panel.shape;
-        const damagePercent = updates.damagePercent ?? panel.damagePercent;
-        const { grossAreaCm2, usableAreaCm2 } = calculatePanelUsableArea(
-          lengthCm,
-          widthCm,
-          shape,
-          damagePercent,
-        );
+  const setSessionProposals = useCallback(
+    (proposals: FashionConcept[], mode: 'live_ai' | 'demo_example') => {
+      setSession((prev) => {
+        const allPanels = prev.sourceGarments.flatMap((g) => g.recoveredPanels);
+        const evaluated = proposals.slice(0, 3).map((proposal) => {
+          const report = runSmartFabricOptimization({
+            patternPieces: proposal.patternPieces,
+            availablePanels: allPanels,
+            additionalMaterials: proposal.additionalMaterials,
+            atelierValidated: false,
+            language,
+          });
+          return {
+            ...proposal,
+            validationStage: report.validationStage,
+            feasibilityReport: report,
+          };
+        });
         return {
-          ...panel,
-          ...updates,
-          lengthCm,
-          widthCm,
-          shape,
-          damagePercent,
-          grossAreaCm2,
-          usableAreaCm2,
-          provenance: updates.provenance ?? 'physically_measured',
+          ...prev,
+          proposals: evaluated,
+          selectedProposalId: evaluated[0]?.id ?? null,
+          generationMode: mode,
+          step: 'proposals',
+          hasUnsavedChanges: true,
         };
       });
-
-      const summary = summarizeGarmentRecovery(updatedPanels);
-      const updatedGarment: Garment = {
-        ...target,
-        recoveredPanels: updatedPanels,
-        ...summary,
-        updatedAt: new Date().toISOString(),
-      };
-
-      if (firebaseUser) {
-        await saveGarmentDoc(updatedGarment);
-      }
-      setGarments((prev) => prev.map((g) => (g.id === garmentId ? updatedGarment : g)));
-      showToast(
-        'success',
-        language === 'en' ? 'Panel dimensions updated.' : 'Dimensões do painel atualizadas.',
-      );
     },
-    [firebaseUser, garments, language, showToast],
+    [language],
   );
 
-  const confirmGarmentDisassembly = useCallback(
-    async (garmentId: string) => {
-      const target = garments.find((g) => g.id === garmentId);
-      if (!target) return;
+  const selectSessionProposal = useCallback((proposalId: string) => {
+    setSession((prev) => ({ ...prev, selectedProposalId: proposalId }));
+  }, []);
 
+  const updateSessionProposal = useCallback(
+    (proposal: FashionConcept) => {
+      setSession((prev) => {
+        const allPanels = prev.sourceGarments.flatMap((g) => g.recoveredPanels);
+        const report = runSmartFabricOptimization({
+          patternPieces: proposal.patternPieces,
+          availablePanels: allPanels,
+          additionalMaterials: proposal.additionalMaterials,
+          atelierValidated: false,
+          language,
+        });
+        const evaluated: FashionConcept = {
+          ...proposal,
+          validationStage: report.validationStage,
+          feasibilityReport: report,
+        };
+        return {
+          ...prev,
+          proposals: prev.proposals.map((p) => (p.id === evaluated.id ? evaluated : p)),
+          hasUnsavedChanges: true,
+        };
+      });
+    },
+    [language],
+  );
+
+  // ==================== EXPLICIT ACCEPTANCE & SAVE (ZERO SOURCE PHOTOS) ====================
+  const acceptAndSaveSessionProposal = useCallback(
+    async (options: {
+      proposalId: string;
+      saveGeneratedVisualWithConsent: boolean;
+      customTitle?: string;
+    }): Promise<DesignProject | null> => {
+      const chosen = session.proposals.find((p) => p.id === options.proposalId);
+      if (!chosen) return null;
+
+      const ownerId = firebaseUser?.uid || profile.uid;
       const now = new Date().toISOString();
-      const confirmedPanels = target.recoveredPanels.map((p) => ({
-        ...p,
-        confirmedDisassembled: true,
-        provenance: p.provenance === 'ai_estimated' ? ('user_confirmed' as const) : p.provenance,
-      }));
-      const summary = summarizeGarmentRecovery(confirmedPanels);
-      const updatedGarment: Garment = {
-        ...target,
-        recoveredPanels: confirmedPanels,
-        ...summary,
-        disassemblyConfirmed: true,
+      const projectId = `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const sanitizedSources = session.sourceGarments.map(sanitizeSourceGarmentForPersistence);
+      const allPanels = sanitizedSources.flatMap((s) => s.recoveredPanels);
+      const feasibility = runSmartFabricOptimization({
+        patternPieces: chosen.patternPieces,
+        availablePanels: allPanels,
+        additionalMaterials: chosen.additionalMaterials,
+        atelierValidated: false,
+        language,
+      });
+
+      const costAssumptions = {
+        ...DEFAULT_COST_ASSUMPTIONS,
+        tailorHourlyRateEur: platformConfig.defaultHourlyRateEur,
+        vatPercent: platformConfig.defaultVatPercent,
+        platformFeePercent: platformConfig.defaultPlatformFeePercent,
+        deliveryEur: platformConfig.defaultDeliveryEur,
+      };
+
+      const costEstimateDiy = calculateGarmentCost({
+        concept: chosen,
+        feasibility,
+        assumptions: costAssumptions,
+        productionMode: 'diy',
+        priceStage: 'estimated',
+        language,
+      });
+      const costEstimateAtelier = calculateGarmentCost({
+        concept: chosen,
+        feasibility,
+        assumptions: costAssumptions,
+        productionMode: 'atelier',
+        priceStage: 'estimated',
+        language,
+      });
+      const sustainability = calculateSustainabilityMetrics({
+        sourceGarments: sanitizedSources,
+        feasibility,
+        additionalMaterialsCount: chosen.additionalMaterials.length,
+      });
+
+      // ONLY upload accepted AI-generated visual if user explicitly consented AND signed in
+      let acceptedVisualUrl: string | undefined;
+      if (
+        options.saveGeneratedVisualWithConsent &&
+        chosen.previewImageUrl &&
+        chosen.visualKind === 'ai_generated' &&
+        firebaseUser
+      ) {
+        const uploaded = await uploadAcceptedDesignVisualToStorage(
+          firebaseUser.uid,
+          projectId,
+          chosen.previewImageUrl,
+        );
+        if (uploaded) acceptedVisualUrl = uploaded;
+      } else if (
+        options.saveGeneratedVisualWithConsent &&
+        chosen.previewImageUrl &&
+        !chosen.previewImageUrl.startsWith('data:image/') &&
+        !chosen.previewImageUrl.startsWith('blob:')
+      ) {
+        acceptedVisualUrl = chosen.previewImageUrl;
+      }
+
+      const rawProject: DesignProject = {
+        id: projectId,
+        ownerId,
+        title: (options.customTitle || chosen.name).trim(),
+        brief: { ...session.brief },
+        sourceMaterials: sanitizedSources,
+        concepts: session.proposals.map((p) => ({
+          ...p,
+          validationStage:
+            p.id === chosen.id ? feasibility.validationStage : p.validationStage,
+          feasibilityReport: p.id === chosen.id ? feasibility : p.feasibilityReport,
+        })),
+        selectedConceptId: chosen.id,
+        acceptedVisualUrl,
+        acceptedVisualSavedWithConsent: Boolean(acceptedVisualUrl),
+        validationStage: feasibility.validationStage,
+        feasibilityReport: feasibility,
+        costEstimateDiy,
+        costEstimateAtelier,
+        costAssumptions,
+        sustainability,
+        bodyMeasurements: session.bodyMeasurements.bustCm
+          ? { ...session.bodyMeasurements }
+          : undefined,
+        finalGarmentMeasurements: { ...session.finalGarmentMeasurements },
+        atelierValidated: false,
+        isFavorite: false,
+        isDemoProject: session.generationMode === 'demo_example' || Boolean(chosen.isDemoConcept),
+        status: 'accepted',
+        createdAt: now,
         updatedAt: now,
       };
 
-      const ownerId = firebaseUser?.uid || profile.uid;
-      const newItems = createInventoryFromGarment(updatedGarment, ownerId, now);
+      // Guarantee zero source photos / data URLs / blob URLs persist
+      const cleanProject = stripSourcePhotosForPersistence(rawProject);
 
       if (firebaseUser) {
-        await saveGarmentDoc(updatedGarment);
-        await Promise.all(newItems.map((it) => saveMaterialInventoryDoc(it)));
+        await saveProjectDoc(cleanProject);
+        if (session.saveBodyToProfile && session.bodyMeasurements.bustCm) {
+          const nextProfile: UserProfile = {
+            ...profile,
+            bodyMeasurements: { ...session.bodyMeasurements },
+            updatedAt: now,
+          };
+          await saveUserProfile(nextProfile, false);
+          setProfile(nextProfile);
+        }
+      } else if (session.saveBodyToProfile && session.bodyMeasurements.bustCm) {
+        setProfile((prev) => ({
+          ...prev,
+          bodyMeasurements: { ...session.bodyMeasurements },
+          updatedAt: now,
+        }));
       }
 
-      setGarments((prev) => prev.map((g) => (g.id === garmentId ? updatedGarment : g)));
-      setInventory((prev) => {
-        const filtered = prev.filter((item) => item.garmentId !== garmentId);
-        return [...newItems, ...filtered];
-      });
+      setProjects((prev) => [cleanProject, ...prev]);
+      setActiveProjectId(cleanProject.id);
+
+      // Clean up temporary session & revoke all source photo Object URLs immediately upon completion
+      revokeGarmentPhotoUrls(sessionGarmentsRef.current);
+      setSession(
+        createEmptyCreationSession(
+          language,
+          session.saveBodyToProfile ? session.bodyMeasurements : profile.bodyMeasurements,
+        ),
+      );
 
       await pushNotification(
         'success',
-        language === 'en' ? 'Recovered panels added to Material Library' : 'Painéis adicionados à Biblioteca de Materiais',
+        language === 'en' ? 'Creation accepted & saved' : 'Criação aceite e guardada',
         language === 'en'
-          ? `${newItems.length} usable panels from "${target.name}" are now tracked in your inventory.`
-          : `${newItems.length} painéis úteis de "${target.name}" foram registados no teu inventário.`,
+          ? `"${cleanProject.title}" was saved to My Creations. Temporary source photographs were cleared from memory.`
+          : `"${cleanProject.title}" foi guardada em As Minhas Criações. As fotografias temporárias de origem foram removidas da memória.`,
       );
-      showToast(
-        'success',
-        language === 'en'
-          ? 'Disassembly confirmed and added to Material Library.'
-          : 'Desmontagem confirmada e adicionada à Biblioteca de Materiais.',
-      );
-    },
-    [firebaseUser, garments, language, profile.uid, pushNotification, showToast],
-  );
-
-  const saveProject = useCallback(
-    async (project: DesignProject) => {
-      const ownerId = firebaseUser?.uid || profile.uid;
-      const next: DesignProject = {
-        ...project,
-        ownerId,
-        updatedAt: new Date().toISOString(),
-      };
-      if (firebaseUser) {
-        await saveProjectDoc(next);
-      }
-      setProjects((prev) => {
-        const exists = prev.some((p) => p.id === next.id);
-        return exists ? prev.map((p) => (p.id === next.id ? next : p)) : [next, ...prev];
-      });
-      setActiveProjectId(next.id);
       showToast(
         'success',
         firebaseUser
           ? language === 'en'
-            ? `Project "${next.title}" saved to Firebase.`
-            : `Projeto "${next.title}" guardado no Firebase.`
+            ? `"${cleanProject.title}" saved to Firebase (source photos cleared).`
+            : `"${cleanProject.title}" guardada no Firebase (fotografias de origem limpas).`
           : language === 'en'
-            ? `Project "${next.title}" saved in preview session.`
-            : `Projeto "${next.title}" guardado na sessão de demonstração.`,
+            ? `"${cleanProject.title}" saved in preview session (source photos cleared).`
+            : `"${cleanProject.title}" guardada na sessão de demonstração (fotografias de origem limpas).`,
+      );
+      return cleanProject;
+    },
+    [
+      firebaseUser,
+      language,
+      platformConfig.defaultDeliveryEur,
+      platformConfig.defaultHourlyRateEur,
+      platformConfig.defaultPlatformFeePercent,
+      platformConfig.defaultVatPercent,
+      profile,
+      pushNotification,
+      session,
+      showToast,
+    ],
+  );
+
+  // ==================== ACCEPTED PROJECTS ====================
+  const saveProject = useCallback(
+    async (project: DesignProject) => {
+      const ownerId = firebaseUser?.uid || profile.uid;
+      const clean = stripSourcePhotosForPersistence({
+        ...project,
+        ownerId,
+        updatedAt: new Date().toISOString(),
+      });
+      if (firebaseUser) {
+        await saveProjectDoc(clean);
+      }
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === clean.id);
+        return exists ? prev.map((p) => (p.id === clean.id ? clean : p)) : [clean, ...prev];
+      });
+      setActiveProjectId(clean.id);
+      showToast(
+        'success',
+        language === 'en' ? `Creation "${clean.title}" updated.` : `Criação "${clean.title}" atualizada.`,
       );
     },
     [firebaseUser, language, profile.uid, showToast],
@@ -558,8 +802,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (activeProjectId === projectId) {
         setActiveProjectId(null);
       }
+      showToast(
+        'info',
+        language === 'en' ? 'Creation removed.' : 'Criação eliminada.',
+      );
     },
-    [activeProjectId, firebaseUser],
+    [activeProjectId, firebaseUser, language, showToast],
   );
 
   const toggleFavoriteProject = useCallback(
@@ -571,76 +819,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [projects, saveProject],
   );
 
-  const reserveMaterialsForProject = useCallback(
-    async (projectId: string) => {
-      const proj = projects.find((p) => p.id === projectId);
-      if (!proj || proj.materialsReserved) return;
-      const now = new Date().toISOString();
-      const layoutMap = new Map<string, number>();
-      for (const l of proj.feasibilityReport?.panelLayouts ?? []) {
-        if (l.usedAreaCm2 > 0) {
-          layoutMap.set(l.panelId, l.usedAreaCm2);
-        }
-      }
-
-      const updatedInv = inventory.map((item) => {
-        const used = layoutMap.get(item.panelId) ?? 0;
-        if (used <= 0) return item;
-        return reserveMaterialInventory(item, used, projectId, now);
-      });
-
-      if (firebaseUser) {
-        await Promise.all(
-          updatedInv
-            .filter((it) => it.associatedProjectIds.includes(projectId))
-            .map((it) => saveMaterialInventoryDoc(it)),
-        );
-      }
-      setInventory(updatedInv);
-      await saveProject({ ...proj, materialsReserved: true });
-      showToast(
-        'success',
-        language === 'en'
-          ? 'Materials reserved in Material Library (no double-counting).'
-          : 'Materiais reservados na Biblioteca sem dupla contagem.',
-      );
-    },
-    [firebaseUser, inventory, language, projects, saveProject, showToast],
-  );
-
-  const consumeMaterialsForProject = useCallback(
-    async (projectId: string) => {
-      const proj = projects.find((p) => p.id === projectId);
-      if (!proj || proj.materialsConsumed) return;
-      const now = new Date().toISOString();
-      const layoutMap = new Map<string, number>();
-      for (const l of proj.feasibilityReport?.panelLayouts ?? []) {
-        if (l.usedAreaCm2 > 0) {
-          layoutMap.set(l.panelId, l.usedAreaCm2);
-        }
-      }
-
-      const updatedInv = inventory.map((item) => {
-        const used = layoutMap.get(item.panelId) ?? 0;
-        if (used <= 0) return item;
-        return consumeReservedInventory(item, used, now);
-      });
-
-      if (firebaseUser) {
-        await Promise.all(updatedInv.map((it) => saveMaterialInventoryDoc(it)));
-      }
-      setInventory(updatedInv);
-      await saveProject({ ...proj, materialsReserved: true, materialsConsumed: true });
-      showToast(
-        'success',
-        language === 'en'
-          ? 'Physical fabric consumption confirmed in inventory.'
-          : 'Consumo físico de tecido confirmado no inventário.',
-      );
-    },
-    [firebaseUser, inventory, language, projects, saveProject, showToast],
-  );
-
+  // ==================== QUOTATIONS & ORDERS (HONEST DEMO / UNCONFIGURED SEPARATION) ====================
   const requestQuotation = useCallback(
     async (params: {
       project: DesignProject;
@@ -650,10 +829,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }) => {
       const ownerId = firebaseUser?.uid || profile.uid;
       const now = new Date().toISOString();
-      const rateRatio = params.atelier.hourlyRateEur / Math.max(1, platformConfig.defaultHourlyRateEur);
-      const quotedTotalEur = Math.round(params.estimatedTotalEur * rateRatio * 100) / 100;
+      const rateRatio =
+        params.atelier.hourlyRateEur / Math.max(1, platformConfig.defaultHourlyRateEur);
+      const isDemo = params.atelier.isDemoExample || !platformConfig.partnerNetworkConfigured;
+      const simulatedTotal = Math.round(params.estimatedTotalEur * rateRatio * 100) / 100;
 
-      // Ensure project exists in Firestore before quotation references projectId
       if (firebaseUser) {
         await saveProjectDoc({ ...params.project, ownerId, status: 'quotation_requested' });
       }
@@ -667,10 +847,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         atelierName: params.atelier.name,
         requestedAt: now,
         estimatedTotalEur: params.estimatedTotalEur,
-        quotedTotalEur,
+        quotedTotalEur: isDemo ? simulatedTotal : null,
         leadTimeDays: params.atelier.leadTimeDays,
-        status: 'quoted',
-        notes: params.notes || (language === 'en' ? 'Technical package attached.' : 'Dossier técnico anexado.'),
+        status: isDemo ? 'requested' : 'awaiting_atelier_response',
+        isDemoSimulation: isDemo,
+        notes:
+          params.notes ||
+          (language === 'en' ? 'Technical dossier attached.' : 'Dossier técnico anexado.'),
         updatedAt: now,
       };
 
@@ -683,20 +866,28 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
 
       await pushNotification(
-        'success',
-        language === 'en' ? 'Atelier quotation received' : 'Orçamento de ateliê registado',
+        'info',
+        language === 'en' ? 'Quotation request logged' : 'Pedido de orçamento registado',
         language === 'en'
-          ? `${params.atelier.name} responded with €${quotedTotalEur.toFixed(2)} (${params.atelier.leadTimeDays} days).`
-          : `${params.atelier.name} apresentou proposta indicativa de €${quotedTotalEur.toFixed(2)} (${params.atelier.leadTimeDays} dias).`,
+          ? `Request logged for "${params.project.title}" (${isDemo ? 'demo simulation' : 'awaiting partner response'}).`
+          : `Pedido registado para "${params.project.title}" (${isDemo ? 'simulação de demonstração' : 'a aguardar resposta do ateliê'}).`,
       );
       showToast(
         'success',
         language === 'en'
-          ? `Quotation requested from ${params.atelier.name}.`
-          : `Orçamento solicitado a ${params.atelier.name}.`,
+          ? 'Quotation request recorded.'
+          : 'Pedido de orçamento registado.',
       );
     },
-    [firebaseUser, language, platformConfig.defaultHourlyRateEur, profile.uid, pushNotification, showToast],
+    [
+      firebaseUser,
+      language,
+      platformConfig.defaultHourlyRateEur,
+      platformConfig.partnerNetworkConfigured,
+      profile.uid,
+      pushNotification,
+      showToast,
+    ],
   );
 
   const approveQuotation = useCallback(
@@ -714,9 +905,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         quotationId: q.id,
         atelierId: q.atelierId,
         atelierName: q.atelierName,
-        totalPriceEur: q.quotedTotalEur,
-        paymentStatus: platformConfig.paymentGatewayConfigured ? 'awaiting_payment' : 'pending_gateway_config',
+        totalPriceEur: q.quotedTotalEur ?? q.estimatedTotalEur,
+        paymentStatus: platformConfig.paymentGatewayConfigured
+          ? 'awaiting_payment'
+          : 'pending_gateway_config',
         productionStatus: 'confirmed',
+        isDemoSimulation: Boolean(q.isDemoSimulation),
         createdAt: now,
         updatedAt: now,
       };
@@ -732,46 +926,43 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         prev.map((p) => (p.id === q.projectId ? { ...p, status: 'in_production' } : p)),
       );
 
-      await pushNotification(
-        'success',
-        language === 'en' ? 'Production order created' : 'Encomenda de confeção criada',
-        language === 'en'
-          ? `Order for "${q.projectTitle}" confirmed with ${q.atelierName}.`
-          : `Encomenda de "${q.projectTitle}" confirmada com ${q.atelierName}.`,
-      );
       showToast(
         'success',
         language === 'en'
-          ? 'Quotation approved and production order created.'
-          : 'Orçamento aprovado e encomenda criada.',
+          ? 'Demo order recorded (no live payment charged).'
+          : 'Encomenda de demonstração registada (nenhum pagamento cobrado).',
       );
-      setActiveSection('orders');
     },
-    [firebaseUser, language, platformConfig.paymentGatewayConfigured, profile.uid, pushNotification, quotations, showToast],
+    [firebaseUser, language, platformConfig.paymentGatewayConfigured, profile.uid, quotations, showToast],
   );
 
   const advanceOrderStatus = useCallback(
     async (orderId: string, nextStatus: Order['productionStatus']) => {
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
-      const updated: Order = { ...target, productionStatus: nextStatus, updatedAt: new Date().toISOString() };
+      const updated: Order = {
+        ...target,
+        productionStatus: nextStatus,
+        updatedAt: new Date().toISOString(),
+      };
       if (firebaseUser) {
         await saveOrderDoc(updated);
       }
       setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
-      showToast(
-        'info',
-        language === 'en' ? `Order status updated: ${nextStatus}` : `Estado da encomenda atualizado: ${nextStatus}`,
-      );
     },
-    [firebaseUser, language, orders, showToast],
+    [firebaseUser, orders],
   );
 
+  // ==================== PROFILE, CONSENT & GDPR ====================
   const updateProfile = useCallback(
     async (updates: Partial<UserProfile>) => {
       const next: UserProfile = {
         ...profile,
         ...updates,
+        // Never allow client helper to self-elevate role/credits/planId
+        role: profile.role,
+        aiCredits: profile.aiCredits,
+        planId: profile.planId,
         updatedAt: new Date().toISOString(),
       };
       if (firebaseUser) {
@@ -786,12 +977,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [firebaseUser, language, profile, showToast],
   );
 
-  const updateBodyMeasurements = useCallback(
-    async (measurements: BodyMeasurements) => {
-      await updateProfile({ bodyMeasurements: measurements });
-    },
-    [updateProfile],
-  );
+  const grantAiProcessingConsent = useCallback(async () => {
+    const now = new Date().toISOString();
+    const next: UserProfile = {
+      ...profile,
+      aiProcessingConsent: true,
+      aiProcessingConsentAt: now,
+      updatedAt: now,
+    };
+    if (firebaseUser) {
+      await saveUserProfile(next, false);
+    }
+    setProfile(next);
+  }, [firebaseUser, profile]);
 
   const updatePlatformConfig = useCallback(
     async (config: PlatformConfig) => {
@@ -808,9 +1006,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [firebaseUser, language, showToast],
   );
 
-  const spendAiCredits = useCallback(
-    async (amount: number, reason: string) => {
-      const remaining = Math.max(0, profile.aiCredits - amount);
+  const recordLocalCreditUsage = useCallback(
+    (amount: number, reason: string) => {
       const tx: CreditTransaction = {
         id: `tx_${Date.now()}`,
         ownerId: firebaseUser?.uid || profile.uid,
@@ -819,33 +1016,34 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createdAt: new Date().toISOString(),
       };
       setCreditTransactions((prev) => [tx, ...prev]);
-      const next = { ...profile, aiCredits: remaining, updatedAt: new Date().toISOString() };
-      setProfile(next);
-      if (firebaseUser) {
-        try {
-          await saveUserProfile(next, false);
-        } catch (err) {
-          console.error('Credit deduction sync error:', err);
-        }
-      }
+      setProfile((prev) => ({
+        ...prev,
+        aiCredits: Math.max(0, prev.aiCredits - amount),
+      }));
     },
-    [firebaseUser, profile],
+    [firebaseUser, profile.uid],
   );
 
   const markNotificationRead = useCallback(
     async (id: string) => {
       setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      if (firebaseUser) {
+        try {
+          await markNotificationReadDoc(id);
+        } catch {
+          // Ignore non-critical read-state sync failures
+        }
+      }
     },
-    [],
+    [firebaseUser],
   );
 
   const exportPersonalData = useCallback(() => {
     const bundle = {
       exportedAt: new Date().toISOString(),
-      gdprNotice: 'Atelier Reverie Personal Data Portability Export (EU GDPR Art. 20)',
+      gdprNotice:
+        'Atelier Reverie Personal Data Portability Export (EU GDPR Art. 20). Original source photographs are never stored.',
       profile,
-      garments,
-      inventory,
       projects,
       quotations,
       orders,
@@ -857,25 +1055,49 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     a.download = `atelier-reverie-gdpr-export-${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [garments, inventory, orders, profile, projects, quotations]);
+  }, [orders, profile, projects, quotations]);
 
-  const clearPersonalData = useCallback(async () => {
-    if (firebaseUser) {
-      await Promise.all(garments.map((g) => deleteGarmentDoc(g.id)));
-      await Promise.all(projects.map((p) => deleteProjectDoc(p.id)));
+  const clearPersonalData = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      if (firebaseUser) {
+        // Must succeed on Firestore before reporting success
+        await deleteAllUserCloudData(firebaseUser.uid);
+      }
+      revokeGarmentPhotoUrls(sessionGarmentsRef.current);
+      setSession(createEmptyCreationSession(language));
+      setProjects([]);
+      setActiveProjectId(null);
+      setQuotations([]);
+      setOrders([]);
+      setNotifications([]);
+      setProfile((prev) => ({
+        ...prev,
+        bodyMeasurements: { ...EMPTY_BODY_MEASUREMENTS },
+        gdprConsent: false,
+        aiProcessingConsent: false,
+      }));
+      showToast(
+        'info',
+        firebaseUser
+          ? language === 'en'
+            ? 'All your cloud records in Firestore were deleted.'
+            : 'Todos os teus registos na nuvem Firebase foram eliminados.'
+          : language === 'en'
+            ? 'Local preview session data cleared.'
+            : 'Dados da sessão de demonstração local limpos.',
+      );
+      return { ok: true };
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : language === 'en'
+            ? 'Failed to delete cloud records. Please retry.'
+            : 'Falha ao eliminar os registos na nuvem. Tente novamente.';
+      showToast('warning', msg);
+      return { ok: false, error: msg };
     }
-    setGarments([]);
-    setInventory([]);
-    setProjects([]);
-    setActiveProjectId(null);
-    setQuotations([]);
-    setOrders([]);
-    setNotifications([]);
-    showToast(
-      'info',
-      language === 'en' ? 'Personal wardrobe and project records cleared.' : 'Registos pessoais de guarda-roupa e projetos removidos.',
-    );
-  }, [firebaseUser, garments, language, projects, showToast]);
+  }, [firebaseUser, language, showToast]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null,
@@ -901,8 +1123,22 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     activeSection,
     setActiveSection,
     profile,
-    garments,
-    inventory,
+    session,
+    startNewCreationSession,
+    discardCreationSession,
+    setSessionStep,
+    loadDemoSessionGarments,
+    upsertSessionSourceGarment,
+    removeSessionSourceGarment,
+    updateSessionGarmentPanel,
+    updateSessionBodyMeasurements,
+    setSessionSaveBodyToProfile,
+    updateSessionFinalGarmentMeasurements,
+    updateSessionBrief,
+    setSessionProposals,
+    selectSessionProposal,
+    updateSessionProposal,
+    acceptAndSaveSessionProposal,
     projects,
     activeProjectId,
     setActiveProjectId,
@@ -911,30 +1147,23 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     orders,
     notifications,
     creditTransactions,
-    partnerAteliers: PARTNER_ATELIERS,
+    partnerAteliers: DEMO_EXAMPLE_ATELIERS,
     platformConfig,
     toast,
     clearToast,
     signInWithGoogle,
     enterDemoMode,
     signOutUser,
-    loadUatStarterSuite,
-    upsertGarment,
-    removeGarment,
-    updateGarmentPanel,
-    confirmGarmentDisassembly,
     saveProject,
     removeProject,
     toggleFavoriteProject,
-    reserveMaterialsForProject,
-    consumeMaterialsForProject,
     requestQuotation,
     approveQuotation,
     advanceOrderStatus,
     updateProfile,
-    updateBodyMeasurements,
+    grantAiProcessingConsent,
     updatePlatformConfig,
-    spendAiCredits,
+    recordLocalCreditUsage,
     markNotificationRead,
     exportPersonalData,
     clearPersonalData,

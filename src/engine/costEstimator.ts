@@ -3,8 +3,9 @@ import type {
   CostBreakdown,
   FashionConcept,
   FeasibilityReport,
-  Garment,
   Language,
+  SessionSourceGarment,
+  SourceMaterialSummary,
   SustainabilityMetrics,
 } from '../types/studio';
 import { cm2ToM2, estimateFabricGsm } from './textileRecovery';
@@ -19,7 +20,7 @@ export const DEFAULT_COST_ASSUMPTIONS: CostAssumptions = {
   atelierServiceFeeEur: 15.0,
   deliveryEur: 6.5,
   platformFeePercent: 8,
-  vatPercent: 23, // Portugal continental standard IVA (configurable by admin/user)
+  vatPercent: 23, // Portugal continental standard IVA (configurable)
 };
 
 const COMPLEXITY_MULTIPLIER: Record<FashionConcept['complexity'], number> = {
@@ -35,7 +36,7 @@ function round2(n: number): number {
 /**
  * Calculates itemized production cost for either DIY (Option A) or Professional Atelier (Option B).
  * Uses actual project material shortfall, pattern complexity, and configurable assumptions.
- * Never fabricates fixed supplier prices; explicitly labels output as 'estimated' or 'user_adjusted'.
+ * Explicitly separates estimated / user_adjusted / confirmed_quotation / paid stages.
  */
 export function calculateGarmentCost(params: {
   concept: FashionConcept;
@@ -48,7 +49,7 @@ export function calculateGarmentCost(params: {
   const { concept, feasibility, assumptions, productionMode } = params;
   const isEn = params.language === 'en';
 
-  // 1. Recovered materials from user's own wardrobe cost €0.00
+  // 1. Recovered materials from the customer's own source garments cost €0.00
   const recoveredMaterialsEur = 0;
 
   // 2. Additional fabric required based on actual unplaced area from optimizer
@@ -77,7 +78,7 @@ export function calculateGarmentCost(params: {
       (needsTrims ? assumptions.decorativeTrimsEur : 0),
   );
 
-  // 4. Labor (DIY = €0 cash labor, shows estimated self-sewing hours; Atelier = billed hours * rate * complexity)
+  // 4. Labor (DIY = €0 cash labor; Atelier = billed hours * rate * complexity)
   const baseHours = Math.max(1.5, concept.estimatedLaborHours || 3.5);
   const adjustedHours = round2(baseHours * (COMPLEXITY_MULTIPLIER[concept.complexity] ?? 1.0));
   const laborEur =
@@ -109,11 +110,11 @@ export function calculateGarmentCost(params: {
   const notes =
     productionMode === 'diy'
       ? isEn
-        ? `Illustrative DIY estimate (${adjustedHours}h self-sewing). Covers additional haberdashery & ${assumptions.vatPercent}% configurable VAT.`
-        : `Estimativa ilustrativa para confeção própria (${adjustedHours}h estimadas). Inclui retrosaria complementar e IVA configurável de ${assumptions.vatPercent}%.`
+        ? `Indicative DIY estimate (${adjustedHours}h self-sewing). Covers additional haberdashery & ${assumptions.vatPercent}% configurable VAT.`
+        : `Estimativa indicativa para confeção própria (${adjustedHours}h estimadas). Inclui retrosaria complementar e IVA configurável de ${assumptions.vatPercent}%.`
       : isEn
-        ? `Illustrative atelier estimate (${adjustedHours}h × €${assumptions.tailorHourlyRateEur.toFixed(2)}/h + ${assumptions.vatPercent}% VAT). Not a binding quotation until confirmed by a partner atelier.`
-        : `Estimativa ilustrativa de ateliê (${adjustedHours}h × €${assumptions.tailorHourlyRateEur.toFixed(2)}/h + IVA ${assumptions.vatPercent}%). Não constitui orçamento vinculativo até confirmação pelo ateliê.`;
+        ? `Indicative atelier estimate (${adjustedHours}h × €${assumptions.tailorHourlyRateEur.toFixed(2)}/h + ${assumptions.vatPercent}% VAT). Not a binding quotation until confirmed by a partner atelier.`
+        : `Estimativa indicativa de ateliê (${adjustedHours}h × €${assumptions.tailorHourlyRateEur.toFixed(2)}/h + IVA ${assumptions.vatPercent}%). Não constitui orçamento vinculativo até confirmação por um ateliê.`;
 
   return {
     productionMode,
@@ -135,10 +136,10 @@ export function calculateGarmentCost(params: {
 }
 
 /**
- * Transparent circular-fashion sustainability metrics (strictly grounded in measured/estimated fabric areas and GSM).
+ * Transparent circular-fashion sustainability metrics grounded in measured/estimated fabric areas and GSM.
  */
 export function calculateSustainabilityMetrics(params: {
-  sourceGarments: Garment[];
+  sourceGarments: Array<Pick<SessionSourceGarment | SourceMaterialSummary, 'usableCuttingAreaCm2' | 'weightGsm' | 'fabricType' | 'thickness' | 'provenance' | 'recoveredPanels'>>;
   feasibility?: FeasibilityReport;
   additionalMaterialsCount: number;
 }): SustainabilityMetrics {
@@ -149,7 +150,6 @@ export function calculateSustainabilityMetrics(params: {
     : Math.round(recoveredCm2 * 0.65);
   const remainingCm2 = Math.max(0, recoveredCm2 - usedCm2);
 
-  // Conservative textile weight diverted based on actual GSM of reused garments
   const avgGsm =
     sourceGarments.length > 0
       ? sourceGarments.reduce(
@@ -158,12 +158,13 @@ export function calculateSustainabilityMetrics(params: {
         ) / sourceGarments.length
       : 220;
 
-  // kg = (m² * g/m²) / 1000
   const usedM2 = cm2ToM2(usedCm2);
   const estimatedTextileWasteAvoidedKg = Number(((usedM2 * avgGsm) / 1000).toFixed(2));
   const isConfirmedMeasurement =
     sourceGarments.length > 0 &&
-    sourceGarments.every((g) => g.disassemblyConfirmed || g.provenance === 'physically_measured');
+    sourceGarments.every((g) =>
+      g.recoveredPanels.some((p) => p.provenance === 'physically_measured'),
+    );
 
   return {
     garmentsReusedCount: sourceGarments.length,

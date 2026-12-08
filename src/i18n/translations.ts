@@ -54,73 +54,56 @@ export const TRANSLATIONS: Record<
     dashboard: {
       welcome: string;
       subtitle: string;
-      loadStarterWardrobe: string;
-      starterLoaded: string;
-      kpiGarments: string;
-      kpiRecoverable: string;
-      kpiProjects: string;
-      kpiRemaining: string;
+      startCreationCta: string;
+      resumeSessionCta: string;
+      kpiCreations: string;
+      kpiSession: string;
+      kpiQuotesOrders: string;
       kpiCredits: string;
       recentActivity: string;
       noActivity: string;
       quickActions: string;
+      privacyPromiseTitle: string;
+      privacyPromiseDesc: string;
     };
-    wardrobe: {
+    create: {
       title: string;
       subtitle: string;
-      addGarment: string;
-      emptyTitle: string;
-      emptyDesc: string;
-      loadUatPack: string;
-      missingMeasurementsAlert: string;
+      privacyBanner: string;
+      stepSources: string;
+      stepMeasurements: string;
+      stepBrief: string;
+      stepProposals: string;
+      addSourceGarment: string;
+      loadDemoPack: string;
+      discardSession: string;
+      aiConsentTitle: string;
+      aiConsentLabel: string;
       aiAnalyzeBtn: string;
       aiAnalyzing: string;
       commercialSizeWarning: string;
-      saveGarment: string;
-      photosLabel: string;
-      uploadPhoto: string;
-      basicInfo: string;
-      fabricInfo: string;
-      measurementsInfo: string;
-      deleteGarment: string;
-      openRecovery: string;
-    };
-    materials: {
-      title: string;
-      subtitle: string;
-      recoveryTab: string;
-      libraryTab: string;
-      originalArea: string;
-      estimatedRecoverable: string;
-      confirmedRecovered: string;
-      usableCutting: string;
-      confirmDisassembly: string;
-      disassemblyConfirmed: string;
-      editDimensions: string;
-      totalArea: string;
-      reservedArea: string;
-      consumedArea: string;
-      remainingArea: string;
-      emptyLibrary: string;
-    };
-    designer: {
-      title: string;
-      subtitle: string;
-      stepGarments: string;
-      stepBrief: string;
-      stepStyles: string;
+      measGroup1Title: string;
+      measGroup2Title: string;
+      measGroup3Title: string;
+      measGroup4Title: string;
+      saveBodyToProfileLabel: string;
+      targetCategoryLabel: string;
+      dynamicCutLabel: string;
+      aiRecommendCutLabel: string;
+      stylesLabel: string;
       dreamLabel: string;
       dreamPlaceholder: string;
-      generateBtn: string;
+      generateLiveAiBtn: string;
+      generateDemoBtn: string;
       generating: string;
+      proposalsTitle: string;
+      compareBtn: string;
       refinePlaceholder: string;
       refineBtn: string;
       refining: string;
-      saveProject: string;
-      projectSaved: string;
-      compareMode: string;
-      sendToPatterns: string;
-      sendToCost: string;
+      acceptAndSaveBtn: string;
+      saveVisualConsentLabel: string;
+      generateVisualBtn: string;
       separationNotice: string;
       views: { front: string; back: string; side: string; swatches: string };
     };
@@ -134,7 +117,9 @@ export const TRANSLATIONS: Record<
       sewingSequenceTitle: string;
       bodyMeasurementsTitle: string;
       bodyVsGarmentNotice: string;
+      rectangularDisclaimer: string;
       printPatternSheet: string;
+      exportSvgLayout: string;
       unplacedTitle: string;
       alternativesTitle: string;
       noProjectSelected: string;
@@ -167,17 +152,16 @@ export const TRANSLATIONS: Record<
       approveQuote: string;
       ordersTitle: string;
       paymentNotice: string;
-      reserveMaterials: string;
-      confirmConsumption: string;
+      unconfiguredPartnersNotice: string;
     };
     creations: {
       title: string;
       subtitle: string;
       emptyTitle: string;
       emptyDesc: string;
-      openInDesigner: string;
       openInPatterns: string;
       openInCost: string;
+      openInQuotes: string;
       exportDossier: string;
     };
     account: {
@@ -217,235 +201,267 @@ export const TRANSLATIONS: Record<
       close: string;
       loading: string;
       back: string;
-      selectAll: string;
+      next: string;
       search: string;
     };
   }
 > = {
   'pt-PT': {
     brand: 'ATELIER REVERIE',
-    brandSubtitle: 'Estúdio de Upcycling Têxtil & Engenharia de Moda Circular',
+    brandSubtitle: 'Estúdio de Criação Circular & Upcycling Têxtil Assistido por IA',
     landing: {
-      navProcess: 'Processo',
+      navProcess: 'Como Funciona',
       navAtelier: 'Transformação',
       navEngineering: 'Engenharia',
-      navCommercial: 'Ateliês',
+      navCommercial: 'Produção',
       ctaEnterStudio: 'Entrar no Estúdio',
-      ctaStartFree: 'Começar no Estúdio',
+      ctaStartFree: 'Criar Nova Peça',
       ctaExploreDemo: 'Explorar Demonstração',
-      heroKicker: 'Moda Circular · Engenharia Têxtil · Alta-Costura Assistida por IA',
+      heroKicker: 'Sessões Privadas de Upcycling · Engenharia Têxtil · Moda Circular',
       heroTitle: 'A tua roupa antiga. A tua imaginação. Uma criação completamente nova.',
       heroSubtitle:
-        'Transforma peças existentes em vestuário original e tecnicamente exequível. Da análise de painéis têxteis à otimização geométrica de corte, moldes técnicos e orçamento de confeção.',
-      journeyTitle: 'Do guarda-roupa à confeção profissional em seis etapas',
+        'Carrega fotografias temporárias das peças que queres transformar, escolhe a peça alvo, o corte e o estilo, e recebe 3 propostas originais com avaliação técnica independente — sem guarda-roupa digital nem retenção das tuas fotografias originais.',
+      journeyTitle: 'Da sessão temporária à peça validada em seis etapas claras',
       journeySteps: [
-        { step: '01', title: 'Carregar', desc: 'Regista fotografias de 3, 4 ou mais peças do teu guarda-roupa com detalhes de costura e tecido.' },
-        { step: '02', title: 'Analisar', desc: 'A IA identifica silhueta, textura, painéis estruturais e solicita medições físicas em falta.' },
-        { step: '03', title: 'Recuperar', desc: 'O motor têxtil decompõe cada peça em painéis individuais e calcula a área útil de corte.' },
-        { step: '04', title: 'Desenhar', desc: 'Gera múltiplos conceitos originais fiéis aos tecidos, cores e texturas que realmente possuis.' },
-        { step: '05', title: 'Otimizar', desc: 'Validação técnica independente com encaixe geométrico 2D e relatório rigoroso de exequibilidade.' },
-        { step: '06', title: 'Criar', desc: 'Obtém moldes técnicos, plano de corte, estimativa de custo ou encomenda a um ateliê parceiro.' },
+        {
+          step: '01',
+          title: 'Fotografias Temporárias',
+          desc: 'Carrega fotografias das peças a transformar apenas na memória da sessão ativa. Nunca são guardadas permanentemente.',
+        },
+        {
+          step: '02',
+          title: 'Materiais e Medidas',
+          desc: 'Identifica tecidos, danos e 4 tipos de medidas distintos (peça original, painéis recuperados, corpo e peça final).',
+        },
+        {
+          step: '03',
+          title: 'Peça, Corte e Estilo',
+          desc: 'Escolhe a nova peça e seleciona cortes dinâmicos específicos da categoria (ou deixa a IA recomendar).',
+        },
+        {
+          step: '04',
+          title: '3 Propostas IA',
+          desc: 'Compara 3 propostas distintas, refina por texto livre e avalia limitações técnicas honestas.',
+        },
+        {
+          step: '05',
+          title: 'Aceitação Explícita',
+          desc: 'Só quando aceitares uma criação é que o projeto é guardado — sempre sem as fotografias originais.',
+        },
+        {
+          step: '06',
+          title: 'Moldes e Custos',
+          desc: 'Exporta plano de corte 2D SVG, ficha técnica imprimível, estimativa DIY ou dossier para ateliê.',
+        },
       ],
-      showcaseKicker: 'Caso de Estúdio · 4 Peças Reaproveitadas',
-      showcaseTitle: 'De quatro peças esquecidas a um vestido de noite rock de autor',
+      showcaseKicker: 'Caso Ilustrativo de Estúdio · 4 Peças Reaproveitadas',
+      showcaseTitle: 'De quatro peças sem uso a um vestido de noite rock sob medida',
       showcaseDesc:
-        'Calças de ganga índigo, saia plissada preta, camisa branca de algodão e camisola vermelha de merino analisadas painel a painel e reconstruídas numa criação tecnicamente validada.',
-      sourceGarmentsLabel: 'Peças Originais Analisadas',
-      resultGarmentLabel: 'Criação Validada em Estúdio',
-      pillarsTitle: 'Não geramos apenas imagens. Projetamos vestuário manufaturável.',
+        'Calças de ganga índigo, saia plissada preta, camisa branca de algodão e camisola vermelha de lã decompostas em painéis úteis e reconstruídas numa criação original.',
+      sourceGarmentsLabel: 'Peças de Origem (Sessão Temporária)',
+      resultGarmentLabel: 'Exemplo Ilustrativo de Resultado',
+      pillarsTitle: 'Privacidade real nas fotografias. Rigor técnico honesto nos moldes.',
       pillars: [
         {
-          title: 'Motor de Recuperação Têxtil',
-          desc: 'Cada peça é tratada como um conjunto de painéis reais (pernas, mangas, costas, cós), descontando margens de costura, sentido do fio e danos visíveis.',
+          title: 'Zero Retenção de Fotografias Originais',
+          desc: 'As fotografias das tuas roupas antigas existem apenas durante a sessão de criação para análise IA e são descartadas automaticamente. Apenas criações que aceites são guardadas.',
         },
         {
-          title: 'Validação Técnica Independente',
-          desc: 'O desenho criativo e a engenharia de moldes correm em camadas separadas. Nenhum conceito é marcado como pronto para produção sem validação geométrica.',
+          title: 'Validação Técnica Independente e Honesta',
+          desc: 'A criatividade IA e a verificação geométrica 2D correm em camadas separadas. Nunca declaramos uma peça pronta para produção sem medições físicas dos painéis.',
         },
         {
-          title: 'Custos Transparentes e Ateliês',
-          desc: 'Compara confeção própria (DIY) com orçamentos de ateliês profissionais em Portugal, com separação clara entre estimativa e cotação confirmada.',
+          title: 'Cortes Dinâmicos e Custos Transparentes',
+          desc: 'Os cortes mudam conforme a peça escolhida (vestido, calças, saia, casaco, etc.) e a estimativa separa sempre valores indicativos de orçamentos confirmados.',
         },
       ],
-      footerNote: '© 2026 Atelier Reverie · Estúdio Digital de Moda Circular · Conformidade RGPD (UE)',
+      footerNote: '© 2026 Atelier Reverie · Estúdio de Criação Circular · Conformidade RGPD (UE)',
       gdprLink: 'Privacidade e RGPD',
     },
     auth: {
       signInTitle: 'Aceder ao teu Estúdio Privado',
-      signInSubtitle: 'Guarda o teu guarda-roupa, inventário de tecidos recuperados, moldes e encomendas na nuvem Firebase.',
+      signInSubtitle:
+        'Guarda apenas as criações que aceitares explicitamente, com sincronização segura na nuvem Firebase e zero armazenamento permanente de fotografias de origem.',
       continueWithGoogle: 'Continuar com Google',
       continueDemoMode: 'Explorar Estúdio em Modo Demonstração',
       signOut: 'Terminar Sessão',
-      previewBanner: 'Modo de pré-visualização local — inicia sessão com Google para guardar permanentemente no Firebase Firestore.',
+      previewBanner:
+        'Modo de demonstração local — inicia sessão com Google para usar a IA em direto e guardar criações aceites no Firebase.',
       cloudSynced: 'Sincronizado com Firebase',
-      passwordRecoveryNote: 'Autenticação segura via conta Google gerida pelo Firebase Authentication.',
+      passwordRecoveryNote:
+        'Autenticação segura via conta Google gerida pelo Firebase Authentication.',
     },
     nav: {
       dashboard: 'Painel Principal',
-      wardrobe: 'O Meu Guarda-Roupa',
-      add_garment: 'Adicionar Peça',
-      materials: 'Os Meus Materiais',
-      designer: 'Designer de Moda IA',
+      create: 'Criar Nova Peça',
       creations: 'As Minhas Criações',
-      patterns: 'Moldes Técnicos',
+      patterns: 'Moldes e Corte 2D',
       cost_estimator: 'Estimativa de Custos',
-      atelier: 'Serviços de Ateliê',
-      orders: 'Encomendas',
+      orders_quotes: 'Orçamentos e Encomendas',
       account: 'A Minha Conta',
       settings: 'Definições',
       admin: 'Administração',
     },
     dashboard: {
-      welcome: 'Bem-vinda ao teu Estúdio Circular',
-      subtitle: 'Gere o teu inventário têxtil, valida projetos de upcycling e acompanha a produção.',
-      loadStarterWardrobe: 'Carregar 4 Peças de Demonstração',
-      starterLoaded: 'Guarda-roupa de demonstração carregado com 4 peças',
-      kpiGarments: 'Peças Registadas',
-      kpiRecoverable: 'Tecido Útil Recuperável',
-      kpiProjects: 'Projetos de Design',
-      kpiRemaining: 'Inventário Disponível',
-      kpiCredits: 'Créditos IA Disponíveis',
+      welcome: 'Bem-vinda ao teu Estúdio de Criação Circular',
+      subtitle:
+        'Inicia uma nova sessão de transformação têxtil ou consulta as criações que já aceitaste e guardaste.',
+      startCreationCta: 'Criar uma nova peça',
+      resumeSessionCta: 'Retomar sessão ativa',
+      kpiCreations: 'Criações Guardadas',
+      kpiSession: 'Sessão Ativa',
+      kpiQuotesOrders: 'Orçamentos / Encomendas',
+      kpiCredits: 'Créditos IA',
       recentActivity: 'Atividade Recente',
-      noActivity: 'Ainda não existe atividade registada. Começa por adicionar peças ao teu guarda-roupa.',
+      noActivity:
+        'Ainda não existe atividade registada. Inicia uma nova sessão em "Criar uma nova peça".',
       quickActions: 'Ações Rápidas',
+      privacyPromiseTitle: 'Sessões Privadas · Sem Guarda-Roupa Digital',
+      privacyPromiseDesc:
+        'As fotografias das peças que carregares ficam apenas em memória temporária durante a criação e nunca são guardadas em base de dados ou armazenamento permanente.',
     },
-    wardrobe: {
-      title: 'O Meu Guarda-Roupa',
-      subtitle: 'Carrega fotografias das tuas peças existentes e confirma categoria, tecido, estado e medidas físicas.',
-      addGarment: 'Adicionar Nova Peça',
-      emptyTitle: 'O teu guarda-roupa digital está vazio',
-      emptyDesc: 'Adiciona 3 ou mais peças que desejas transformar ou carrega o conjunto completo de demonstração (ganga, saia preta, camisa branca e camisola vermelha).',
-      loadUatPack: 'Carregar Conjunto de 4 Peças',
-      missingMeasurementsAlert: 'Medidas físicas em falta — confirma em centímetros para melhorar a precisão do corte.',
+    create: {
+      title: 'Criar uma Nova Peça',
+      subtitle:
+        'Sessão guiada temporária: carrega as peças de origem, indica medidas, escolhe a peça alvo, corte dinâmico e estilo, e compara 3 propostas.',
+      privacyBanner:
+        'Privacidade garantida: as fotografias carregadas nesta sessão ficam apenas na memória temporária do navegador e nunca são gravadas no Firebase, localStorage ou IndexedDB.',
+      stepSources: '1. Peças de Origem',
+      stepMeasurements: '2. Medidas & Painéis',
+      stepBrief: '3. Peça, Corte & Estilo',
+      stepProposals: '4. 3 Propostas & Aceitação',
+      addSourceGarment: 'Adicionar Peça de Origem',
+      loadDemoPack: 'Carregar 4 Peças de Exemplo (Demonstração)',
+      discardSession: 'Descartar Sessão',
+      aiConsentTitle: 'Consentimento para Análise por IA (Google Gemini)',
+      aiConsentLabel:
+        'Autorizo o envio temporário das fotografias carregadas nesta sessão para análise pelo modelo Google Gemini. Compreendo que as fotografias não ficam guardadas permanentemente.',
       aiAnalyzeBtn: 'Analisar Fotografias com IA',
-      aiAnalyzing: 'A analisar fotografias e construção...',
-      commercialSizeWarning: 'O tamanho comercial (XS–XL) serve apenas como referência inicial e nunca substitui medições físicas em cm.',
-      saveGarment: 'Guardar Peça no Guarda-Roupa',
-      photosLabel: 'Fotografias da Peça (Frente, Costas, Tecido, Costuras)',
-      uploadPhoto: 'Carregar Fotografia',
-      basicInfo: 'Informação Básica',
-      fabricInfo: 'Caracterização do Tecido',
-      measurementsInfo: 'Medidas Físicas (cm)',
-      deleteGarment: 'Eliminar Peça',
-      openRecovery: 'Abrir Recuperação Têxtil',
-    },
-    materials: {
-      title: 'Os Meus Materiais & Motor de Recuperação',
-      subtitle: 'Decomposição conservadora por painel real (pernas, mangas, frentes, costas) e biblioteca de sobras sem dupla contagem.',
-      recoveryTab: 'Motor de Recuperação Têxtil',
-      libraryTab: 'A Minha Biblioteca de Materiais',
-      originalArea: 'Dimensão Original Bruta',
-      estimatedRecoverable: 'Recuperável Estimado',
-      confirmedRecovered: 'Recuperado Confirmado',
-      usableCutting: 'Área Útil de Corte',
-      confirmDisassembly: 'Confirmar Desmontagem e Adicionar à Biblioteca',
-      disassemblyConfirmed: 'Desmontagem confirmada na Biblioteca',
-      editDimensions: 'Editar Medidas (cm)',
-      totalArea: 'Área Total',
-      reservedArea: 'Reservado',
-      consumedArea: 'Consumido',
-      remainingArea: 'Disponível',
-      emptyLibrary: 'Ainda não confirmaste painéis desmontados. Confirma a desmontagem de uma peça no separador de Recuperação Têxtil.',
-    },
-    designer: {
-      title: 'Designer de Moda IA — Criação Multipeça',
-      subtitle: 'Seleciona as tuas peças existentes, define a estética e gera pelo menos três conceitos originais fiéis aos teus materiais reais.',
-      stepGarments: '01. Seleciona Peças do Guarda-Roupa',
-      stepBrief: '02. Cria a Tua Nova Peça',
-      stepStyles: '03. Estética e Preferências de Corte',
-      dreamLabel: 'Descreve a tua peça de sonho',
+      aiAnalyzing: 'A analisar fotografias temporárias...',
+      commercialSizeWarning:
+        'O tamanho comercial (XS–XXL) é apenas uma referência inicial e nunca substitui medições físicas em centímetros.',
+      measGroup1Title: 'A. Medidas da Peça de Origem (plana)',
+      measGroup2Title: 'B. Painéis de Tecido Recuperados (cm)',
+      measGroup3Title: 'C. Medidas Corporais (apenas sessão)',
+      measGroup4Title: 'D. Medidas Desejadas da Peça Final (cm)',
+      saveBodyToProfileLabel:
+        'Guardar também estas medidas corporais no meu perfil para sessões futuras (opcional)',
+      targetCategoryLabel: 'Peça a Criar (Categoria Alvo)',
+      dynamicCutLabel: 'Corte / Silhueta Específico da Categoria',
+      aiRecommendCutLabel: 'Deixar a IA recomendar o corte adequado aos tecidos',
+      stylesLabel: 'Estilos Estéticos (seleciona 1 ou mais)',
+      dreamLabel: 'Descreve a peça que imaginas',
       dreamPlaceholder:
-        'Ex.: Quero um vestido de noite sofisticado de estilo rock feito com a minha saia preta, calças de ganga e camisa branca. Quero um desenho assimétrico, cintura marcada e texturas contrastantes.',
-      generateBtn: 'Gerar 3 Conceitos com IA',
-      generating: 'A analisar tecidos e a criar propostas...',
-      refinePlaceholder: 'Ex.: Torna o vestido mais curto, usa mais ganga ou aplica a camisola vermelha apenas em detalhes...',
-      refineBtn: 'Refinar Conceito',
-      refining: 'A refinar desenho e alocação têxtil...',
-      saveProject: 'Guardar Projeto',
-      projectSaved: 'Projeto guardado em As Minhas Criações',
-      compareMode: 'Comparar Conceitos',
-      sendToPatterns: 'Validar Moldes e Corte',
-      sendToCost: 'Calcular Custos',
+        'Ex.: Quero um vestido de noite sofisticado de estilo rock com corte assimétrico, cintura marcada e contraste de texturas entre a ganga e a lã preta...',
+      generateLiveAiBtn: 'Gerar 3 Propostas com IA',
+      generateDemoBtn: 'Gerar 3 Propostas de Demonstração (0 créditos)',
+      generating: 'A criar 3 propostas distintas...',
+      proposalsTitle: '3 Propostas Geradas para Comparação',
+      compareBtn: 'Comparar Lado a Lado',
+      refinePlaceholder:
+        'Ex.: Encurta 10 cm na bainha, reforça a cintura em ganga ou simplifica as mangas...',
+      refineBtn: 'Refinar Proposta',
+      refining: 'A aplicar refinamento...',
+      acceptAndSaveBtn: 'Aceitar e Guardar Criação',
+      saveVisualConsentLabel:
+        'Guardar também a imagem gerada desta proposta aceite (nunca guarda fotografias de origem)',
+      generateVisualBtn: 'Gerar Visual IA desta Proposta',
       separationNotice:
-        'Separação obrigatória: os conceitos gerados começam como Inspiração Criativa / Conceito Técnico Preliminar e só obtêm validação após cálculo geométrico no Otimizador de Tecido.',
-      views: { front: 'Vista Frontal', back: 'Vista Traseira', side: 'Perfil', swatches: 'Alocação Têxtil' },
+        'Separação obrigatória: as propostas geradas começam como avaliação preliminar. A viabilidade técnica real depende de medições físicas dos painéis e validação geométrica 2D.',
+      views: {
+        front: 'Vista Frontal',
+        back: 'Vista Traseira',
+        side: 'Perfil',
+        swatches: 'Alocação Têxtil',
+      },
     },
     patterns: {
-      title: 'Moldes Técnicos & Otimizador Inteligente de Tecido',
-      subtitle: 'Cálculo geométrico real de encaixe 2D sobre painéis recuperados, relatório de exequibilidade e ficha técnica imprimível.',
-      runOptimizer: 'Recalcular Encaixe Geométrico',
-      feasibilityTitle: 'Relatório de Exequibilidade da Peça',
-      cuttingLayoutTitle: 'Plano de Corte Otimizado (Encaixe 2D Real)',
-      patternInventoryTitle: 'Inventário de Peças de Molde',
-      sewingSequenceTitle: 'Sequência de Corte e Costura',
-      bodyMeasurementsTitle: 'Medidas Corporais vs. Medidas da Peça',
+      title: 'Moldes Técnicos & Otimizador 2D',
+      subtitle:
+        'Encaixe geométrico 2D preliminar sobre painéis recuperados, relatório honesto de exequibilidade e exportação SVG/impressão.',
+      runOptimizer: 'Recalcular Encaixe 2D',
+      feasibilityTitle: 'Relatório Técnico de Exequibilidade',
+      cuttingLayoutTitle: 'Plano de Corte 2D (Aproximação Retangular Preliminar)',
+      patternInventoryTitle: 'Peças de Molde Necessárias',
+      sewingSequenceTitle: 'Instruções de Corte e Sequência de Costura',
+      bodyMeasurementsTitle: 'Medidas Corporais vs. Peça Final',
       bodyVsGarmentNotice:
-        'As medidas corporais são distintas das medidas finais do molde, que incluem folgas de vestibilidade e margens de costura (1,5 cm).',
-      printPatternSheet: 'Imprimir Ficha Técnica / Moldes',
+        'As medidas corporais são distintas das medidas finais da peça, que acrescentam folgas de vestibilidade e 1,5 cm de margem de costura.',
+      rectangularDisclaimer:
+        'Aviso de rigor técnico: o encaixe 2D usa caixas retangulares preliminares (bounding boxes). Cavas curvas, pinças e bordas irregulares devem ser validados fisicamente antes do corte final.',
+      printPatternSheet: 'Imprimir Ficha Técnica',
+      exportSvgLayout: 'Exportar Plano de Corte (SVG)',
       unplacedTitle: 'Peças sem Encaixe nos Painéis Atuais',
-      alternativesTitle: 'Alternativas Recomendadas para os Materiais Disponíveis',
-      noProjectSelected: 'Seleciona ou cria primeiro um projeto no Designer de Moda IA.',
+      alternativesTitle: 'Alternativas Recomendadas para os Tecidos Disponíveis',
+      noProjectSelected:
+        'Aceita primeiro uma criação em "Criar Nova Peça" ou seleciona uma em "As Minhas Criações".',
     },
     cost: {
-      title: 'Estimativa de Custos da Peça',
-      subtitle: 'Cálculo transparente e configurável para confeção própria ou produção profissional em ateliê.',
-      optionA: 'Opção A · Fazer em Casa (DIY)',
-      optionB: 'Opção B · Produção em Ateliê Profissional',
-      recoveredMaterials: 'Materiais recuperados (teu guarda-roupa)',
+      title: 'Estimativa de Custos da Criação',
+      subtitle:
+        'Comparação transparente entre confeção própria (DIY) e confeção em ateliê, separando estimativa indicativa de orçamento confirmado.',
+      optionA: 'Opção A · Confeção Própria (DIY)',
+      optionB: 'Opção B · Ateliê Profissional',
+      recoveredMaterials: 'Materiais recuperados das tuas peças',
       additionalFabric: 'Tecido complementar',
-      accessories: 'Forro, linhas, fechos e acessórios',
+      accessories: 'Forro, linhas, fechos e retrosaria',
       labor: 'Mão-de-obra especializada',
       productionService: 'Serviço técnico de ateliê',
       delivery: 'Envio e recolha',
       platformFee: 'Comissão da plataforma',
       taxes: 'IVA aplicável',
       estimatedTotal: 'Total Estimado',
-      assumptionsTitle: 'Pressupostos de Cálculo Configuráveis',
-      priceStageNotice: 'Cálculo ilustrativo — não constitui preço fixo nem orçamento vinculativo até confirmação pelo ateliê.',
-      requestAtelierQuote: 'Pedir Orçamento a Ateliê',
-      sustainabilityTitle: 'Relatório de Sustentabilidade e Circularidade',
+      assumptionsTitle: 'Pressupostos Configuráveis',
+      priceStageNotice:
+        'Estimativa indicativa — não constitui preço vinculativo até orçamento formal confirmado por um ateliê parceiro.',
+      requestAtelierQuote: 'Avançar para Orçamentos',
+      sustainabilityTitle: 'Impacto Circular da Criação',
     },
     atelier: {
-      title: 'Serviços de Ateliê & Produção Profissional',
-      subtitle: 'Conecta o teu dossier técnico a costureiros e ateliês parceiros para receber orçamentos e acompanhar a confeção.',
-      requestQuoteBtn: 'Solicitar Orçamento',
-      exportPackageBtn: 'Exportar Dossier do Projeto (JSON)',
-      quotationsTitle: 'Os Meus Orçamentos',
-      approveQuote: 'Aprovar Orçamento e Criar Encomenda',
-      ordersTitle: 'Acompanhamento de Encomendas',
+      title: 'Orçamentos e Encomendas',
+      subtitle:
+        'Exporta o dossier técnico da tua criação aceite ou acompanha pedidos de orçamento e estados de confeção.',
+      requestQuoteBtn: 'Registar Pedido de Orçamento (Demonstração)',
+      exportPackageBtn: 'Exportar Dossier Técnico (JSON)',
+      quotationsTitle: 'Pedidos de Orçamento',
+      approveQuote: 'Aprovar Orçamento (Simulação)',
+      ordersTitle: 'Encomendas de Confeção',
       paymentNotice:
-        'Integração de pagamentos preparada para fornecedor externo certificado (Stripe). Nenhum dado de cartão é armazenado no Firestore.',
-      reserveMaterials: 'Reservar Materiais na Biblioteca',
-      confirmConsumption: 'Confirmar Consumo Físico',
+        'Pagamentos online ainda não configurados (gateway externo por integrar). Nenhum pagamento real é cobrado nesta versão.',
+      unconfiguredPartnersNotice:
+        'Rede de ateliês parceiros reais ainda por configurar. Os perfis abaixo estão assinalados como exemplos de demonstração para testar o fluxo de orçamentos.',
     },
     creations: {
       title: 'As Minhas Criações',
-      subtitle: 'Histórico completo dos teus projetos de upcycling, versões comparadas e impacto circular.',
+      subtitle:
+        'Projetos que aceitaste e guardaste explicitamente — sempre sem armazenamento das fotografias originais de origem.',
       emptyTitle: 'Ainda não tens criações guardadas',
-      emptyDesc: 'Cria a tua primeira proposta no Designer de Moda IA e guarda-a aqui para reabrir, validar e orçamentar.',
-      openInDesigner: 'Editar no Designer',
-      openInPatterns: 'Moldes e Corte',
+      emptyDesc:
+        'Inicia uma nova sessão de criação, compara 3 propostas e clica em "Aceitar e Guardar Criação" para manteres o projeto aqui.',
+      openInPatterns: 'Moldes e Corte 2D',
       openInCost: 'Custos',
+      openInQuotes: 'Orçamentos',
       exportDossier: 'Exportar Dossier',
     },
     account: {
       title: 'A Minha Conta & Privacidade (RGPD)',
-      profileSection: 'Perfil e Medidas Corporais',
-      gdprSection: 'Proteção de Dados Pessoais (RGPD)',
-      exportMyData: 'Exportar Todos os Meus Dados (JSON)',
-      deleteMyData: 'Apagar Dados Pessoais da Sessão',
-      creditsSection: 'Créditos de IA e Histórico',
-      plansSection: 'Planos de Subscrição (Arquitetura Comercial)',
-      notificationsSection: 'Centro de Notificações',
+      profileSection: 'Perfil, Consentimentos e Medidas Opcionais',
+      gdprSection: 'Privacidade e Proteção de Dados (RGPD)',
+      exportMyData: 'Exportar Os Meus Dados (JSON)',
+      deleteMyData: 'Eliminar Todos os Meus Dados',
+      creditsSection: 'Créditos de IA',
+      plansSection: 'Planos (Arquitetura Comercial — Em Breve)',
+      notificationsSection: 'Notificações',
     },
     admin: {
-      title: 'Painel de Administração Comercial',
-      subtitle: 'Gestão protegida de parâmetros comerciais, taxas, créditos IA, ateliês parceiros e encomendas.',
-      accessDenied: 'Acesso restrito a administradores autorizados.',
-      pricingConfig: 'Parâmetros Comerciais e Fiscais',
+      title: 'Administração da Plataforma',
+      subtitle:
+        'Gestão protegida de parâmetros base de estimativa, IVA, comissões e estado de integrações externas.',
+      accessDenied: 'Acesso restrito a administradores verificados.',
+      pricingConfig: 'Parâmetros Base de Estimativa e Fiscalidade',
       saveConfig: 'Guardar Configuração Global',
-      partnersManagement: 'Ateliês Parceiros',
-      revenueOverview: 'Resumo Operacional e Comissões',
+      partnersManagement: 'Registo de Ateliês (Estado de Integração)',
+      revenueOverview: 'Resumo Operacional',
     },
     categories: {
       jeans: 'Calças de Ganga',
@@ -459,20 +475,22 @@ export const TRANSLATIONS: Record<
       coat: 'Sobretudo',
       blouse: 'Blusa',
       top: 'Top',
-      corset: 'Espartilho / Corpete',
+      corset: 'Corpete / Espartilho',
+      fabric_remnant: 'Retalho / Tecido Avulso',
       other: 'Outra Peça',
     },
     targetCategories: {
       dress: 'Vestido',
       skirt: 'Saia',
+      trousers: 'Calças',
       jacket: 'Casaco',
       coat: 'Sobretudo',
-      trousers: 'Calças',
-      top: 'Top',
       shirt: 'Camisa',
+      blouse: 'Blusa',
+      top: 'Top',
       corset: 'Corpete / Espartilho',
       two_piece: 'Conjunto de Duas Peças',
-      custom: 'Criação Personalizada',
+      custom: 'Peça Personalizada',
     },
     fabrics: {
       denim: 'Ganga (Denim)',
@@ -484,6 +502,7 @@ export const TRANSLATIONS: Record<
       leather: 'Pele',
       elastane: 'Elastano',
       mixed: 'Tecido Misto',
+      unknown: 'Desconhecido',
     },
     styles: {
       rock: 'Rock',
@@ -520,14 +539,20 @@ export const TRANSLATIONS: Record<
       physically_measured: 'Medido fisicamente',
     },
     validationStages: {
-      creative_inspiration: 'Inspiração Criativa',
-      preliminary_technical: 'Conceito Técnico Preliminar',
-      technically_evaluated: 'Tecnicamente Avaliado',
-      production_ready: 'Pronto para Produção',
+      creative_concept: 'Conceito Criativo',
+      preliminary_technical: 'Avaliação Técnica Preliminar',
+      measurements_required: 'Medições Físicas Obrigatórias',
+      technically_evaluated: 'Tecnicamente Avaliado (2D Preliminar)',
+      feasible_with_additional_materials: 'Exequível com Materiais Adicionais',
+      not_feasible: 'Não Exequível nos Painéis Atuais',
+      requires_atelier_validation: 'Requer Validação de Ateliê',
+      production_ready: 'Pronto para Produção (Validado)',
     },
     feasibilityStatuses: {
-      FEASIBLE: 'EXEQUÍVEL',
+      FEASIBLE: 'EXEQUÍVEL (AVALIAÇÃO 2D)',
       FEASIBLE_WITH_ADDITIONAL_MATERIALS: 'EXEQUÍVEL COM MATERIAIS ADICIONAIS',
+      MEASUREMENTS_REQUIRED: 'MEDIÇÕES FÍSICAS NECESSÁRIAS',
+      REQUIRES_ATELIER_VALIDATION: 'REQUER VALIDAÇÃO DE ATELIÊ',
       NOT_FEASIBLE: 'NÃO EXEQUÍVEL',
     },
     common: {
@@ -539,182 +564,209 @@ export const TRANSLATIONS: Record<
       close: 'Fechar',
       loading: 'A carregar...',
       back: 'Voltar',
-      selectAll: 'Selecionar Todas',
+      next: 'Seguinte',
       search: 'Pesquisar',
     },
   },
   en: {
     brand: 'ATELIER REVERIE',
-    brandSubtitle: 'AI Textile Upcycling & Circular Fashion Engineering Studio',
+    brandSubtitle: 'Session-Based Circular Fashion & AI Textile Upcycling Studio',
     landing: {
-      navProcess: 'Journey',
+      navProcess: 'How It Works',
       navAtelier: 'Transformation',
       navEngineering: 'Engineering',
-      navCommercial: 'Ateliers',
+      navCommercial: 'Production',
       ctaEnterStudio: 'Enter Studio',
-      ctaStartFree: 'Launch Studio',
+      ctaStartFree: 'Create New Garment',
       ctaExploreDemo: 'Explore Demo Mode',
-      heroKicker: 'Circular Fashion · Textile Engineering · AI-Assisted Couture',
+      heroKicker: 'Private Upcycling Sessions · Textile Engineering · Circular Fashion',
       heroTitle: 'Your old clothes. Your imagination. A completely new creation.',
       heroSubtitle:
-        'Transform existing garments into original, physically manufacturable fashion. From multi-panel textile recovery to 2D cutting optimization, technical patterns, and transparent production costing.',
-      journeyTitle: 'From wardrobe to professional tailoring in six stages',
+        'Upload temporary photographs of the clothes you want to transform, choose your target garment, dynamic cut, and style, and compare 3 original proposals with honest technical validation — no digital wardrobe and zero permanent storage of your source photos.',
+      journeyTitle: 'From temporary session to validated creation in six clear steps',
       journeySteps: [
-        { step: '01', title: 'Upload', desc: 'Photograph 3, 4 or more existing garments including seams, fabric close-ups, and fastenings.' },
-        { step: '02', title: 'Analyze', desc: 'AI inspects silhouette, weave, structural panels, and requests missing physical measurements.' },
-        { step: '03', title: 'Recover', desc: 'Our textile engine decomposes each garment into real panels and computes usable cutting area.' },
-        { step: '04', title: 'Design', desc: 'Generate multiple original concepts faithful to the exact fabrics, textures, and colors you own.' },
-        { step: '05', title: 'Optimize', desc: 'Independent technical validation with real 2D cutting nesting and an honest feasibility report.' },
-        { step: '06', title: 'Create', desc: 'Export technical patterns, review itemized costs, sew it yourself, or commission a partner atelier.' },
+        {
+          step: '01',
+          title: 'Temporary Photos',
+          desc: 'Upload photos of source garments strictly into active session memory. Original photos are never saved permanently.',
+        },
+        {
+          step: '02',
+          title: 'Materials & Measurements',
+          desc: 'Capture fabric details, damage, and 4 distinct measurement types (source garment, recovered panels, body, and final garment).',
+        },
+        {
+          step: '03',
+          title: 'Garment, Cut & Style',
+          desc: 'Choose your target garment and pick category-specific cuts (or let AI recommend suitable silhouettes).',
+        },
+        {
+          step: '04',
+          title: '3 AI Proposals',
+          desc: 'Compare 3 distinct proposals side-by-side, refine conversationally, and review honest technical limits.',
+        },
+        {
+          step: '05',
+          title: 'Explicit Acceptance',
+          desc: 'Only the design you explicitly accept is saved — always stripped of original source photographs.',
+        },
+        {
+          step: '06',
+          title: 'Patterns & Costing',
+          desc: 'Export 2D SVG cutting plans, printable technical dossiers, DIY estimates, or atelier quotation packages.',
+        },
       ],
-      showcaseKicker: 'Studio Case · 4 Reclaimed Garments',
-      showcaseTitle: 'From four unworn pieces to an original rock evening dress',
+      showcaseKicker: 'Illustrative Studio Case · 4 Reclaimed Garments',
+      showcaseTitle: 'From four unworn pieces to an original tailored rock evening dress',
       showcaseDesc:
-        'Indigo denim jeans, pleated matte black skirt, crisp white cotton shirt, and crimson merino sweater decomposed panel by panel into a technically validated couture silhouette.',
-      sourceGarmentsLabel: 'Analyzed Source Garments',
-      resultGarmentLabel: 'Studio-Validated Creation',
-      pillarsTitle: 'We do not just generate images. We engineer manufacturable garments.',
+        'Indigo denim jeans, pleated black skirt, white cotton shirt, and crimson wool sweater decomposed into usable panels and re-engineered into a new creation.',
+      sourceGarmentsLabel: 'Source Garments (Temporary Session)',
+      resultGarmentLabel: 'Illustrative Result Example',
+      pillarsTitle: 'Real photo privacy. Honest pattern engineering.',
       pillars: [
         {
-          title: 'Textile Recovery Engine',
-          desc: 'Every garment is decomposed into authentic construction panels (legs, sleeves, bodice, waistband) deducting seam allowances, grain lines, and damage.',
+          title: 'Zero Permanent Source Photo Storage',
+          desc: 'Photographs of your old garments live strictly in browser memory during the active creation session and are discarded automatically. Only accepted projects are saved.',
         },
         {
-          title: 'Separate Technical Validation',
-          desc: 'Creative ideation and garment engineering remain strictly separated. No visual concept receives production-ready status without geometric verification.',
+          title: 'Honest Independent Technical Validation',
+          desc: 'AI design generation and 2D geometric validation remain strictly separate. Nothing is declared production-ready without physical panel measurements.',
         },
         {
-          title: 'Transparent Costing & Ateliers',
-          desc: 'Compare DIY sewing against professional tailoring estimates with configurable assumptions and clear separation between estimates and confirmed quotes.',
+          title: 'Dynamic Cuts & Transparent Costing',
+          desc: 'Cut options adapt dynamically to the target garment category, and cost breakdowns always separate indicative estimates from confirmed quotations.',
         },
       ],
-      footerNote: '© 2026 Atelier Reverie · Digital Circular Fashion Studio · EU GDPR Ready',
+      footerNote: '© 2026 Atelier Reverie · Circular Fashion Creation Studio · EU GDPR Ready',
       gdprLink: 'Privacy & GDPR',
     },
     auth: {
       signInTitle: 'Sign in to your Private Studio',
-      signInSubtitle: 'Persist your digital wardrobe, recovered fabric library, patterns, and atelier orders in Firebase.',
+      signInSubtitle:
+        'Save only the creations you explicitly accept in Firebase, with zero permanent storage of original source garment photographs.',
       continueWithGoogle: 'Continue with Google',
       continueDemoMode: 'Explore Studio in Demo Mode',
       signOut: 'Sign Out',
-      previewBanner: 'Local preview mode — sign in with Google to save projects permanently to Firebase Firestore.',
+      previewBanner:
+        'Local demonstration mode — sign in with Google to use live AI and save accepted creations to Firebase.',
       cloudSynced: 'Synced with Firebase',
-      passwordRecoveryNote: 'Secure Google account authentication managed by Firebase Authentication.',
+      passwordRecoveryNote:
+        'Secure Google authentication managed by Firebase Authentication.',
     },
     nav: {
       dashboard: 'Dashboard',
-      wardrobe: 'My Wardrobe',
-      add_garment: 'Add Garment',
-      materials: 'My Materials',
-      designer: 'AI Fashion Designer',
+      create: 'Create New Garment',
       creations: 'My Creations',
-      patterns: 'Technical Patterns',
+      patterns: 'Patterns & 2D Layout',
       cost_estimator: 'Cost Estimator',
-      atelier: 'Atelier Services',
-      orders: 'Orders',
+      orders_quotes: 'Quotations & Orders',
       account: 'My Account',
       settings: 'Settings',
       admin: 'Administration',
     },
     dashboard: {
-      welcome: 'Welcome to your Circular Studio',
-      subtitle: 'Manage your textile inventory, validate upcycling designs, and track tailoring production.',
-      loadStarterWardrobe: 'Load 4 Demo Garments',
-      starterLoaded: 'Demo wardrobe loaded with 4 garments',
-      kpiGarments: 'Registered Garments',
-      kpiRecoverable: 'Usable Recoverable Fabric',
-      kpiProjects: 'Design Projects',
-      kpiRemaining: 'Remaining Inventory',
-      kpiCredits: 'Available AI Credits',
+      welcome: 'Welcome to your Circular Creation Studio',
+      subtitle:
+        'Start a new temporary upcycling session or manage the creations you have accepted and saved.',
+      startCreationCta: 'Create a new garment',
+      resumeSessionCta: 'Resume active session',
+      kpiCreations: 'Saved Creations',
+      kpiSession: 'Active Session',
+      kpiQuotesOrders: 'Quotes / Orders',
+      kpiCredits: 'AI Credits',
       recentActivity: 'Recent Activity',
-      noActivity: 'No activity recorded yet. Start by adding garments to your digital wardrobe.',
+      noActivity:
+        'No activity yet. Start your first session via "Create a new garment".',
       quickActions: 'Quick Actions',
+      privacyPromiseTitle: 'Private Sessions · No Digital Wardrobe',
+      privacyPromiseDesc:
+        'Uploaded source photographs stay strictly in temporary browser memory during creation and are never written to Firestore, Firebase Storage, localStorage, or IndexedDB.',
     },
-    wardrobe: {
-      title: 'My Wardrobe',
-      subtitle: 'Upload photographs of existing garments and confirm category, fabric properties, condition, and physical measurements.',
-      addGarment: 'Add New Garment',
-      emptyTitle: 'Your digital wardrobe is empty',
-      emptyDesc: 'Add 3 or more garments you want to transform, or load the 4-garment acceptance suite (denim jeans, black skirt, white cotton shirt, and red sweater).',
-      loadUatPack: 'Load 4-Garment Suite',
-      missingMeasurementsAlert: 'Missing physical measurements — confirm in centimeters to refine cutting accuracy.',
+    create: {
+      title: 'Create a New Garment',
+      subtitle:
+        'Guided temporary creation session: add source clothes, enter measurements, select target garment, dynamic cut & style, and compare 3 distinct proposals.',
+      privacyBanner:
+        'Privacy guarantee: source photos added to this session remain strictly in temporary browser memory and are never persisted to Firebase, localStorage, or IndexedDB.',
+      stepSources: '1. Source Clothes',
+      stepMeasurements: '2. Measurements & Panels',
+      stepBrief: '3. Garment, Cut & Style',
+      stepProposals: '4. 3 Proposals & Save',
+      addSourceGarment: 'Add Source Garment',
+      loadDemoPack: 'Load 4 Demo Sample Garments',
+      discardSession: 'Discard Session',
+      aiConsentTitle: 'AI Photo Processing Consent (Google Gemini)',
+      aiConsentLabel:
+        'I explicitly consent to sending temporary photographs from this session to Google Gemini for garment analysis. I understand original photos are never stored permanently.',
       aiAnalyzeBtn: 'Analyze Photos with AI',
-      aiAnalyzing: 'Analyzing photographs and construction...',
-      commercialSizeWarning: 'Commercial size (XS–XL) is only a preliminary estimate and is never treated as an exact fabric measurement.',
-      saveGarment: 'Save Garment to Wardrobe',
-      photosLabel: 'Garment Photographs (Front, Back, Fabric, Seams)',
-      uploadPhoto: 'Upload Photograph',
-      basicInfo: 'Basic Garment Information',
-      fabricInfo: 'Fabric Characterization',
-      measurementsInfo: 'Physical Measurements (cm)',
-      deleteGarment: 'Delete Garment',
-      openRecovery: 'Open Textile Recovery',
-    },
-    materials: {
-      title: 'My Materials & Textile Recovery Engine',
-      subtitle: 'Conservative per-panel disassembly modeling and leftover material library without double-counting.',
-      recoveryTab: 'Textile Recovery Engine',
-      libraryTab: 'My Material Library',
-      originalArea: 'Original Gross Area',
-      estimatedRecoverable: 'Estimated Recoverable',
-      confirmedRecovered: 'Confirmed Recovered',
-      usableCutting: 'Usable Cutting Area',
-      confirmDisassembly: 'Confirm Disassembly & Add to Library',
-      disassemblyConfirmed: 'Disassembly confirmed in Library',
-      editDimensions: 'Edit Dimensions (cm)',
-      totalArea: 'Total Area',
-      reservedArea: 'Reserved',
-      consumedArea: 'Consumed',
-      remainingArea: 'Remaining',
-      emptyLibrary: 'No confirmed disassembled panels yet. Confirm disassembly for a garment under the Textile Recovery tab.',
-    },
-    designer: {
-      title: 'AI Fashion Designer — Multi-Garment Creation',
-      subtitle: 'Select existing garments, define your aesthetic brief, and generate at least three original concepts grounded in your real fabrics.',
-      stepGarments: '01. Select Wardrobe Garments',
-      stepBrief: '02. Create Your New Garment',
-      stepStyles: '03. Style & Construction Preferences',
-      dreamLabel: 'Describe your dream garment',
+      aiAnalyzing: 'Analyzing temporary photographs...',
+      commercialSizeWarning:
+        'Commercial size (XS–XXL) is only an initial reference and never replaces physical measurements in centimeters.',
+      measGroup1Title: 'A. Source Garment Measurements (flat)',
+      measGroup2Title: 'B. Recovered Fabric Panels (cm)',
+      measGroup3Title: 'C. Body Measurements (session-only)',
+      measGroup4Title: 'D. Final Target Garment Measurements (cm)',
+      saveBodyToProfileLabel:
+        'Also save these body measurements to my profile for future sessions (optional)',
+      targetCategoryLabel: 'Target Garment Category',
+      dynamicCutLabel: 'Category-Specific Cut / Silhouette',
+      aiRecommendCutLabel: 'Let AI recommend suitable cuts for these fabrics',
+      stylesLabel: 'Design Styles (select 1 or more)',
+      dreamLabel: 'Describe your desired garment',
       dreamPlaceholder:
-        'E.g. I want a sophisticated rock-style evening dress made from my black skirt, denim jeans, and white shirt. I want an asymmetrical design, fitted waist, and contrasting textures.',
-      generateBtn: 'Generate 3 Concepts with AI',
-      generating: 'Analyzing fabrics and designing concepts...',
-      refinePlaceholder: 'E.g. Make the dress shorter, use more denim, or use the red sweater only for trim details...',
-      refineBtn: 'Refine Concept',
-      refining: 'Refining concept and fabric allocation...',
-      saveProject: 'Save Project',
-      projectSaved: 'Project saved to My Creations',
-      compareMode: 'Compare Concepts',
-      sendToPatterns: 'Validate Patterns & Layout',
-      sendToCost: 'Estimate Costs',
+        'E.g. I want a sophisticated rock-style evening dress with an asymmetrical silhouette, sculpted waist, and contrasting denim and black wool textures...',
+      generateLiveAiBtn: 'Generate 3 AI Proposals',
+      generateDemoBtn: 'Generate 3 Demo Proposals (0 credits)',
+      generating: 'Creating 3 distinct proposals...',
+      proposalsTitle: '3 Generated Proposals to Compare',
+      compareBtn: 'Compare Side-by-Side',
+      refinePlaceholder:
+        'E.g. Shorten hem by 10 cm, shift bodice to denim, or simplify sleeve construction...',
+      refineBtn: 'Refine Proposal',
+      refining: 'Applying refinement...',
+      acceptAndSaveBtn: 'Accept & Save Creation',
+      saveVisualConsentLabel:
+        'Also save the generated visual for this accepted proposal (source photos are never saved)',
+      generateVisualBtn: 'Generate AI Visual for Proposal',
       separationNotice:
-        'Strict separation: generated concepts start as Creative Inspiration / Preliminary Technical Concepts and only receive technical validation after geometric cutting optimization.',
-      views: { front: 'Front View', back: 'Back View', side: 'Side Profile', swatches: 'Fabric Allocation' },
+        'Strict separation: generated proposals begin as preliminary evaluations. True technical feasibility requires physical panel measurements and 2D geometric validation.',
+      views: {
+        front: 'Front View',
+        back: 'Back View',
+        side: 'Side Profile',
+        swatches: 'Fabric Allocation',
+      },
     },
     patterns: {
-      title: 'Technical Patterns & Smart Fabric Optimizer',
-      subtitle: 'Real 2D geometric nesting on recovered textile panels, feasibility diagnostics, and printable technical pattern sheet.',
-      runOptimizer: 'Recalculate 2D Cutting Layout',
-      feasibilityTitle: 'Garment Feasibility Report',
-      cuttingLayoutTitle: 'Optimized Cutting Layout (Real 2D Nesting)',
-      patternInventoryTitle: 'Pattern Piece Inventory',
-      sewingSequenceTitle: 'Cutting & Sewing Sequence',
-      bodyMeasurementsTitle: 'Body Measurements vs. Garment Measurements',
+      title: 'Technical Patterns & 2D Optimizer',
+      subtitle:
+        'Preliminary 2D geometric nesting on recovered panels, honest feasibility diagnostics, and SVG/printable pattern export.',
+      runOptimizer: 'Recalculate 2D Layout',
+      feasibilityTitle: 'Technical Feasibility Report',
+      cuttingLayoutTitle: '2D Cutting Layout (Preliminary Rectangular Approximation)',
+      patternInventoryTitle: 'Required Pattern Pieces',
+      sewingSequenceTitle: 'Cutting Instructions & Sewing Sequence',
+      bodyMeasurementsTitle: 'Body vs. Finished Garment Measurements',
       bodyVsGarmentNotice:
-        'Body measurements are kept distinct from finished garment pattern measurements, which add wearing ease and 1.5 cm seam allowances.',
-      printPatternSheet: 'Print Technical Pattern Sheet',
+        'Body measurements remain distinct from finished garment pattern dimensions, which include wearing ease and 1.5 cm seam allowances.',
+      rectangularDisclaimer:
+        'Technical honesty note: 2D nesting uses preliminary rectangular bounding boxes. Curved armholes, darts, and irregular panel contours require physical pattern drafting before final cutting.',
+      printPatternSheet: 'Print Technical Sheet',
+      exportSvgLayout: 'Export Cutting Layout (SVG)',
       unplacedTitle: 'Unplaced Pattern Pieces',
-      alternativesTitle: 'Recommended Alternative Designs for Available Fabrics',
-      noProjectSelected: 'Select or generate a project in the AI Fashion Designer first.',
+      alternativesTitle: 'Recommended Alternatives for Available Fabrics',
+      noProjectSelected:
+        'Accept a creation in "Create New Garment" or open one from "My Creations" first.',
     },
     cost: {
-      title: 'My Garment Cost Estimator',
-      subtitle: 'Transparent, configurable cost breakdown comparing DIY sewing with professional atelier production.',
+      title: 'Creation Cost Estimator',
+      subtitle:
+        'Transparent comparison between DIY sewing and professional atelier tailoring, separating indicative estimates from confirmed quotations.',
       optionA: 'Option A · Make It Yourself (DIY)',
-      optionB: 'Option B · Professional Atelier Production',
-      recoveredMaterials: 'Recovered materials (your wardrobe)',
+      optionB: 'Option B · Professional Atelier',
+      recoveredMaterials: 'Recovered materials from your source garments',
       additionalFabric: 'Additional fabric',
-      accessories: 'Lining, thread, zippers & accessories',
+      accessories: 'Lining, thread, zippers & findings',
       labor: 'Specialized tailoring labor',
       productionService: 'Atelier technical service fee',
       delivery: 'Collection & delivery',
@@ -722,51 +774,56 @@ export const TRANSLATIONS: Record<
       taxes: 'Applicable VAT / Taxes',
       estimatedTotal: 'Estimated Total',
       assumptionsTitle: 'Configurable Pricing Assumptions',
-      priceStageNotice: 'Illustrative estimate only — not a fixed price until confirmed via professional atelier quotation.',
-      requestAtelierQuote: 'Request Atelier Quotation',
-      sustainabilityTitle: 'Sustainability & Circular Fashion Report',
+      priceStageNotice:
+        'Indicative estimate only — not a binding price until formally confirmed by an atelier quotation.',
+      requestAtelierQuote: 'Proceed to Quotations',
+      sustainabilityTitle: 'Circular Fashion Impact',
     },
     atelier: {
-      title: 'Atelier Services & Production Marketplace',
-      subtitle: 'Export your validated technical dossier to partner tailors and ateliers to compare quotations and track production.',
-      requestQuoteBtn: 'Request Quotation',
-      exportPackageBtn: 'Export Project Package (JSON)',
-      quotationsTitle: 'My Quotations',
-      approveQuote: 'Approve Quotation & Place Order',
-      ordersTitle: 'Production Order Tracking',
+      title: 'Quotations & Orders',
+      subtitle:
+        'Export your accepted creation technical dossier or track quotation requests and tailoring orders.',
+      requestQuoteBtn: 'Log Demo Quotation Request',
+      exportPackageBtn: 'Export Technical Dossier (JSON)',
+      quotationsTitle: 'Quotation Requests',
+      approveQuote: 'Approve Quote (Simulation)',
+      ordersTitle: 'Tailoring Orders',
       paymentNotice:
-        'Payment integration is structured for certified external payment providers (Stripe). Sensitive card details are never stored in Firestore.',
-      reserveMaterials: 'Reserve Materials in Library',
-      confirmConsumption: 'Confirm Physical Consumption',
+        'Online payments are not yet configured (external payment gateway pending). No live payment is processed in this version.',
+      unconfiguredPartnersNotice:
+        'Live partner atelier network is not yet configured. Entries below are explicitly marked as demonstration examples for testing the workflow.',
     },
     creations: {
       title: 'My Creations',
-      subtitle: 'Complete persistent history of your upcycling projects, concept versions, and circular impact.',
+      subtitle:
+        'Projects you explicitly accepted and saved — always without retaining original source garment photographs.',
       emptyTitle: 'No saved creations yet',
-      emptyDesc: 'Generate your first design in AI Fashion Designer and save it here to revisit, validate, and cost.',
-      openInDesigner: 'Edit in Designer',
-      openInPatterns: 'Patterns & Layout',
+      emptyDesc:
+        'Start a creation session, compare 3 distinct proposals, and click "Accept & Save Creation" to keep it here.',
+      openInPatterns: 'Patterns & 2D Layout',
       openInCost: 'Costing',
+      openInQuotes: 'Quotations',
       exportDossier: 'Export Dossier',
     },
     account: {
       title: 'My Account & Privacy (GDPR)',
-      profileSection: 'Profile & Body Measurements',
+      profileSection: 'Profile, Consents & Optional Body Measurements',
       gdprSection: 'Personal Data Protection (GDPR)',
-      exportMyData: 'Export All Personal Data (JSON)',
-      deleteMyData: 'Clear Session Personal Data',
-      creditsSection: 'AI Credits & Ledger',
-      plansSection: 'Subscription Plans (Commercial Architecture)',
-      notificationsSection: 'Notifications Center',
+      exportMyData: 'Export My Data (JSON)',
+      deleteMyData: 'Delete All My Personal Data',
+      creditsSection: 'AI Credits',
+      plansSection: 'Plans (Commercial Architecture — Forthcoming)',
+      notificationsSection: 'Notifications',
     },
     admin: {
-      title: 'Commercial Administration Panel',
-      subtitle: 'Protected console for pricing assumptions, VAT/commissions, AI credits, partner ateliers, and orders.',
-      accessDenied: 'Restricted to authorized administrators.',
-      pricingConfig: 'Commercial & Tax Defaults',
-      saveConfig: 'Save Platform Configuration',
-      partnersManagement: 'Partner Ateliers',
-      revenueOverview: 'Operational & Commission Summary',
+      title: 'Platform Administration',
+      subtitle:
+        'Protected console for default estimation parameters, VAT, commissions, and external integration status.',
+      accessDenied: 'Restricted to verified administrators.',
+      pricingConfig: 'Default Estimation & Tax Parameters',
+      saveConfig: 'Save Global Configuration',
+      partnersManagement: 'Atelier Directory (Integration Status)',
+      revenueOverview: 'Operational Summary',
     },
     categories: {
       jeans: 'Denim Jeans',
@@ -781,19 +838,21 @@ export const TRANSLATIONS: Record<
       blouse: 'Blouse',
       top: 'Top',
       corset: 'Corset',
+      fabric_remnant: 'Fabric Remnant / Cloth',
       other: 'Other Garment',
     },
     targetCategories: {
       dress: 'Dress',
       skirt: 'Skirt',
+      trousers: 'Trousers',
       jacket: 'Jacket',
       coat: 'Coat',
-      trousers: 'Trousers',
-      top: 'Top',
       shirt: 'Shirt',
+      blouse: 'Blouse',
+      top: 'Top',
       corset: 'Corset',
       two_piece: 'Two-Piece Outfit',
-      custom: 'Custom Creation',
+      custom: 'Custom Garment',
     },
     fabrics: {
       denim: 'Denim',
@@ -805,6 +864,7 @@ export const TRANSLATIONS: Record<
       leather: 'Leather',
       elastane: 'Elastane',
       mixed: 'Mixed Fabric',
+      unknown: 'Unknown',
     },
     styles: {
       rock: 'Rock',
@@ -841,14 +901,20 @@ export const TRANSLATIONS: Record<
       physically_measured: 'Physically measured',
     },
     validationStages: {
-      creative_inspiration: 'Creative Inspiration',
+      creative_concept: 'Creative Concept',
       preliminary_technical: 'Preliminary Technical Concept',
-      technically_evaluated: 'Technically Evaluated',
-      production_ready: 'Production-Ready',
+      measurements_required: 'Measurements Required',
+      technically_evaluated: 'Technically Evaluated (2D Preliminary)',
+      feasible_with_additional_materials: 'Feasible with Additional Materials',
+      not_feasible: 'Not Feasible on Current Panels',
+      requires_atelier_validation: 'Requires Atelier Validation',
+      production_ready: 'Production-Ready (Validated)',
     },
     feasibilityStatuses: {
-      FEASIBLE: 'FEASIBLE',
+      FEASIBLE: 'FEASIBLE (2D EVALUATED)',
       FEASIBLE_WITH_ADDITIONAL_MATERIALS: 'FEASIBLE WITH ADDITIONAL MATERIALS',
+      MEASUREMENTS_REQUIRED: 'PHYSICAL MEASUREMENTS REQUIRED',
+      REQUIRES_ATELIER_VALIDATION: 'REQUIRES ATELIER VALIDATION',
       NOT_FEASIBLE: 'NOT FEASIBLE',
     },
     common: {
@@ -860,7 +926,7 @@ export const TRANSLATIONS: Record<
       close: 'Close',
       loading: 'Loading...',
       back: 'Back',
-      selectAll: 'Select All',
+      next: 'Next',
       search: 'Search',
     },
   },

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Download, ShieldCheck, Trash2 } from 'lucide-react';
+import { Download, Lock, ShieldCheck, Trash2 } from 'lucide-react';
 import { useStudio } from '../../context/StudioContext';
-import { SUBSCRIPTION_PLANS } from '../../data/seedStudio';
+import { EMPTY_BODY_MEASUREMENTS, SUBSCRIPTION_PLANS } from '../../data/seedStudio';
 import type { PlatformConfig } from '../../types/studio';
 
 // ==================== MY ACCOUNT ====================
@@ -21,17 +21,38 @@ export const AccountView: React.FC = () => {
     signOutUser,
   } = useStudio();
 
+  const isEn = language === 'en';
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [gdprConsent, setGdprConsent] = useState(profile.gdprConsent);
+  const [aiConsent, setAiConsent] = useState(profile.aiProcessingConsent);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    const now = new Date().toISOString();
     await updateProfile({
       displayName: displayName.trim() || profile.displayName,
       gdprConsent,
-      gdprConsentAt: gdprConsent ? new Date().toISOString() : undefined,
+      gdprConsentAt: gdprConsent ? profile.gdprConsentAt || now : undefined,
+      aiProcessingConsent: aiConsent,
+      aiProcessingConsentAt: aiConsent ? profile.aiProcessingConsentAt || now : undefined,
     });
+  };
+
+  const handleClearBodyMeasurements = async () => {
+    await updateProfile({
+      bodyMeasurements: { ...EMPTY_BODY_MEASUREMENTS },
+    });
+  };
+
+  const handleConfirmDeleteAll = async () => {
+    setDeleteError(null);
+    const res = await clearPersonalData();
+    if (!res.ok && res.error) {
+      setDeleteError(res.error);
+    }
+    setConfirmClear(false);
   };
 
   return (
@@ -73,7 +94,7 @@ export const AccountView: React.FC = () => {
           <h2 className="font-editorial text-2xl text-[#141413]">{t.account.profileSection}</h2>
           <div>
             <label htmlFor="acc-name" className="block text-xs text-[#5C564F] mb-1">
-              {language === 'en' ? 'Display Name' : 'Nome de Apresentação'}
+              {isEn ? 'Display Name' : 'Nome de Apresentação'}
             </label>
             <input
               id="acc-name"
@@ -89,6 +110,16 @@ export const AccountView: React.FC = () => {
               <ShieldCheck className="w-4 h-4 text-[#1B6B4A]" />
               <span>{t.account.gdprSection}</span>
             </h3>
+
+            <div className="bg-[#FAF8F5] border border-[#E5DFD5] p-3 text-[11px] text-[#5C564F] flex items-start gap-2">
+              <Lock className="w-3.5 h-3.5 text-[#1B6B4A] shrink-0 mt-0.5" />
+              <span>
+                {isEn
+                  ? 'Original source garment photographs are never stored permanently in Firebase, localStorage, or IndexedDB.'
+                  : 'As fotografias originais das roupas a transformar nunca são guardadas permanentemente no Firebase, localStorage ou IndexedDB.'}
+              </span>
+            </div>
+
             <label className="flex items-start gap-2.5 text-xs text-[#5C564F] cursor-pointer">
               <input
                 type="checkbox"
@@ -97,12 +128,42 @@ export const AccountView: React.FC = () => {
                 className="mt-0.5 accent-[#141413]"
               />
               <span>
-                {language === 'en'
-                  ? 'I consent to secure private storage of my garment photographs, measurements, and design projects under EU GDPR.'
-                  : 'Consinto o armazenamento privado e seguro das minhas fotografias, medidas e projetos de design ao abrigo do RGPD (UE).'}
+                {isEn
+                  ? 'I consent to private Firebase storage of my explicitly accepted creations and optional profile preferences under EU GDPR.'
+                  : 'Consinto o armazenamento privado no Firebase apenas das criações que aceitar explicitamente e preferências de perfil (RGPD UE).'}
               </span>
             </label>
+
+            <label className="flex items-start gap-2.5 text-xs text-[#5C564F] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={aiConsent}
+                onChange={(e) => setAiConsent(e.target.checked)}
+                className="mt-0.5 accent-[#141413]"
+              />
+              <span>{t.create.aiConsentLabel}</span>
+            </label>
           </div>
+
+          {/* Optional Saved Body Measurements Summary */}
+          {profile.bodyMeasurements?.bustCm && (
+            <div className="pt-3 border-t border-[#E5DFD5] flex items-center justify-between text-xs">
+              <span className="text-[#5C564F]">
+                {isEn ? 'Optional saved body measurements:' : 'Medidas corporais guardadas (opcional):'}{' '}
+                <strong className="font-mono text-[#141413]">
+                  {profile.bodyMeasurements.bustCm}/{profile.bodyMeasurements.waistCm ?? '—'}/
+                  {profile.bodyMeasurements.hipsCm ?? '—'} cm
+                </strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleClearBodyMeasurements()}
+                className="text-[#8C2F2B] underline cursor-pointer"
+              >
+                {isEn ? 'Clear' : 'Limpar'}
+              </button>
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-3 pt-2">
             <button
@@ -121,7 +182,7 @@ export const AccountView: React.FC = () => {
             </button>
           </div>
 
-          <div className="pt-4 border-t border-[#E5DFD5]">
+          <div className="pt-4 border-t border-[#E5DFD5] space-y-2">
             {!confirmClear ? (
               <button
                 type="button"
@@ -132,16 +193,15 @@ export const AccountView: React.FC = () => {
                 <span>{t.account.deleteMyData}</span>
               </button>
             ) : (
-              <div className="flex items-center gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3 text-xs">
                 <span className="text-[#A82424]">
-                  {language === 'en' ? 'Confirm permanent removal?' : 'Confirmar remoção permanente?'}
+                  {isEn
+                    ? 'Confirm permanent deletion of all cloud projects, quotes, and profile data?'
+                    : 'Confirmar eliminação permanente de todas as criações, orçamentos e perfil na nuvem?'}
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    void clearPersonalData();
-                    setConfirmClear(false);
-                  }}
+                  onClick={() => void handleConfirmDeleteAll()}
                   className="px-3 py-1.5 bg-[#A82424] text-white cursor-pointer"
                 >
                   {t.common.confirm}
@@ -155,6 +215,7 @@ export const AccountView: React.FC = () => {
                 </button>
               </div>
             )}
+            {deleteError && <p className="text-xs text-[#A82424]">{deleteError}</p>}
           </div>
         </form>
 
@@ -203,7 +264,7 @@ export const AccountView: React.FC = () => {
                         onClick={() => void markNotificationRead(n.id)}
                         className="text-[11px] text-[#8C7355] hover:underline shrink-0 cursor-pointer"
                       >
-                        {language === 'en' ? 'Mark read' : 'Marcar lida'}
+                        {isEn ? 'Mark read' : 'Marcar lida'}
                       </button>
                     )}
                   </li>
@@ -214,14 +275,14 @@ export const AccountView: React.FC = () => {
         </div>
       </div>
 
-      {/* Commercial Subscription Plans Architecture */}
+      {/* Commercial Subscription Plans Architecture (Session-Based Only) */}
       <section className="space-y-4 pt-4">
         <div className="space-y-1">
           <h2 className="font-editorial text-2xl text-[#141413]">{t.account.plansSection}</h2>
           <p className="text-xs text-[#5C564F]">
-            {language === 'en'
-              ? 'Subscription pricing and live billing remain inactive until configured by the platform administrator.'
-              : 'Os preços das subscrições e faturação ativa permanecem configuráveis pelo administrador da plataforma.'}
+            {isEn
+              ? 'Live subscription billing is inactive (external payment gateway pending configuration).'
+              : 'A faturação de subscrições encontra-se inativa (gateway de pagamento externo por configurar).'}
           </p>
         </div>
         <div className="grid md:grid-cols-3 gap-6">
@@ -229,21 +290,21 @@ export const AccountView: React.FC = () => {
             <div key={plan.id} className="bg-white border border-[#E5DFD5] p-6 space-y-4">
               <div>
                 <p className="text-xs text-[#8C7355]">
-                  {language === 'en' ? plan.audienceEn : plan.audiencePt}
+                  {isEn ? plan.audienceEn : plan.audiencePt}
                 </p>
                 <h3 className="font-editorial text-2xl text-[#141413] mt-1">{plan.name}</h3>
                 <p className="font-mono text-sm text-[#141413] mt-2 tabular-nums">
                   {plan.monthlyPriceEur === 0
-                    ? language === 'en'
+                    ? isEn
                       ? '€0.00 / month'
                       : '€0,00 / mês'
-                    : language === 'en'
-                      ? 'Admin configurable'
-                      : 'Configurável por Admin'}
+                    : isEn
+                      ? 'Forthcoming (Billing inactive)'
+                      : 'Em breve (Faturação inativa)'}
                 </p>
               </div>
               <ul className="space-y-1.5 text-xs text-[#5C564F] list-disc pl-4">
-                {(language === 'en' ? plan.featuresEn : plan.featuresPt).map((f) => (
+                {(isEn ? plan.featuresEn : plan.featuresPt).map((f) => (
                   <li key={f}>{f}</li>
                 ))}
               </ul>
@@ -318,13 +379,13 @@ export const AdminView: React.FC = () => {
     isAdmin,
     platformConfig,
     updatePlatformConfig,
-    garments,
     projects,
     quotations,
     orders,
     partnerAteliers,
   } = useStudio();
 
+  const isEn = language === 'en';
   const [draft, setDraft] = useState<PlatformConfig>(platformConfig);
 
   if (!isAdmin) {
@@ -352,19 +413,17 @@ export const AdminView: React.FC = () => {
         <p className="text-sm text-[#5C564F] max-w-2xl">{t.admin.subtitle}</p>
       </div>
 
-      {/* Operational KPIs */}
+      {/* Operational KPIs (zero wardrobe metrics) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-[#E5DFD5] p-5">
           <p className="text-xs text-[#5C564F]">
-            {language === 'en' ? 'Garments / Projects' : 'Peças / Projetos'}
+            {isEn ? 'Saved Creations' : 'Criações Guardadas'}
           </p>
-          <p className="font-mono text-2xl tabular-nums mt-1">
-            {garments.length} / {projects.length}
-          </p>
+          <p className="font-mono text-2xl tabular-nums mt-1">{projects.length}</p>
         </div>
         <div className="bg-white border border-[#E5DFD5] p-5">
           <p className="text-xs text-[#5C564F]">
-            {language === 'en' ? 'Quotations / Orders' : 'Orçamentos / Encomendas'}
+            {isEn ? 'Quotations / Orders' : 'Orçamentos / Encomendas'}
           </p>
           <p className="font-mono text-2xl tabular-nums mt-1">
             {quotations.length} / {orders.length}
@@ -372,7 +431,7 @@ export const AdminView: React.FC = () => {
         </div>
         <div className="bg-white border border-[#E5DFD5] p-5">
           <p className="text-xs text-[#5C564F]">
-            {language === 'en' ? 'Order Volume' : 'Volume Encomendas'}
+            {isEn ? 'Demo Order Volume' : 'Volume Encomendas (Demo)'}
           </p>
           <p className="font-mono text-2xl tabular-nums mt-1">
             €{totalOrderVolume.toFixed(2)}
@@ -380,7 +439,7 @@ export const AdminView: React.FC = () => {
         </div>
         <div className="bg-white border border-[#E5DFD5] p-5">
           <p className="text-xs text-[#5C564F]">
-            {language === 'en' ? 'Est. Commission' : 'Comissão Est.'}
+            {isEn ? 'Est. Commission' : 'Comissão Est.'}
           </p>
           <p className="font-mono text-2xl tabular-nums mt-1 text-[#1B6B4A]">
             €{estimatedCommission.toFixed(2)}
@@ -388,13 +447,13 @@ export const AdminView: React.FC = () => {
         </div>
       </div>
 
-      {/* Commercial Config Form */}
+      {/* Commercial Config & External Integrations Form */}
       <form onSubmit={handleSave} className="bg-white border border-[#E5DFD5] p-6 space-y-5">
         <h2 className="font-editorial text-2xl text-[#141413]">{t.admin.pricingConfig}</h2>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
           <div>
             <label htmlFor="adm-brand" className="block text-[#5C564F] mb-1">
-              {language === 'en' ? 'Brand Name' : 'Nome da Marca'}
+              {isEn ? 'Brand Name' : 'Nome da Marca'}
             </label>
             <input
               id="adm-brand"
@@ -406,7 +465,7 @@ export const AdminView: React.FC = () => {
           </div>
           <div>
             <label htmlFor="adm-rate" className="block text-[#5C564F] mb-1">
-              {language === 'en' ? 'Default Tailor Rate (€/h)' : 'Taxa Base Costura (€/h)'}
+              {isEn ? 'Default Tailor Rate (€/h)' : 'Taxa Base Costura (€/h)'}
             </label>
             <input
               id="adm-rate"
@@ -421,7 +480,7 @@ export const AdminView: React.FC = () => {
           </div>
           <div>
             <label htmlFor="adm-vat" className="block text-[#5C564F] mb-1">
-              {language === 'en' ? 'Default VAT (%)' : 'IVA Base (%)'}
+              {isEn ? 'Default VAT (%)' : 'IVA Base (%)'}
             </label>
             <input
               id="adm-vat"
@@ -435,7 +494,7 @@ export const AdminView: React.FC = () => {
           </div>
           <div>
             <label htmlFor="adm-fee" className="block text-[#5C564F] mb-1">
-              {language === 'en' ? 'Platform Commission (%)' : 'Comissão Plataforma (%)'}
+              {isEn ? 'Platform Commission (%)' : 'Comissão Plataforma (%)'}
             </label>
             <input
               id="adm-fee"
@@ -449,6 +508,39 @@ export const AdminView: React.FC = () => {
           </div>
         </div>
 
+        <div className="pt-3 border-t border-[#F2EDE6] flex flex-wrap gap-6 text-xs text-[#5C564F]">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.partnerNetworkConfigured}
+              onChange={(e) =>
+                setDraft((p) => ({ ...p, partnerNetworkConfigured: e.target.checked }))
+              }
+              className="accent-[#141413]"
+            />
+            <span>
+              {isEn
+                ? 'Live Partner Atelier Network Configured'
+                : 'Rede de Ateliês Parceiros Reais Configurada'}
+            </span>
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.paymentGatewayConfigured}
+              onChange={(e) =>
+                setDraft((p) => ({ ...p, paymentGatewayConfigured: e.target.checked }))
+              }
+              className="accent-[#141413]"
+            />
+            <span>
+              {isEn
+                ? 'External Payment Gateway Configured (Stripe)'
+                : 'Gateway de Pagamento Externo Configurado (Stripe)'}
+            </span>
+          </label>
+        </div>
+
         <button
           type="submit"
           className="px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium cursor-pointer"
@@ -457,7 +549,7 @@ export const AdminView: React.FC = () => {
         </button>
       </form>
 
-      {/* Partner Ateliers Table */}
+      {/* Atelier Directory Status Table */}
       <section className="bg-white border border-[#E5DFD5] overflow-x-auto">
         <div className="p-5 border-b border-[#E5DFD5]">
           <h2 className="font-editorial text-2xl text-[#141413]">{t.admin.partnersManagement}</h2>
@@ -466,10 +558,11 @@ export const AdminView: React.FC = () => {
           <thead>
             <tr className="border-b border-[#E5DFD5] text-[#5C564F]">
               <th className="py-3 px-4 font-medium">Ateliê</th>
-              <th className="py-3 px-3 font-medium">{language === 'en' ? 'City' : 'Cidade'}</th>
+              <th className="py-3 px-3 font-medium">{isEn ? 'City' : 'Cidade'}</th>
+              <th className="py-3 px-3 font-medium">{isEn ? 'Type' : 'Tipo'}</th>
               <th className="py-3 px-3 font-medium text-right">€/h</th>
               <th className="py-3 px-4 font-medium text-right">
-                {language === 'en' ? 'Lead Time' : 'Prazo'}
+                {isEn ? 'Lead Time' : 'Prazo'}
               </th>
             </tr>
           </thead>
@@ -478,6 +571,15 @@ export const AdminView: React.FC = () => {
               <tr key={a.id}>
                 <td className="py-3 px-4 font-medium text-[#141413]">{a.name}</td>
                 <td className="py-3 px-3 text-[#5C564F]">{a.city}</td>
+                <td className="py-3 px-3 font-mono text-[10px] text-[#8C7355]">
+                  {a.isDemoExample
+                    ? isEn
+                      ? 'DEMO EXAMPLE'
+                      : 'EXEMPLO DEMO'
+                    : isEn
+                      ? 'PARTNER'
+                      : 'PARCEIRO'}
+                </td>
                 <td className="py-3 px-3 font-mono tabular-nums text-right">
                   €{a.hourlyRateEur.toFixed(2)}
                 </td>

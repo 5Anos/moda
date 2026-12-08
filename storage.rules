@@ -1,0 +1,21 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // ONLY explicitly accepted AI-generated design visuals may be stored by their owner.
+    // Original uploaded source garment photographs are NEVER permitted in Firebase Storage.
+    match /users/{userId}/accepted-designs/{projectId}/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.size < 4 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp)');
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Deny all other paths (including any legacy /garments/ upload paths)
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

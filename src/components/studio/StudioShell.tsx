@@ -7,13 +7,9 @@ import {
   Layers,
   LogOut,
   Menu,
-  Package,
-  PlusCircle,
   Ruler,
-  Scissors,
   Settings,
   Shield,
-  Shirt,
   Sparkles,
   User,
   X,
@@ -21,16 +17,10 @@ import {
 import { useStudio } from '../../context/StudioContext';
 import type { StudioSection } from '../../types/studio';
 import { DashboardView } from './DashboardView';
-import { WardrobeView } from './WardrobeView';
-import { MaterialsView } from './MaterialsView';
-import { DesignerView } from './DesignerView';
+import { CreationStudioView } from './CreationStudioView';
 import { PatternsView } from './PatternsView';
 import { CostEstimatorView } from './CostEstimatorView';
-import {
-  AtelierServicesView,
-  CreationsView,
-  OrdersView,
-} from './CreationsAtelierOrdersView';
+import { CreationsView, OrdersQuotesView } from './CreationsAtelierOrdersView';
 import {
   AccountView,
   AdminView,
@@ -39,15 +29,11 @@ import {
 
 const NAV_ITEMS: Array<{ id: StudioSection; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', icon: LayoutDashboard },
-  { id: 'wardrobe', icon: Shirt },
-  { id: 'add_garment', icon: PlusCircle },
-  { id: 'materials', icon: Scissors },
-  { id: 'designer', icon: Sparkles },
+  { id: 'create', icon: Sparkles },
   { id: 'creations', icon: Bookmark },
   { id: 'patterns', icon: Ruler },
   { id: 'cost_estimator', icon: Calculator },
-  { id: 'atelier', icon: FolderKanban },
-  { id: 'orders', icon: Package },
+  { id: 'orders_quotes', icon: FolderKanban },
   { id: 'account', icon: User },
   { id: 'settings', icon: Settings },
 ];
@@ -62,6 +48,7 @@ export const StudioShell: React.FC = () => {
     activeSection,
     setActiveSection,
     profile,
+    session,
     toast,
     clearToast,
     signInWithGoogle,
@@ -83,24 +70,16 @@ export const StudioShell: React.FC = () => {
     switch (activeSection) {
       case 'dashboard':
         return <DashboardView />;
-      case 'wardrobe':
-        return <WardrobeView key="wardrobe-list" initialCreateMode={false} />;
-      case 'add_garment':
-        return <WardrobeView key="wardrobe-add" initialCreateMode={true} />;
-      case 'materials':
-        return <MaterialsView />;
-      case 'designer':
-        return <DesignerView />;
+      case 'create':
+        return <CreationStudioView />;
       case 'creations':
         return <CreationsView />;
       case 'patterns':
         return <PatternsView />;
       case 'cost_estimator':
         return <CostEstimatorView />;
-      case 'atelier':
-        return <AtelierServicesView />;
-      case 'orders':
-        return <OrdersView />;
+      case 'orders_quotes':
+        return <OrdersQuotesView />;
       case 'account':
         return <AccountView />;
       case 'settings':
@@ -140,14 +119,25 @@ export const StudioShell: React.FC = () => {
               key={id}
               type="button"
               onClick={() => handleNav(id)}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs transition-colors text-left cursor-pointer ${
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-xs transition-colors text-left cursor-pointer ${
                 active
                   ? 'bg-[#141413] text-[#FAF8F5] font-medium'
                   : 'text-[#5C564F] hover:bg-[#FAF8F5] hover:text-[#141413]'
               }`}
             >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t.nav[id]}</span>
+              <span className="flex items-center gap-3 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.nav[id]}</span>
+              </span>
+              {id === 'create' && session.hasUnsavedChanges && (
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 shrink-0 ${
+                    active ? 'bg-[#8C7355] text-white' : 'bg-[#F2EDE6] text-[#8C7355]'
+                  }`}
+                >
+                  {session.sourceGarments.length}
+                </span>
+              )}
             </button>
           );
         })}
@@ -277,7 +267,7 @@ export const StudioShell: React.FC = () => {
           </div>
         </header>
 
-        {/* Honest Preview Notice (non-sticky so mobile sticky height stays strictly <= 15%) */}
+        {/* Honest Preview Notice (non-sticky so mobile sticky height stays compact) */}
         {!firebaseUser && (
           <div className="bg-[#F2EDE6] border-b border-[#E5DFD5] px-4 sm:px-8 py-2.5 text-xs text-[#5C564F] flex flex-wrap items-center justify-between gap-2 no-print">
             <span>{t.auth.previewBanner}</span>

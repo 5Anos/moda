@@ -80,8 +80,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
           </div>
           <p>
             {language === 'en'
-              ? 'Your photographs and projects are private to your account under EU GDPR protections.'
-              : 'As tuas fotografias e projetos são privados na tua conta, em conformidade com o RGPD (UE).'}
+              ? 'Only designs you explicitly accept are saved to your account. Original source garment photographs are never stored permanently.'
+              : 'Apenas as criações que aceitares explicitamente são guardadas na tua conta. As fotografias originais das peças nunca ficam armazenadas permanentemente.'}
           </p>
         </div>
       </div>
