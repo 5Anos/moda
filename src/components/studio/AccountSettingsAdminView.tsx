@@ -1,14 +1,32 @@
-import React, { useState } from 'react';
-import { Download, Lock, ShieldCheck, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CreditCard,
+  Download,
+  Globe,
+  Lock,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
 import { useStudio } from '../../context/StudioContext';
 import { EMPTY_BODY_MEASUREMENTS, SUBSCRIPTION_PLANS } from '../../data/seedStudio';
-import type { PlatformConfig } from '../../types/studio';
+import {
+  createStripeCheckoutSession,
+  fetchAdminConfigHealth,
+  type ServerConfigHealth,
+} from '../../lib/aiClient';
+import type { Language, PlatformConfig } from '../../types/studio';
 
-// ==================== MY ACCOUNT ====================
+// ==================== CONSOLIDATED ACCOUNT & PREFERENCES ====================
 export const AccountView: React.FC = () => {
   const {
     t,
     language,
+    setLanguage,
     profile,
     firebaseUser,
     creditTransactions,
@@ -26,7 +44,9 @@ export const AccountView: React.FC = () => {
   const [gdprConsent, setGdprConsent] = useState(profile.gdprConsent);
   const [aiConsent, setAiConsent] = useState(profile.aiProcessingConsent);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteFeedback, setDeleteFeedback] = useState<string | null>(null);
+  const [checkoutBusy, setCheckoutBusy] = useState<string | null>(null);
+  const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,6 +60,11 @@ export const AccountView: React.FC = () => {
     });
   };
 
+  const handleLangChange = async (nextLang: Language) => {
+    setLanguage(nextLang);
+    await updateProfile({ preferredLanguage: nextLang });
+  };
+
   const handleClearBodyMeasurements = async () => {
     await updateProfile({
       bodyMeasurements: { ...EMPTY_BODY_MEASUREMENTS },
@@ -47,12 +72,46 @@ export const AccountView: React.FC = () => {
   };
 
   const handleConfirmDeleteAll = async () => {
-    setDeleteError(null);
+    setDeleteFeedback(null);
     const res = await clearPersonalData();
     if (!res.ok && res.error) {
-      setDeleteError(res.error);
+      setDeleteFeedback(res.error);
     }
     setConfirmClear(false);
+  };
+
+  const handleCheckout = async (itemId: string, title: string, amountEur: number, mode: 'credit_pack' | 'subscription') => {
+    setCheckoutNotice(null);
+    if (!firebaseUser) {
+      setCheckoutNotice(
+        isEn
+          ? 'Sign in with Google before starting Stripe Checkout.'
+          : 'Inicie sessão com Google antes de iniciar o pagamento Stripe.',
+      );
+      return;
+    }
+    setCheckoutBusy(itemId);
+    try {
+      const res = await createStripeCheckoutSession({
+        mode,
+        itemId,
+        title,
+        amountEur,
+        language,
+      });
+      if (res.available && res.checkoutUrl) {
+        window.location.href = res.checkoutUrl;
+      } else {
+        setCheckoutNotice(
+          res.reason ||
+            (isEn
+              ? 'Stripe payments are not yet configured on this server (missing STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET).'
+              : 'Os pagamentos Stripe ainda não estão configurados neste servidor (em falta STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET).'),
+        );
+      }
+    } finally {
+      setCheckoutBusy(null);
+    }
   };
 
   return (
@@ -105,6 +164,38 @@ export const AccountView: React.FC = () => {
             />
           </div>
 
+          {/* Embedded Language Preference (consolidated from removed Settings nav item) */}
+          <div className="pt-3 border-t border-[#E5DFD5] space-y-2.5">
+            <h3 className="text-xs font-medium text-[#141413] flex items-center gap-2">
+              <Globe className="w-4 h-4 text-[#8C7355]" />
+              <span>{isEn ? 'Language & Localization' : 'Idioma e Localização'}</span>
+            </h3>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleLangChange('pt-PT')}
+                className={`px-3.5 py-2 text-xs border cursor-pointer ${
+                  language === 'pt-PT'
+                    ? 'bg-[#141413] text-[#FAF8F5] border-[#141413]'
+                    : 'bg-[#FAF8F5] text-[#141413] border-[#E5DFD5]'
+                }`}
+              >
+                Português (Portugal)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLangChange('en')}
+                className={`px-3.5 py-2 text-xs border cursor-pointer ${
+                  language === 'en'
+                    ? 'bg-[#141413] text-[#FAF8F5] border-[#141413]'
+                    : 'bg-[#FAF8F5] text-[#141413] border-[#E5DFD5]'
+                }`}
+              >
+                English
+              </button>
+            </div>
+          </div>
+
           <div className="pt-3 border-t border-[#E5DFD5] space-y-3">
             <h3 className="text-xs font-medium text-[#141413] flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-[#1B6B4A]" />
@@ -145,7 +236,6 @@ export const AccountView: React.FC = () => {
             </label>
           </div>
 
-          {/* Optional Saved Body Measurements Summary */}
           {profile.bodyMeasurements?.bustCm && (
             <div className="pt-3 border-t border-[#E5DFD5] flex items-center justify-between text-xs">
               <span className="text-[#5C564F]">
@@ -196,8 +286,8 @@ export const AccountView: React.FC = () => {
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <span className="text-[#A82424]">
                   {isEn
-                    ? 'Confirm permanent deletion of all cloud projects, quotes, and profile data?'
-                    : 'Confirmar eliminação permanente de todas as criações, orçamentos e perfil na nuvem?'}
+                    ? 'Confirm permanent deletion of all cloud projects, quotes, visuals, and account?'
+                    : 'Confirmar eliminação permanente de todos os projetos, orçamentos, visuais e conta na nuvem?'}
                 </span>
                 <button
                   type="button"
@@ -215,7 +305,7 @@ export const AccountView: React.FC = () => {
                 </button>
               </div>
             )}
-            {deleteError && <p className="text-xs text-[#A82424]">{deleteError}</p>}
+            {deleteFeedback && <p className="text-xs text-[#A82424]">{deleteFeedback}</p>}
           </div>
         </form>
 
@@ -242,6 +332,28 @@ export const AccountView: React.FC = () => {
                 </li>
               ))}
             </ul>
+            <button
+              type="button"
+              disabled={checkoutBusy === 'credits_25'}
+              onClick={() =>
+                void handleCheckout(
+                  'credits_25',
+                  isEn ? 'Atelier Reverie — 25 AI Credits Pack' : 'Atelier Reverie — Pack 25 Créditos IA',
+                  12,
+                  'credit_pack',
+                )
+              }
+              className="inline-flex items-center gap-2 px-4 py-2 border border-[#141413] text-xs font-medium text-[#141413] hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              <span>
+                {checkoutBusy === 'credits_25'
+                  ? t.common.loading
+                  : isEn
+                    ? 'Buy 25 AI Credits (€12 — Stripe)'
+                    : 'Comprar 25 Créditos IA (€12 — Stripe)'}
+              </span>
+            </button>
           </section>
 
           <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
@@ -275,39 +387,72 @@ export const AccountView: React.FC = () => {
         </div>
       </div>
 
-      {/* Commercial Subscription Plans Architecture (Session-Based Only) */}
-      <section className="space-y-4 pt-4">
+      {checkoutNotice && (
+        <div
+          role="alert"
+          className="border border-[#A15C07]/40 bg-[#FEF6EC] p-4 text-xs text-[#A15C07] flex items-start gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{checkoutNotice}</span>
+        </div>
+      )}
+
+      {/* Commercial Subscription Plans */}
+      <section className="space-y-4 pt-2">
         <div className="space-y-1">
           <h2 className="font-editorial text-2xl text-[#141413]">{t.account.plansSection}</h2>
           <p className="text-xs text-[#5C564F]">
             {isEn
-              ? 'Live subscription billing is inactive (external payment gateway pending configuration).'
-              : 'A faturação de subscrições encontra-se inativa (gateway de pagamento externo por configurar).'}
+              ? 'Stripe Checkout endpoints are wired and verify server credentials honestly before creating any billing session.'
+              : 'Os endpoints Stripe Checkout verificam honestamente as credenciais do servidor antes de iniciar qualquer cobrança.'}
           </p>
         </div>
         <div className="grid md:grid-cols-3 gap-6">
           {SUBSCRIPTION_PLANS.map((plan) => (
-            <div key={plan.id} className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-              <div>
-                <p className="text-xs text-[#8C7355]">
-                  {isEn ? plan.audienceEn : plan.audiencePt}
-                </p>
-                <h3 className="font-editorial text-2xl text-[#141413] mt-1">{plan.name}</h3>
-                <p className="font-mono text-sm text-[#141413] mt-2 tabular-nums">
-                  {plan.monthlyPriceEur === 0
-                    ? isEn
-                      ? '€0.00 / month'
-                      : '€0,00 / mês'
-                    : isEn
-                      ? 'Forthcoming (Billing inactive)'
-                      : 'Em breve (Faturação inativa)'}
-                </p>
+            <div key={plan.id} className="bg-white border border-[#E5DFD5] p-6 flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                <div>
+                  <p className="text-xs text-[#8C7355]">
+                    {isEn ? plan.audienceEn : plan.audiencePt}
+                  </p>
+                  <h3 className="font-editorial text-2xl text-[#141413] mt-1">{plan.name}</h3>
+                  <p className="font-mono text-sm text-[#141413] mt-2 tabular-nums">
+                    {plan.monthlyPriceEur === 0
+                      ? isEn
+                        ? '€0.00 / month'
+                        : '€0,00 / mês'
+                      : isEn
+                        ? 'Stripe Checkout (when configured)'
+                        : 'Stripe Checkout (quando configurado)'}
+                  </p>
+                </div>
+                <ul className="space-y-1.5 text-xs text-[#5C564F] list-disc pl-4">
+                  {(isEn ? plan.featuresEn : plan.featuresPt).map((f) => (
+                    <li key={f}>{f}</li>
+                  ))}
+                </ul>
               </div>
-              <ul className="space-y-1.5 text-xs text-[#5C564F] list-disc pl-4">
-                {(isEn ? plan.featuresEn : plan.featuresPt).map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
+              {plan.monthlyPriceEur !== 0 && (
+                <button
+                  type="button"
+                  disabled={checkoutBusy === plan.id}
+                  onClick={() =>
+                    void handleCheckout(
+                      plan.id,
+                      `Atelier Reverie — ${plan.name}`,
+                      plan.monthlyPriceEur ?? 19,
+                      'subscription',
+                    )
+                  }
+                  className="w-full py-2 border border-[#141413] text-xs font-medium text-[#141413] hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
+                >
+                  {checkoutBusy === plan.id
+                    ? t.common.loading
+                    : isEn
+                      ? 'Start Checkout'
+                      : 'Iniciar Subscrição'}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -316,66 +461,12 @@ export const AccountView: React.FC = () => {
   );
 };
 
-// ==================== SETTINGS ====================
-export const SettingsView: React.FC = () => {
-  const { t, language, setLanguage, updateProfile } = useStudio();
-
-  const handleLang = async (nextLang: 'pt-PT' | 'en') => {
-    setLanguage(nextLang);
-    await updateProfile({ preferredLanguage: nextLang });
-  };
-
-  return (
-    <div className="space-y-8 max-w-2xl">
-      <div className="pb-6 border-b border-[#E5DFD5]">
-        <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
-          {t.nav.settings}
-        </h1>
-      </div>
-
-      <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-        <h2 className="font-editorial text-2xl text-[#141413]">
-          {language === 'en' ? 'Language & Localization' : 'Idioma e Localização'}
-        </h2>
-        <p className="text-xs text-[#5C564F]">
-          {language === 'en'
-            ? 'Primary language is European Portuguese (Português de Portugal). AI responses and technical reports automatically follow your selection.'
-            : 'O idioma principal é Português de Portugal (pt-PT). As respostas da IA e relatórios técnicos adaptam-se automaticamente.'}
-        </p>
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={() => void handleLang('pt-PT')}
-            className={`px-4 py-2.5 text-xs border cursor-pointer ${
-              language === 'pt-PT'
-                ? 'bg-[#141413] text-[#FAF8F5] border-[#141413]'
-                : 'bg-white text-[#141413] border-[#E5DFD5]'
-            }`}
-          >
-            Português (Portugal)
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleLang('en')}
-            className={`px-4 py-2.5 text-xs border cursor-pointer ${
-              language === 'en'
-                ? 'bg-[#141413] text-[#FAF8F5] border-[#141413]'
-                : 'bg-white text-[#141413] border-[#E5DFD5]'
-            }`}
-          >
-            English
-          </button>
-        </div>
-      </section>
-    </div>
-  );
-};
-
-// ==================== ADMIN PANEL ====================
+// ==================== ADMIN PANEL + SERVER CONFIG HEALTH ====================
 export const AdminView: React.FC = () => {
   const {
     t,
     language,
+    firebaseUser,
     isAdmin,
     platformConfig,
     updatePlatformConfig,
@@ -383,10 +474,39 @@ export const AdminView: React.FC = () => {
     quotations,
     orders,
     partnerAteliers,
+    savePartnerProfile,
   } = useStudio();
 
   const isEn = language === 'en';
   const [draft, setDraft] = useState<PlatformConfig>(platformConfig);
+  const [health, setHealth] = useState<ServerConfigHealth | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [healthError, setHealthError] = useState<string | null>(null);
+
+  const loadHealth = async () => {
+    setHealthLoading(true);
+    setHealthError(null);
+    try {
+      const data = await fetchAdminConfigHealth(language);
+      setHealth(data);
+    } catch (err) {
+      setHealthError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not reach /api/admin/config-health.'
+            : 'Não foi possível consultar /api/admin/config-health.',
+      );
+    } finally {
+      setHealthLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAdmin && firebaseUser) {
+      void loadHealth();
+    }
+  }, [isAdmin, firebaseUser]);
 
   if (!isAdmin) {
     return (
@@ -404,6 +524,26 @@ export const AdminView: React.FC = () => {
     await updatePlatformConfig(draft);
   };
 
+  const renderHealthFlag = (label: string, ok: boolean, detail?: string) => (
+    <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-3 flex items-center justify-between gap-2 text-xs">
+      <div className="min-w-0">
+        <p className="font-medium text-[#141413] truncate">{label}</p>
+        {detail && <p className="text-[11px] font-mono text-[#5C564F] truncate">{detail}</p>}
+      </div>
+      {ok ? (
+        <span className="inline-flex items-center gap-1 text-[#1B6B4A] font-mono shrink-0">
+          <CheckCircle2 className="w-4 h-4" />
+          OK
+        </span>
+      ) : (
+        <span className="inline-flex items-center gap-1 text-[#A15C07] font-mono shrink-0">
+          <XCircle className="w-4 h-4" />
+          {isEn ? 'UNSET' : 'EM FALTA'}
+        </span>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-8">
       <div className="pb-6 border-b border-[#E5DFD5] space-y-1.5">
@@ -413,7 +553,57 @@ export const AdminView: React.FC = () => {
         <p className="text-sm text-[#5C564F] max-w-2xl">{t.admin.subtitle}</p>
       </div>
 
-      {/* Operational KPIs (zero wardrobe metrics) */}
+      {/* Server Configuration Health Diagnostics (Non-Secret Booleans) */}
+      <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Server className="w-4 h-4 text-[#8C7355]" />
+            <h2 className="font-editorial text-2xl text-[#141413]">
+              {isEn ? 'Server Configuration Health' : 'Estado de Configuração do Servidor'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={healthLoading}
+            onClick={() => void loadHealth()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#141413] text-xs text-[#141413] hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${healthLoading ? 'animate-spin' : ''}`} />
+            <span>{isEn ? 'Check Now' : 'Verificar Agora'}</span>
+          </button>
+        </div>
+
+        {!firebaseUser && (
+          <p className="text-xs text-[#5C564F]">
+            {isEn
+              ? 'Sign in with a verified admin Firebase account to query live server environment diagnostics.'
+              : 'Inicie sessão com conta Firebase de administrador verificada para consultar o estado real do servidor.'}
+          </p>
+        )}
+
+        {healthError && (
+          <p className="text-xs text-[#A82424] border border-[#A82424]/30 bg-[#FEF2F2] p-3">
+            {healthError}
+          </p>
+        )}
+
+        {health && (
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {renderHealthFlag('GEMINI_API_KEY', health.geminiApiKeyConfigured, health.geminiTextModel)}
+            {renderHealthFlag(
+              'GEMINI_IMAGE_MODEL',
+              health.geminiImageModelConfigured,
+              health.geminiImageModel ?? (isEn ? 'Not set' : 'Não definido'),
+            )}
+            {renderHealthFlag('Firebase Admin SDK', health.firebaseAdminConfigured)}
+            {renderHealthFlag('STRIPE_SECRET_KEY', health.stripeSecretConfigured)}
+            {renderHealthFlag('STRIPE_WEBHOOK_SECRET', health.stripeWebhookConfigured)}
+            {renderHealthFlag('ALLOWED_ORIGINS (CORS)', health.corsOriginsConfigured)}
+          </div>
+        )}
+      </section>
+
+      {/* Operational KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-[#E5DFD5] p-5">
           <p className="text-xs text-[#5C564F]">
@@ -431,7 +621,7 @@ export const AdminView: React.FC = () => {
         </div>
         <div className="bg-white border border-[#E5DFD5] p-5">
           <p className="text-xs text-[#5C564F]">
-            {isEn ? 'Demo Order Volume' : 'Volume Encomendas (Demo)'}
+            {isEn ? 'Order Volume' : 'Volume de Encomendas'}
           </p>
           <p className="font-mono text-2xl tabular-nums mt-1">
             €{totalOrderVolume.toFixed(2)}
@@ -447,7 +637,7 @@ export const AdminView: React.FC = () => {
         </div>
       </div>
 
-      {/* Commercial Config & External Integrations Form */}
+      {/* Commercial Config Form */}
       <form onSubmit={handleSave} className="bg-white border border-[#E5DFD5] p-6 space-y-5">
         <h2 className="font-editorial text-2xl text-[#141413]">{t.admin.pricingConfig}</h2>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
@@ -549,7 +739,7 @@ export const AdminView: React.FC = () => {
         </button>
       </form>
 
-      {/* Atelier Directory Status Table */}
+      {/* Atelier Directory Management */}
       <section className="bg-white border border-[#E5DFD5] overflow-x-auto">
         <div className="p-5 border-b border-[#E5DFD5]">
           <h2 className="font-editorial text-2xl text-[#141413]">{t.admin.partnersManagement}</h2>
@@ -561,9 +751,8 @@ export const AdminView: React.FC = () => {
               <th className="py-3 px-3 font-medium">{isEn ? 'City' : 'Cidade'}</th>
               <th className="py-3 px-3 font-medium">{isEn ? 'Type' : 'Tipo'}</th>
               <th className="py-3 px-3 font-medium text-right">€/h</th>
-              <th className="py-3 px-4 font-medium text-right">
-                {isEn ? 'Lead Time' : 'Prazo'}
-              </th>
+              <th className="py-3 px-3 font-medium text-right">{isEn ? 'Lead Time' : 'Prazo'}</th>
+              <th className="py-3 px-4 font-medium text-right">{isEn ? 'Status' : 'Estado'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#F2EDE6]">
@@ -583,7 +772,26 @@ export const AdminView: React.FC = () => {
                 <td className="py-3 px-3 font-mono tabular-nums text-right">
                   €{a.hourlyRateEur.toFixed(2)}
                 </td>
-                <td className="py-3 px-4 font-mono tabular-nums text-right">{a.leadTimeDays}d</td>
+                <td className="py-3 px-3 font-mono tabular-nums text-right">{a.leadTimeDays}d</td>
+                <td className="py-3 px-4 text-right">
+                  {a.isDemoExample ? (
+                    <span className="text-[#8C7355] font-mono text-[10px]">DEMO</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void savePartnerProfile({ ...a, verified: !a.verified })}
+                      className="px-2.5 py-1 border border-[#E5DFD5] hover:border-[#141413] text-[11px] cursor-pointer"
+                    >
+                      {a.verified
+                        ? isEn
+                          ? 'Verified'
+                          : 'Verificado'
+                        : isEn
+                          ? 'Verify Partner'
+                          : 'Verificar Parceiro'}
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

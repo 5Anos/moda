@@ -1,134 +1,22 @@
 import type {
+  CommercialSize,
   DataProvenance,
   FabricThickness,
   FabricType,
   GarmentCategory,
   GarmentCondition,
   RecoveredPanel,
+  RecoveryRangeSummary,
   SessionSourceGarment,
+  SizingProfile,
   SourceMaterialSummary,
   StretchLevel,
 } from '../types/studio';
-
-/**
- * Conservative textile recovery anatomy templates per garment category.
- * Dimensions are in centimeters for a baseline commercial size M; scaled conservatively
- * by commercial size ONLY as an initial preliminary estimate (never treated as exact measurement).
- */
-interface PanelTemplate {
-  sectionType: string;
-  namePt: string;
-  nameEn: string;
-  shape: RecoveredPanel['shape'];
-  baseLengthCm: number;
-  baseWidthCm: number;
-  grainDirection: RecoveredPanel['grainDirection'];
-  defaultUsability: RecoveredPanel['usability'];
-}
-
-const SIZE_ESTIMATE_MULTIPLIER: Record<SessionSourceGarment['commercialSize'], number> = {
-  XS: 0.88,
-  S: 0.94,
-  M: 1.0,
-  L: 1.07,
-  XL: 1.14,
-  XXL: 1.21,
-  Other: 1.0,
-  Unknown: 0.96, // Conservative default when commercial size is unknown
-};
-
-const CONDITION_LOSS_FACTOR: Record<GarmentCondition, number> = {
-  excellent: 0.05,
-  good: 0.1,
-  fair: 0.22,
-  worn: 0.38,
-};
+import { estimateSourceGarmentRecovery } from './garmentSizeEstimator';
 
 /** Standard seam allowance & cutting margin deduction (conservative) */
 export const STANDARD_SEAM_ALLOWANCE_CM = 1.5;
 export const CUTTING_LOSS_RATIO = 0.14; // 14% conservative edge/irregularity allowance
-
-const CATEGORY_PANEL_TEMPLATES: Record<GarmentCategory, PanelTemplate[]> = {
-  jeans: [
-    { sectionType: 'front_leg_left', namePt: 'Perna Frontal Esquerda', nameEn: 'Front Left Leg Panel', shape: 'trapezoid', baseLengthCm: 92, baseWidthCm: 24, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'front_leg_right', namePt: 'Perna Frontal Direita', nameEn: 'Front Right Leg Panel', shape: 'trapezoid', baseLengthCm: 92, baseWidthCm: 24, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_leg_left', namePt: 'Perna Traseira Esquerda', nameEn: 'Back Left Leg Panel', shape: 'trapezoid', baseLengthCm: 96, baseWidthCm: 27, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_leg_right', namePt: 'Perna Traseira Direita', nameEn: 'Back Right Leg Panel', shape: 'trapezoid', baseLengthCm: 96, baseWidthCm: 27, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'waistband', namePt: 'Cós Estruturado', nameEn: 'Structured Waistband', shape: 'rectangle', baseLengthCm: 80, baseWidthCm: 8, grainDirection: 'horizontal', defaultUsability: 'trim_only' },
-    { sectionType: 'pockets', namePt: 'Bolsos Traseiros (Par)', nameEn: 'Back Pockets (Pair)', shape: 'irregular', baseLengthCm: 18, baseWidthCm: 30, grainDirection: 'vertical', defaultUsability: 'trim_only' },
-  ],
-  trousers: [
-    { sectionType: 'front_leg_left', namePt: 'Perna Frontal Esquerda', nameEn: 'Front Left Leg', shape: 'trapezoid', baseLengthCm: 94, baseWidthCm: 25, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'front_leg_right', namePt: 'Perna Frontal Direita', nameEn: 'Front Right Leg', shape: 'trapezoid', baseLengthCm: 94, baseWidthCm: 25, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_leg_left', namePt: 'Perna Traseira Esquerda', nameEn: 'Back Left Leg', shape: 'trapezoid', baseLengthCm: 98, baseWidthCm: 28, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_leg_right', namePt: 'Perna Traseira Direita', nameEn: 'Back Right Leg', shape: 'trapezoid', baseLengthCm: 98, baseWidthCm: 28, grainDirection: 'vertical', defaultUsability: 'high' },
-  ],
-  skirt: [
-    { sectionType: 'front_panel', namePt: 'Painel Frontal da Saia', nameEn: 'Front Skirt Panel', shape: 'trapezoid', baseLengthCm: 72, baseWidthCm: 62, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_panel', namePt: 'Painel Traseiro da Saia', nameEn: 'Back Skirt Panel', shape: 'trapezoid', baseLengthCm: 72, baseWidthCm: 62, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'waistband', namePt: 'Cós da Saia', nameEn: 'Skirt Waistband', shape: 'rectangle', baseLengthCm: 74, baseWidthCm: 7, grainDirection: 'horizontal', defaultUsability: 'trim_only' },
-  ],
-  dress: [
-    { sectionType: 'front_bodice', namePt: 'Corpete Frontal', nameEn: 'Front Bodice', shape: 'curved', baseLengthCm: 42, baseWidthCm: 46, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_bodice', namePt: 'Corpete Traseiro', nameEn: 'Back Bodice', shape: 'curved', baseLengthCm: 42, baseWidthCm: 44, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'skirt_front', namePt: 'Saia Frontal', nameEn: 'Front Skirt', shape: 'trapezoid', baseLengthCm: 78, baseWidthCm: 68, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'skirt_back', namePt: 'Saia Traseira', nameEn: 'Back Skirt', shape: 'trapezoid', baseLengthCm: 78, baseWidthCm: 68, grainDirection: 'vertical', defaultUsability: 'high' },
-  ],
-  shirt: [
-    { sectionType: 'front_left', namePt: 'Frente Esquerda', nameEn: 'Front Left Panel', shape: 'rectangle', baseLengthCm: 66, baseWidthCm: 27, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'front_right', namePt: 'Frente Direita', nameEn: 'Front Right Panel', shape: 'rectangle', baseLengthCm: 66, baseWidthCm: 27, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_panel', namePt: 'Painel das Costas', nameEn: 'Back Panel', shape: 'rectangle', baseLengthCm: 68, baseWidthCm: 52, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'sleeve_left', namePt: 'Manga Esquerda', nameEn: 'Left Sleeve', shape: 'trapezoid', baseLengthCm: 58, baseWidthCm: 34, grainDirection: 'vertical', defaultUsability: 'medium' },
-    { sectionType: 'sleeve_right', namePt: 'Manga Direita', nameEn: 'Right Sleeve', shape: 'trapezoid', baseLengthCm: 58, baseWidthCm: 34, grainDirection: 'vertical', defaultUsability: 'medium' },
-    { sectionType: 'collar_cuffs', namePt: 'Colarinho e Punhos', nameEn: 'Collar & Cuffs', shape: 'irregular', baseLengthCm: 42, baseWidthCm: 10, grainDirection: 'horizontal', defaultUsability: 'trim_only' },
-  ],
-  tshirt: [
-    { sectionType: 'front_body', namePt: 'Corpo Frontal', nameEn: 'Front Body', shape: 'rectangle', baseLengthCm: 62, baseWidthCm: 48, grainDirection: 'knit_course', defaultUsability: 'high' },
-    { sectionType: 'back_body', namePt: 'Corpo Traseiro', nameEn: 'Back Body', shape: 'rectangle', baseLengthCm: 62, baseWidthCm: 48, grainDirection: 'knit_course', defaultUsability: 'high' },
-    { sectionType: 'sleeves', namePt: 'Mangas Curtas (Par)', nameEn: 'Short Sleeves (Pair)', shape: 'curved', baseLengthCm: 22, baseWidthCm: 34, grainDirection: 'knit_course', defaultUsability: 'trim_only' },
-  ],
-  sweater: [
-    { sectionType: 'front_knit', namePt: 'Painel Frontal de Malha', nameEn: 'Front Knit Panel', shape: 'rectangle', baseLengthCm: 60, baseWidthCm: 50, grainDirection: 'knit_course', defaultUsability: 'high' },
-    { sectionType: 'back_knit', namePt: 'Painel Traseiro de Malha', nameEn: 'Back Knit Panel', shape: 'rectangle', baseLengthCm: 60, baseWidthCm: 50, grainDirection: 'knit_course', defaultUsability: 'high' },
-    { sectionType: 'sleeve_left', namePt: 'Manga Esquerda de Malha', nameEn: 'Left Knit Sleeve', shape: 'trapezoid', baseLengthCm: 56, baseWidthCm: 32, grainDirection: 'knit_course', defaultUsability: 'medium' },
-    { sectionType: 'sleeve_right', namePt: 'Manga Direita de Malha', nameEn: 'Right Knit Sleeve', shape: 'trapezoid', baseLengthCm: 56, baseWidthCm: 32, grainDirection: 'knit_course', defaultUsability: 'medium' },
-    { sectionType: 'rib_trims', namePt: 'Canelados (Gola e Punhos)', nameEn: 'Ribbed Trims (Collar & Cuffs)', shape: 'rectangle', baseLengthCm: 48, baseWidthCm: 8, grainDirection: 'knit_course', defaultUsability: 'trim_only' },
-  ],
-  jacket: [
-    { sectionType: 'front_left', namePt: 'Frente Esquerda do Casaco', nameEn: 'Front Left Jacket Panel', shape: 'curved', baseLengthCm: 62, baseWidthCm: 28, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'front_right', namePt: 'Frente Direita do Casaco', nameEn: 'Front Right Jacket Panel', shape: 'curved', baseLengthCm: 62, baseWidthCm: 28, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_panel', namePt: 'Costas do Casaco', nameEn: 'Jacket Back Panel', shape: 'curved', baseLengthCm: 64, baseWidthCm: 50, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'sleeve_left', namePt: 'Manga Esquerda', nameEn: 'Left Sleeve', shape: 'curved', baseLengthCm: 58, baseWidthCm: 32, grainDirection: 'vertical', defaultUsability: 'medium' },
-    { sectionType: 'sleeve_right', namePt: 'Manga Direita', nameEn: 'Right Sleeve', shape: 'curved', baseLengthCm: 58, baseWidthCm: 32, grainDirection: 'vertical', defaultUsability: 'medium' },
-  ],
-  coat: [
-    { sectionType: 'front_left', namePt: 'Frente Esquerda do Sobretudo', nameEn: 'Front Left Coat Panel', shape: 'trapezoid', baseLengthCm: 102, baseWidthCm: 32, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'front_right', namePt: 'Frente Direita do Sobretudo', nameEn: 'Front Right Coat Panel', shape: 'trapezoid', baseLengthCm: 102, baseWidthCm: 32, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_panel', namePt: 'Costas do Sobretudo', nameEn: 'Coat Back Panel', shape: 'trapezoid', baseLengthCm: 105, baseWidthCm: 56, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'sleeve_left', namePt: 'Manga Esquerda', nameEn: 'Left Sleeve', shape: 'curved', baseLengthCm: 60, baseWidthCm: 36, grainDirection: 'vertical', defaultUsability: 'medium' },
-    { sectionType: 'sleeve_right', namePt: 'Manga Direita', nameEn: 'Right Sleeve', shape: 'curved', baseLengthCm: 60, baseWidthCm: 36, grainDirection: 'vertical', defaultUsability: 'medium' },
-  ],
-  blouse: [
-    { sectionType: 'front_panel', namePt: 'Frente da Blusa', nameEn: 'Blouse Front Panel', shape: 'curved', baseLengthCm: 58, baseWidthCm: 48, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_panel', namePt: 'Costas da Blusa', nameEn: 'Blouse Back Panel', shape: 'curved', baseLengthCm: 60, baseWidthCm: 48, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'sleeves', namePt: 'Mangas (Par)', nameEn: 'Sleeves (Pair)', shape: 'trapezoid', baseLengthCm: 54, baseWidthCm: 34, grainDirection: 'vertical', defaultUsability: 'medium' },
-  ],
-  top: [
-    { sectionType: 'front_panel', namePt: 'Painel Frontal do Top', nameEn: 'Top Front Panel', shape: 'curved', baseLengthCm: 44, baseWidthCm: 42, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'back_panel', namePt: 'Painel Traseiro do Top', nameEn: 'Top Back Panel', shape: 'curved', baseLengthCm: 44, baseWidthCm: 42, grainDirection: 'vertical', defaultUsability: 'high' },
-  ],
-  corset: [
-    { sectionType: 'front_busk_panels', namePt: 'Painéis Frontais Estruturados', nameEn: 'Structured Front Panels', shape: 'curved', baseLengthCm: 32, baseWidthCm: 38, grainDirection: 'vertical', defaultUsability: 'medium' },
-    { sectionType: 'back_lacing_panels', namePt: 'Painéis Traseiros', nameEn: 'Back Panels', shape: 'curved', baseLengthCm: 30, baseWidthCm: 36, grainDirection: 'vertical', defaultUsability: 'medium' },
-  ],
-  fabric_remnant: [
-    { sectionType: 'remnant_sheet', namePt: 'Retalho Principal de Tecido', nameEn: 'Main Fabric Remnant', shape: 'rectangle', baseLengthCm: 100, baseWidthCm: 75, grainDirection: 'vertical', defaultUsability: 'high' },
-  ],
-  other: [
-    { sectionType: 'main_front', namePt: 'Painel Principal A', nameEn: 'Primary Panel A', shape: 'rectangle', baseLengthCm: 60, baseWidthCm: 45, grainDirection: 'vertical', defaultUsability: 'high' },
-    { sectionType: 'main_back', namePt: 'Painel Principal B', nameEn: 'Primary Panel B', shape: 'rectangle', baseLengthCm: 60, baseWidthCm: 45, grainDirection: 'vertical', defaultUsability: 'high' },
-  ],
-};
 
 /**
  * Computes conservative usable cutting area for a single fabric panel,
@@ -168,15 +56,22 @@ export function calculatePanelUsableArea(
 }
 
 /**
- * Generates conservative multi-panel fabric breakdown for a source garment in a CreationSession.
- * Uses physical garment dimensions when supplied; otherwise produces preliminary estimates
- * explicitly marked 'ai_estimated' (never treating a commercial size as an exact measurement).
+ * Generates realistic multi-panel fabric breakdown + range estimate for a source garment.
+ *
+ * STRICT HONESTY RULE:
+ * - Derived panels from commercial size or whole-garment flat dimensions NEVER receive
+ *   `provenance: 'physically_measured'`.
+ * - Commercial-size estimates receive `'standard_size_estimate'` (or `'ai_estimated'` if AI-derived).
+ * - Whole-garment user-supplied length/width scales receive `'user_reported_garment'`.
+ * - ONLY individual panel measurements directly edited/confirmed by the user or atelier become `'physically_measured'`.
  */
 export function decomposeGarmentPanels(params: {
   garmentId: string;
   garmentName: string;
   category: GarmentCategory;
-  commercialSize: SessionSourceGarment['commercialSize'];
+  commercialSize: CommercialSize;
+  sizingProfile?: SizingProfile;
+  brand?: string;
   fabricType: FabricType;
   mainColor: string;
   mainColorHex: string;
@@ -184,84 +79,80 @@ export function decomposeGarmentPanels(params: {
   condition: GarmentCondition;
   lengthCm?: number;
   widthCm?: number;
-  provenance: DataProvenance;
+  provenance?: DataProvenance;
+  hasAiAnalysis?: boolean;
   language?: 'pt-PT' | 'en';
 }): RecoveredPanel[] {
-  const templates = CATEGORY_PANEL_TEMPLATES[params.category] ?? CATEGORY_PANEL_TEMPLATES.other;
-  const sizeMult = SIZE_ESTIMATE_MULTIPLIER[params.commercialSize] ?? 1.0;
-  const baseDamage = Math.round((CONDITION_LOSS_FACTOR[params.condition] ?? 0.1) * 100);
-
-  const hasExplicitLength = Boolean(params.lengthCm && params.lengthCm > 15);
-  const hasExplicitWidth = Boolean(params.widthCm && params.widthCm > 15);
-
-  const primaryTemplate = templates[0];
-  const lengthScale =
-    hasExplicitLength && primaryTemplate
-      ? params.lengthCm! / primaryTemplate.baseLengthCm
-      : sizeMult;
-  const widthScale =
-    hasExplicitWidth && primaryTemplate
-      ? params.widthCm! /
-        (primaryTemplate.baseWidthCm *
-          (params.category === 'jeans' || params.category === 'trousers' ? 1.8 : 1.0))
-      : sizeMult;
-
-  const clampedLengthScale = Math.min(1.6, Math.max(0.6, lengthScale));
-  const clampedWidthScale = Math.min(1.6, Math.max(0.6, widthScale));
-
-  // IMPORTANT HONESTY RULE: Derived panels from whole-garment estimates remain 'ai_estimated'
-  // unless both length & width were supplied physically AND caller explicitly marks physical measurement.
-  const panelProvenance: DataProvenance =
-    params.provenance === 'physically_measured' && hasExplicitLength && hasExplicitWidth
-      ? 'physically_measured'
-      : 'ai_estimated';
-
-  return templates.map((tpl, idx) => {
-    const lengthCm = Math.round(tpl.baseLengthCm * clampedLengthScale);
-    const widthCm = Math.round(tpl.baseWidthCm * clampedWidthScale);
-    const { grossAreaCm2, usableAreaCm2 } = calculatePanelUsableArea(
-      lengthCm,
-      widthCm,
-      tpl.shape,
-      baseDamage,
-    );
-
-    const usability: RecoveredPanel['usability'] =
-      baseDamage >= 50
-        ? 'unusable'
-        : usableAreaCm2 < 350
-          ? 'trim_only'
-          : tpl.defaultUsability;
-
-    return {
-      id: `${params.garmentId}_panel_${idx + 1}`,
-      garmentId: params.garmentId,
-      garmentName: params.garmentName,
-      name: params.language === 'en' ? tpl.nameEn : tpl.namePt,
-      sectionType: tpl.sectionType,
-      shape: tpl.shape,
-      lengthCm,
-      widthCm,
-      grossAreaCm2,
-      usableAreaCm2,
-      material: params.fabricType,
-      color: params.mainColor,
-      colorHex: params.mainColorHex,
-      grainDirection: tpl.grainDirection,
-      stretch: params.stretch,
-      damagePercent: baseDamage,
-      usability,
-      provenance: panelProvenance,
-      confirmedDisassembled: false,
-    };
+  const result = estimateSourceGarmentRecovery({
+    garmentId: params.garmentId,
+    garmentName: params.garmentName,
+    category: params.category,
+    commercialSize: params.commercialSize,
+    sizingProfile: params.sizingProfile,
+    brand: params.brand,
+    fabricType: params.fabricType,
+    mainColor: params.mainColor,
+    mainColorHex: params.mainColorHex,
+    stretch: params.stretch,
+    condition: params.condition,
+    lengthCm: params.lengthCm,
+    widthCm: params.widthCm,
+    hasAiAnalysis: params.hasAiAnalysis || params.provenance === 'ai_estimated',
+    language: params.language,
   });
+
+  return result.panels;
+}
+
+/**
+ * Convenience helper returning both the decomposed panels and the realistic recovery range summary.
+ */
+export function decomposeGarmentWithRange(params: {
+  garmentId: string;
+  garmentName: string;
+  category: GarmentCategory;
+  commercialSize: CommercialSize;
+  sizingProfile?: SizingProfile;
+  brand?: string;
+  fabricType: FabricType;
+  mainColor: string;
+  mainColorHex: string;
+  stretch: StretchLevel;
+  condition: GarmentCondition;
+  lengthCm?: number;
+  widthCm?: number;
+  hasAiAnalysis?: boolean;
+  language?: 'pt-PT' | 'en';
+}): { panels: RecoveredPanel[]; range: RecoveryRangeSummary; provenance: DataProvenance } {
+  const result = estimateSourceGarmentRecovery(params);
+  return {
+    panels: result.panels,
+    range: result.range,
+    provenance: result.panels[0]?.provenance ?? 'standard_size_estimate',
+  };
+}
+
+/**
+ * Checks whether a user actually modified panel physical measurements so saving an unchanged
+ * prefilled estimate never falsely upgrades provenance to `'physically_measured'`.
+ */
+export function isPanelMeasurementChanged(
+  prev: Pick<RecoveredPanel, 'lengthCm' | 'widthCm' | 'damagePercent'>,
+  next: { lengthCm: number; widthCm: number; damagePercent?: number },
+): boolean {
+  const nextDamage = next.damagePercent ?? prev.damagePercent;
+  return (
+    Math.abs(prev.lengthCm - next.lengthCm) >= 0.1 ||
+    Math.abs(prev.widthCm - next.widthCm) >= 0.1 ||
+    Math.abs(prev.damagePercent - nextDamage) >= 0.1
+  );
 }
 
 /**
  * Computes the 4 separate textile recovery records:
  * 1. Original garment dimensions (gross area)
  * 2. Estimated recoverable fabric
- * 3. Confirmed recovered fabric (ONLY from physically measured panels)
+ * 3. Confirmed recovered fabric (ONLY from individually physically measured panels)
  * 4. Usable cutting area
  */
 export function summarizeGarmentRecovery(panels: RecoveredPanel[]): {
@@ -301,7 +192,10 @@ export function summarizeGarmentRecovery(panels: RecoveredPanel[]): {
  * Detects missing physical measurements so the system never invents exact fabric quantities.
  */
 export function detectMissingMeasurements(
-  garment: Pick<SessionSourceGarment | SourceMaterialSummary, 'category' | 'measurements' | 'weightGsm' | 'compositionConfirmed'>,
+  garment: Pick<
+    SessionSourceGarment | SourceMaterialSummary,
+    'category' | 'measurements' | 'weightGsm' | 'compositionConfirmed'
+  >,
 ): string[] {
   const missing: string[] = [];
   if (!garment.measurements.lengthCm) missing.push('lengthCm');

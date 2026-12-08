@@ -12,13 +12,15 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadString } from 'firebase/storage';
+import { deleteObject, getDownloadURL, listAll, ref, uploadString } from 'firebase/storage';
+import { deleteUser, type User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType, storage } from './firebase';
 import { stripSourcePhotosForPersistence } from './imagePrivacy';
 import type {
   DesignProject,
   NotificationItem,
   Order,
+  PartnerAtelier,
   PlatformConfig,
   Quotation,
   UserProfile,
@@ -120,7 +122,7 @@ export async function saveUserProfile(profile: UserProfile, isNew: boolean): Pro
       return;
     }
 
-    // Protected fields (role, aiCredits, planId) are intentionally excluded on client profile updates
+    // Protected fields (role, aiCredits, planId, partnerAtelierId) are intentionally excluded on client profile updates
     const updatePayload: Record<string, any> = {
       displayName: MAX_STR(profile.displayName || 'Membro Atelier', 120),
       preferredLanguage: profile.preferredLanguage === 'en' ? 'en' : 'pt-PT',
@@ -173,6 +175,7 @@ export async function saveProjectDoc(project: DesignProject): Promise<void> {
       costAssumptions: cleanProject.costAssumptions,
       sustainability: cleanProject.sustainability,
       atelierValidated: Boolean(cleanProject.atelierValidated),
+      projectVersion: Math.max(1, Number(cleanProject.projectVersion) || 1),
       isFavorite: Boolean(cleanProject.isFavorite),
       isDemoProject: Boolean(cleanProject.isDemoProject),
       status: cleanProject.status,
@@ -189,6 +192,9 @@ export async function saveProjectDoc(project: DesignProject): Promise<void> {
     if (cleanProject.finalGarmentMeasurements) {
       payload.finalGarmentMeasurements = cleanProject.finalGarmentMeasurements;
     }
+    if (cleanProject.atelierApproval) {
+      payload.atelierApproval = cleanProject.atelierApproval;
+    }
 
     await setDoc(docRef, payload);
   } catch (error) {
@@ -203,6 +209,48 @@ export async function deleteProjectDoc(projectId: string): Promise<void> {
     await deleteDoc(doc(db, 'projects', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ==================== REAL PARTNER ATELIERS ====================
+export async function fetchPartnerAteliers(): Promise<PartnerAtelier[]> {
+  const path = 'partners';
+  try {
+    const q = query(collection(db, path), where('active', '==', true), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => normalizeTimestamps(d.data()) as PartnerAtelier);
+  } catch {
+    return [];
+  }
+}
+
+export async function savePartnerAtelierDoc(partner: PartnerAtelier): Promise<void> {
+  const id = SAFE_ID(partner.id);
+  const path = `partners/${id}`;
+  try {
+    const docRef = doc(db, 'partners', id);
+    const existingSnap = await getDoc(docRef);
+    await setDoc(docRef, {
+      id,
+      ownerUid: partner.ownerUid ? SAFE_ID(partner.ownerUid) : '',
+      email: MAX_STR(partner.email, 254),
+      name: MAX_STR(partner.name, 140),
+      city: MAX_STR(partner.city, 100),
+      specialties: (partner.specialties ?? []).slice(0, 12),
+      supportedCategories: (partner.supportedCategories ?? []).slice(0, 12),
+      services: (partner.services ?? []).slice(0, 12),
+      hourlyRateEur: Math.max(5, Number(partner.hourlyRateEur) || 20),
+      leadTimeDays: Math.max(1, Number(partner.leadTimeDays) || 12),
+      bioPt: MAX_STR(partner.bioPt, 600),
+      bioEn: MAX_STR(partner.bioEn, 600),
+      isDemoExample: false,
+      verified: Boolean(partner.verified),
+      active: partner.active !== false,
+      updatedAt: serverTimestamp(),
+      createdAt: existingSnap.exists() ? existingSnap.data().createdAt : serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -325,38 +373,116 @@ export async function markNotificationReadDoc(id: string): Promise<void> {
   }
 }
 
-// ==================== GDPR DATA DELETION (TRUTHFUL) ====================
+// ==================== GDPR PAGINATED DATA & ACCOUNT DELETION ====================
+export interface CloudDeletionReport {
+  deletedDocs: number;
+  deletedStorageFiles: number;
+  authAccountDeleted: boolean;
+  warnings: string[];
+}
+
+async function deleteStoragePrefixRecursive(prefixPath: string): Promise<number> {
+  let count = 0;
+  const folderRef = ref(storage, prefixPath);
+  const listing = await listAll(folderRef);
+  for (const item of listing.items) {
+    await deleteObject(item);
+    count += 1;
+  }
+  for (const subPrefix of listing.prefixes) {
+    count += await deleteStoragePrefixRecursive(subPrefix.fullPath);
+  }
+  return count;
+}
+
 /**
- * Deletes all user-owned Firestore documents across projects, quotations, orders,
- * notifications, legacy garments/materialInventory collections, and user profile.
- * Propagates any error honestly so UI never claims false deletion success.
+ * Deletes ALL user-owned Firestore documents using paginated loops until empty,
+ * deletes any accepted visuals in Firebase Storage, and attempts to delete the Firebase Auth account.
+ * Reports every step transparently so partial failures are never disguised as complete erasure.
  */
-export async function deleteAllUserCloudData(uid: string): Promise<{ deletedCount: number }> {
+export async function deleteAllUserCloudData(
+  uid: string,
+  firebaseUser?: User | null,
+): Promise<CloudDeletionReport> {
   const safeUid = SAFE_ID(uid);
   const collectionsToPurge = [
     'projects',
     'quotations',
     'orders',
     'notifications',
+    'creditTransactions',
+    'atelierApprovals',
     'garments',
     'materialInventory',
   ];
-  let deletedCount = 0;
+
+  let deletedDocs = 0;
+  let deletedStorageFiles = 0;
+  let authAccountDeleted = false;
+  const warnings: string[] = [];
 
   for (const colName of collectionsToPurge) {
-    const q = query(collection(db, colName), where('ownerId', '==', safeUid), limit(200));
-    const snap = await getDocs(q);
-    await Promise.all(
-      snap.docs.map(async (d) => {
-        await deleteDoc(d.ref);
-        deletedCount += 1;
-      }),
-    );
+    try {
+      let hasMore = true;
+      let guard = 0;
+      while (hasMore && guard < 25) {
+        guard += 1;
+        const q = query(collection(db, colName), where('ownerId', '==', safeUid), limit(100));
+        const snap = await getDocs(q);
+        if (snap.empty) {
+          hasMore = false;
+          break;
+        }
+        await Promise.all(
+          snap.docs.map(async (d) => {
+            await deleteDoc(d.ref);
+            deletedDocs += 1;
+          }),
+        );
+        if (snap.size < 100) {
+          hasMore = false;
+        }
+      }
+    } catch (err) {
+      warnings.push(
+        `Firestore (${colName}): ${err instanceof Error ? err.message : 'permission or network error'}`,
+      );
+    }
   }
 
-  await deleteDoc(doc(db, 'users', safeUid));
-  deletedCount += 1;
-  return { deletedCount };
+  try {
+    await deleteDoc(doc(db, 'users', safeUid));
+    deletedDocs += 1;
+  } catch (err) {
+    warnings.push(`Firestore (users/${safeUid}): ${err instanceof Error ? err.message : 'failed'}`);
+  }
+
+  try {
+    deletedStorageFiles = await deleteStoragePrefixRecursive(`users/${safeUid}/accepted-designs`);
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code !== 'storage/object-not-found') {
+      warnings.push(
+        `Storage (accepted-designs): ${err instanceof Error ? err.message : 'cleanup skipped'}`,
+      );
+    }
+  }
+
+  if (firebaseUser) {
+    try {
+      await deleteUser(firebaseUser);
+      authAccountDeleted = true;
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      warnings.push(
+        code === 'auth/requires-recent-login'
+          ? 'Firebase Auth requer início de sessão recente antes de eliminar a conta de autenticação. Inicie sessão novamente e repita o pedido para remover também a conta Google/Firebase.'
+          : `Firebase Auth: ${err instanceof Error ? err.message : 'failed to delete auth user'}`,
+      );
+    }
+  }
+
+  return { deletedDocs, deletedStorageFiles, authAccountDeleted, warnings };
 }
 
 // ==================== PLATFORM CONFIG (ADMIN) ====================

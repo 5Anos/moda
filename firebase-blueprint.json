@@ -10,11 +10,14 @@
         "displayName": { "type": "string", "maxLength": 120 },
         "photoURL": { "type": "string", "maxLength": 600 },
         "preferredLanguage": { "type": "string", "enum": ["pt-PT", "en"] },
-        "role": { "type": "string", "enum": ["customer", "admin"] },
+        "role": { "type": "string", "enum": ["customer", "partner", "admin"] },
+        "partnerAtelierId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "aiCredits": { "type": "number" },
         "planId": { "type": "string", "maxLength": 64 },
         "gdprConsent": { "type": "boolean" },
+        "gdprConsentAt": { "type": "string", "maxLength": 64 },
         "aiProcessingConsent": { "type": "boolean" },
+        "aiProcessingConsentAt": { "type": "string", "maxLength": 64 },
         "bodyMeasurements": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -36,6 +39,7 @@
           "type": "string",
           "enum": [
             "creative_concept",
+            "standard_size_estimate",
             "preliminary_technical",
             "measurements_required",
             "technically_evaluated",
@@ -46,6 +50,8 @@
           ]
         },
         "atelierValidated": { "type": "boolean" },
+        "atelierApproval": { "type": "object" },
+        "projectVersion": { "type": "number" },
         "isFavorite": { "type": "boolean" },
         "isDemoProject": { "type": "boolean" },
         "status": { "type": "string", "enum": ["accepted", "evaluated", "quotation_requested", "in_production", "completed"] },
@@ -54,6 +60,45 @@
       },
       "required": ["id", "ownerId", "title", "selectedConceptId", "validationStage", "status", "createdAt", "updatedAt"]
     },
+    "AtelierPartner": {
+      "title": "AtelierPartner",
+      "description": "Real onboarded partner atelier directory entry (separated from demo examples).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "name": { "type": "string", "maxLength": 140 },
+        "city": { "type": "string", "maxLength": 100 },
+        "hourlyRateEur": { "type": "number" },
+        "leadTimeDays": { "type": "number" },
+        "bioPt": { "type": "string", "maxLength": 600 },
+        "bioEn": { "type": "string", "maxLength": 600 },
+        "isDemoExample": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "city", "hourlyRateEur", "leadTimeDays", "isDemoExample", "verified", "active", "createdAt", "updatedAt"]
+    },
+    "AtelierApproval": {
+      "title": "AtelierApproval",
+      "description": "Immutable professional atelier sign-off record required before production_ready status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "approvedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "approvedByEmail": { "type": "string", "maxLength": 254 },
+        "approvedByRole": { "type": "string", "enum": ["partner", "admin"] },
+        "projectVersion": { "type": "number" },
+        "conditions": { "type": "string", "maxLength": 600 },
+        "approvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "projectId", "approvedByUid", "approvedByRole", "projectVersion", "approvedAt"]
+    },
     "Quotation": {
       "title": "Quotation",
       "description": "Atelier quotation request tied to an accepted design project.",
@@ -61,14 +106,15 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "projectId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "projectTitle": { "type": "string", "maxLength": 180 },
-        "atelierId": { "type": "string", "maxLength": 128 },
+        "atelierId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "atelierName": { "type": "string", "maxLength": 160 },
         "estimatedTotalEur": { "type": "number" },
-        "quotedTotalEur": { "type": ["number", "null"] },
+        "quotedTotalEur": { "type": "number" },
         "leadTimeDays": { "type": "number" },
         "status": { "type": "string", "enum": ["requested", "awaiting_atelier_response", "quoted", "approved", "declined"] },
+        "isDemoSimulation": { "type": "boolean" },
         "notes": { "type": "string", "maxLength": 1000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -82,18 +128,34 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "projectId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "projectTitle": { "type": "string", "maxLength": 180 },
-        "quotationId": { "type": "string", "maxLength": 128 },
-        "atelierId": { "type": "string", "maxLength": 128 },
+        "quotationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "atelierId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "atelierName": { "type": "string", "maxLength": 160 },
         "totalPriceEur": { "type": "number" },
         "paymentStatus": { "type": "string", "enum": ["pending_gateway_config", "awaiting_payment", "paid"] },
         "productionStatus": { "type": "string", "enum": ["confirmed", "awaiting_garments", "disassembly", "cutting", "sewing", "quality_check", "shipped", "delivered"] },
+        "isDemoSimulation": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "projectId", "quotationId", "atelierId", "totalPriceEur", "paymentStatus", "productionStatus", "createdAt", "updatedAt"]
+    },
+    "CreditTransaction": {
+      "title": "CreditTransaction",
+      "description": "Server/admin-managed AI credit and payment ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deltaCredits": { "type": "number" },
+        "amountEur": { "type": "number" },
+        "provider": { "type": "string", "maxLength": 64 },
+        "referenceId": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "deltaCredits", "provider", "createdAt"]
     },
     "NotificationItem": {
       "title": "NotificationItem",
@@ -136,15 +198,27 @@
     },
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/DesignProject" },
-      "description": "Accepted circular fashion design projects (stripped of all original source photographs)."
+      "description": "Accepted circular fashion design projects (stripped of all original source photographs; production_ready & atelierApproval locked to verified partners/admins)."
+    },
+    "/partners/{partnerId}": {
+      "schema": { "$ref": "#/entities/AtelierPartner" },
+      "description": "Real partner atelier directory entries; admin controls verification flag."
+    },
+    "/atelierApprovals/{approvalId}": {
+      "schema": { "$ref": "#/entities/AtelierApproval" },
+      "description": "Immutable professional atelier approval audit trail."
     },
     "/quotations/{quotationId}": {
       "schema": { "$ref": "#/entities/Quotation" },
-      "description": "Atelier quotation requests tied to accepted projects."
+      "description": "Atelier quotation requests tied to accepted projects; pricing quotes locked to partners/admins."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer production orders derived from approved quotations."
+      "description": "Customer production orders; paymentStatus and productionStatus progression locked against customer forgery."
+    },
+    "/creditTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/CreditTransaction" },
+      "description": "Credit and billing ledger entries writable only by admins/server."
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/NotificationItem" },

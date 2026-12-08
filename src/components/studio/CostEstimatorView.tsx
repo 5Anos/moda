@@ -8,14 +8,14 @@ import {
 } from '../../engine/costEstimator';
 import type { CostAssumptions } from '../../types/studio';
 
-export const CostEstimatorView: React.FC = () => {
+export const CostEstimatorView: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const {
     t,
     language,
     activeProject,
     platformConfig,
     saveProject,
-    setActiveSection,
+    setActiveProjectTab,
     startNewCreationSession,
   } = useStudio();
 
@@ -56,9 +56,10 @@ export const CostEstimatorView: React.FC = () => {
       assumptions,
       productionMode: 'diy',
       priceStage: isUserAdjusted ? 'user_adjusted' : 'estimated',
+      sourceGarmentsCount: sourceMaterials.length,
       language,
     });
-  }, [activeProject, assumptions, isUserAdjusted, language, selectedConcept]);
+  }, [activeProject, assumptions, isUserAdjusted, language, selectedConcept, sourceMaterials.length]);
 
   const atelierCost = useMemo(() => {
     if (!selectedConcept) return null;
@@ -68,9 +69,10 @@ export const CostEstimatorView: React.FC = () => {
       assumptions,
       productionMode: 'atelier',
       priceStage: isUserAdjusted ? 'user_adjusted' : 'estimated',
+      sourceGarmentsCount: sourceMaterials.length,
       language,
     });
-  }, [activeProject, assumptions, isUserAdjusted, language, selectedConcept]);
+  }, [activeProject, assumptions, isUserAdjusted, language, selectedConcept, sourceMaterials.length]);
 
   const sustainability = useMemo(() => {
     if (!selectedConcept) return null;
@@ -78,8 +80,9 @@ export const CostEstimatorView: React.FC = () => {
       sourceGarments: sourceMaterials,
       feasibility: activeProject?.feasibilityReport ?? selectedConcept.feasibilityReport,
       additionalMaterialsCount: selectedConcept.additionalMaterials.length,
+      language,
     });
-  }, [activeProject, selectedConcept, sourceMaterials]);
+  }, [activeProject, language, selectedConcept, sourceMaterials]);
 
   const updateAssumption = (key: keyof CostAssumptions, val: number) => {
     setAssumptions((prev) => ({ ...prev, [key]: Math.max(0, val) }));
@@ -95,14 +98,14 @@ export const CostEstimatorView: React.FC = () => {
       costEstimateAtelier: atelierCost,
       sustainability,
     });
-    setActiveSection('orders_quotes');
+    setActiveProjectTab('quotations');
   };
 
   if (!activeProject || !selectedConcept || !diyCost || !atelierCost || !sustainability) {
     return (
       <div className="bg-white border border-[#E5DFD5] p-10 text-center space-y-4">
         <Calculator className="w-6 h-6 text-[#8C7355] mx-auto" />
-        <h1 className="font-editorial text-3xl text-[#141413] font-normal">{t.cost.title}</h1>
+        <h2 className="font-editorial text-3xl text-[#141413] font-normal">{t.cost.title}</h2>
         <p className="text-sm text-[#5C564F] max-w-xl mx-auto">
           {t.patterns.noProjectSelected}
         </p>
@@ -143,6 +146,16 @@ export const CostEstimatorView: React.FC = () => {
         </dt>
         <dd className="font-mono tabular-nums text-[#141413]">{fmt(cost.laborEur)}</dd>
       </div>
+      {cost.productionMode === 'atelier' && (cost.dismantlingPrepHours ?? 0) > 0 && (
+        <div className="py-2.5 flex justify-between">
+          <dt className="text-[#5C564F]">
+            {isEn ? 'Disassembly & Prep' : 'Desmontagem e Preparação'} ({cost.dismantlingPrepHours}h)
+          </dt>
+          <dd className="font-mono tabular-nums text-[#141413]">
+            {fmt(cost.dismantlingPrepEur ?? 0)}
+          </dd>
+        </div>
+      )}
       <div className="py-2.5 flex justify-between">
         <dt className="text-[#5C564F]">{t.cost.productionService}</dt>
         <dd className="font-mono tabular-nums text-[#141413]">{fmt(cost.productionServiceEur)}</dd>
@@ -168,7 +181,11 @@ export const CostEstimatorView: React.FC = () => {
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 pb-6 border-b border-[#E5DFD5]">
+      <div
+        className={`flex flex-col md:flex-row md:items-end md:justify-between gap-4 ${
+          embedded ? '' : 'pb-6 border-b border-[#E5DFD5]'
+        }`}
+      >
         <div className="space-y-1.5">
           <p className="text-xs text-[#8C7355] font-mono">
             {activeProject.title} ·{' '}
@@ -180,9 +197,11 @@ export const CostEstimatorView: React.FC = () => {
                 ? 'INDICATIVE ESTIMATE (NON-BINDING)'
                 : 'ESTIMATIVA INDICATIVA (NÃO VINCULATIVA)'}
           </p>
-          <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
-            {t.cost.title}
-          </h1>
+          {!embedded && (
+            <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
+              {t.cost.title}
+            </h1>
+          )}
           <p className="text-sm text-[#5C564F] max-w-2xl">{t.cost.subtitle}</p>
         </div>
 
@@ -212,6 +231,11 @@ export const CostEstimatorView: React.FC = () => {
                 <span className="font-mono text-2xl text-[#141413] font-medium tabular-nums">
                   {fmt(diyCost.finalPriceEur)}
                 </span>
+                {diyCost.isEstimatedRange && diyCost.estimatedMinEur !== undefined && diyCost.estimatedMaxEur !== undefined && (
+                  <span className="block text-[11px] font-mono text-[#8C7355] tabular-nums">
+                    {isEn ? 'Range:' : 'Intervalo:'} €{diyCost.estimatedMinEur.toFixed(0)}–€{diyCost.estimatedMaxEur.toFixed(0)}
+                  </span>
+                )}
               </div>
             </div>
             {renderBreakdownRows(diyCost)}
@@ -233,6 +257,11 @@ export const CostEstimatorView: React.FC = () => {
                 <span className="font-mono text-2xl text-[#141413] font-medium tabular-nums">
                   {fmt(atelierCost.finalPriceEur)}
                 </span>
+                {atelierCost.isEstimatedRange && atelierCost.estimatedMinEur !== undefined && atelierCost.estimatedMaxEur !== undefined && (
+                  <span className="block text-[11px] font-mono text-[#8C7355] tabular-nums">
+                    {isEn ? 'Range:' : 'Intervalo:'} €{atelierCost.estimatedMinEur.toFixed(0)}–€{atelierCost.estimatedMaxEur.toFixed(0)}
+                  </span>
+                )}
               </div>
             </div>
             {renderBreakdownRows(atelierCost)}
@@ -386,6 +415,16 @@ export const CostEstimatorView: React.FC = () => {
                 ~{sustainability.estimatedTextileWasteAvoidedKg.toFixed(2)} kg
               </dd>
             </div>
+            {sustainability.estimatedCuttingWasteM2 !== undefined && (
+              <div className="py-2.5 flex justify-between">
+                <dt className="text-[#5C564F]">
+                  {isEn ? 'Est. Cutting Waste' : 'Perda de Corte (Est.)'}
+                </dt>
+                <dd className="font-mono tabular-nums text-[#5C564F]">
+                  {sustainability.estimatedCuttingWasteM2.toFixed(2)} m²
+                </dd>
+              </div>
+            )}
             <div className="py-2.5 flex justify-between">
               <dt className="text-[#5C564F]">
                 {isEn ? 'Additional New Findings' : 'Materiais Adicionais Novos'}
@@ -396,14 +435,15 @@ export const CostEstimatorView: React.FC = () => {
             </div>
           </dl>
 
-          <p className="text-[11px] text-[#5C564F]">
-            {sustainability.isConfirmedMeasurement
-              ? isEn
-                ? 'Values based on physically measured panel dimensions.'
-                : 'Valores baseados em dimensões fisicamente medidas dos painéis.'
-              : isEn
-                ? 'Indicative estimates until all recovered panels are physically measured in cm.'
-                : 'Valores indicativos até que todos os painéis recuperados sejam medidos fisicamente em cm.'}
+          <p className="text-[11px] text-[#5C564F] leading-relaxed">
+            {sustainability.methodologyNote ||
+              (sustainability.isConfirmedMeasurement
+                ? isEn
+                  ? 'Values based on physically measured panel dimensions.'
+                  : 'Valores baseados em dimensões fisicamente medidas dos painéis.'
+                : isEn
+                  ? 'Indicative estimates until all recovered panels are physically measured in cm.'
+                  : 'Valores indicativos até que todos os painéis recuperados sejam medidos fisicamente em cm.')}
           </p>
         </section>
       </div>

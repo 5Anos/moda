@@ -9,7 +9,7 @@ import type {
   SessionSourceGarment,
   SubscriptionPlan,
 } from '../types/studio';
-import { decomposeGarmentPanels, summarizeGarmentRecovery } from '../engine/textileRecovery';
+import { decomposeGarmentWithRange, summarizeGarmentRecovery } from '../engine/textileRecovery';
 import { AI_RECOMMEND_CUT_ID, getCutLabel } from './cutCatalog';
 
 const BASE = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
@@ -156,6 +156,9 @@ export function createEmptyDesignBrief(language: Language): DesignBrief {
   return {
     selectedGarmentIds: [],
     targetCategory: 'dress',
+    targetSize: 'M',
+    targetSizingProfile: 'womenswear',
+    targetFit: 'regular',
     targetCutId: 'dress_asymmetric',
     targetCutLabel: getCutLabel('dress', 'dress_asymmetric', language),
     styles: ['rock', 'elegant'],
@@ -372,11 +375,13 @@ export function buildDemoSampleSessionGarments(language: Language): SessionSourc
   ];
 
   return definitions.map((d) => {
-    const panels = decomposeGarmentPanels({
+    const { panels, range, provenance } = decomposeGarmentWithRange({
       garmentId: d.id,
       garmentName: isEn ? d.nameEn : d.namePt,
       category: d.category,
       commercialSize: d.commercialSize,
+      sizingProfile: 'womenswear',
+      brand: d.brand,
       fabricType: d.fabricType,
       mainColor: isEn ? d.mainColorEn : d.mainColorPt,
       mainColorHex: d.mainColorHex,
@@ -384,7 +389,7 @@ export function buildDemoSampleSessionGarments(language: Language): SessionSourc
       condition: d.condition,
       lengthCm: d.measurements.lengthCm,
       widthCm: d.measurements.widthCm,
-      provenance: d.measurements.provenance,
+      hasAiAnalysis: false,
       language,
     });
     const summary = summarizeGarmentRecovery(panels);
@@ -395,6 +400,7 @@ export function buildDemoSampleSessionGarments(language: Language): SessionSourc
       category: d.category,
       brand: d.brand,
       commercialSize: d.commercialSize,
+      sizingProfile: 'womenswear',
       mainColor: isEn ? d.mainColorEn : d.mainColorPt,
       mainColorHex: d.mainColorHex,
       secondaryColors: d.secondaryColors,
@@ -423,7 +429,7 @@ export function buildDemoSampleSessionGarments(language: Language): SessionSourc
           addedAt: now,
         },
       ],
-      measurements: d.measurements,
+      measurements: { ...d.measurements, provenance },
       aiAnalysis: {
         silhouette: isEn ? d.silhouetteEn : d.silhouettePt,
         visibleConstruction: isEn ? d.constructionEn : d.constructionPt,
@@ -431,14 +437,15 @@ export function buildDemoSampleSessionGarments(language: Language): SessionSourc
         reusableSections: panels.map((p) => p.name),
         missingMeasurements: d.missingMeasurements,
         confidenceNote: isEn
-          ? 'Demonstration metadata: visually detected construction separated from physically measured dimensions.'
-          : 'Metadados de demonstração: construção visual separada das medições físicas.',
+          ? 'Demonstration metadata: visually detected construction separated from physically measured panel dimensions.'
+          : 'Metadados de demonstração: construção visual separada das medições físicas de painel.',
         analyzedAt: now,
       },
       recoveredPanels: panels,
+      recoveryRange: range,
       ...summary,
       disassemblyConfirmed: false,
-      provenance: d.measurements.provenance,
+      provenance,
       isDemoSample: true,
     };
   });
@@ -449,6 +456,9 @@ export function buildDemoDesignBrief(garmentIds: string[], language: Language): 
   return {
     selectedGarmentIds: garmentIds,
     targetCategory: 'dress',
+    targetSize: 'M',
+    targetSizingProfile: 'womenswear',
+    targetFit: 'regular',
     targetCutId: cutId,
     targetCutLabel: getCutLabel('dress', cutId, language),
     styles: ['rock', 'elegant'],

@@ -608,9 +608,13 @@ export async function renderRealisticProposalPhoto(
   const hasAddedPockets =
     baseKey !== 'jacket' &&
     concept.patternPieces.some((p) => p.id.includes('added-pockets'));
+  const measuredHeights = concept.patternPieces
+    .map((p) => p.heightCm)
+    .filter((h): h is number => typeof h === 'number' && h > 0);
   const avgMainH =
-    concept.patternPieces.reduce((sum, p) => sum + p.heightCm, 0) /
-    Math.max(1, concept.patternPieces.length);
+    measuredHeights.length > 0
+      ? measuredHeights.reduce((sum, h) => sum + h, 0) / measuredHeights.length
+      : 45;
   const isCropped = targetCategory === 'corset' || (avgMainH < 34 && baseKey === 'top');
   const hemCutoffY = isCropped
     ? base.minY + (base.maxY - base.minY) * 0.84

@@ -1,13 +1,5 @@
 import React from 'react';
-import {
-  ArrowRight,
-  Bookmark,
-  Calculator,
-  Lock,
-  Plus,
-  Ruler,
-  Sparkles,
-} from 'lucide-react';
+import { ArrowRight, Bookmark, Lock, Plus, Sparkles } from 'lucide-react';
 import { useStudio } from '../../context/StudioContext';
 import { cm2ToM2 } from '../../engine/textileRecovery';
 
@@ -23,11 +15,10 @@ export const DashboardView: React.FC = () => {
     notifications,
     startNewCreationSession,
     setActiveSection,
-    setActiveProjectId,
+    openProjectWorkspace,
   } = useStudio();
 
   const isEn = language === 'en';
-  const savedFavorites = projects.filter((p) => p.isFavorite).length;
   const sessionUsableM2 = cm2ToM2(
     session.sourceGarments.reduce((sum, g) => sum + g.usableCuttingAreaCm2, 0),
   );
@@ -68,65 +59,28 @@ export const DashboardView: React.FC = () => {
         </div>
       </div>
 
-      {/* 4 Honest KPIs — zero digital wardrobe / inventory metrics */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#E5DFD5] p-5">
-          <p className="text-xs text-[#5C564F]">{t.dashboard.kpiCreations}</p>
-          <p className="font-mono text-2xl text-[#141413] mt-2 tabular-nums">
-            {projects.length}{' '}
-            <span className="text-xs text-[#5C564F] font-sans">
-              ({savedFavorites} {isEn ? 'favorites' : 'favoritos'})
-            </span>
-          </p>
-        </div>
-        <div className="bg-white border border-[#E5DFD5] p-5">
-          <p className="text-xs text-[#5C564F]">{t.dashboard.kpiSession}</p>
-          <p className="font-mono text-2xl text-[#141413] mt-2 tabular-nums">
-            {session.sourceGarments.length}{' '}
-            <span className="text-xs text-[#5C564F] font-sans">
-              {isEn ? 'temp pieces' : 'peças temp.'}
-            </span>
-          </p>
-        </div>
-        <div className="bg-white border border-[#E5DFD5] p-5">
-          <p className="text-xs text-[#5C564F]">{t.dashboard.kpiQuotesOrders}</p>
-          <p className="font-mono text-2xl text-[#141413] mt-2 tabular-nums">
-            {quotations.length} / {orders.length}
-          </p>
-        </div>
-        <div className="bg-white border border-[#E5DFD5] p-5">
-          <p className="text-xs text-[#5C564F]">{t.dashboard.kpiCredits}</p>
-          <p className="font-mono text-2xl text-[#141413] mt-2 tabular-nums">
-            {profile.aiCredits}
-          </p>
-        </div>
-      </div>
-
       {/* Main Content Split */}
       <div className="grid lg:grid-cols-12 gap-8 items-start">
-        {/* Left: Start / Active Creation Session + Accepted Creations */}
         <div className="lg:col-span-8 space-y-8">
-          {/* Privacy-First Creation Session Card */}
+          {/* Primary Guided Creation Card */}
           <section className="bg-white border border-[#141413] p-6 sm:p-8 space-y-5">
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1.5">
-                <p className="inline-flex items-center gap-1.5 text-xs text-[#1B6B4A] font-medium">
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>{t.dashboard.privacyPromiseTitle}</span>
-                </p>
-                <h2 className="font-editorial text-2xl sm:text-3xl text-[#141413] font-normal">
-                  {session.hasUnsavedChanges
-                    ? isEn
-                      ? 'You have a temporary creation session in progress'
-                      : 'Tens uma sessão temporária de criação em curso'
-                    : isEn
-                      ? 'Start a new upcycling creation session'
-                      : 'Inicia uma nova sessão de criação circular'}
-                </h2>
-                <p className="text-xs text-[#5C564F] leading-relaxed max-w-2xl">
-                  {t.dashboard.privacyPromiseDesc}
-                </p>
-              </div>
+            <div className="space-y-2">
+              <p className="inline-flex items-center gap-1.5 text-xs text-[#1B6B4A] font-medium">
+                <Lock className="w-3.5 h-3.5" />
+                <span>{t.dashboard.privacyPromiseTitle}</span>
+              </p>
+              <h2 className="font-editorial text-2xl sm:text-3xl text-[#141413] font-normal">
+                {session.hasUnsavedChanges
+                  ? isEn
+                    ? 'You have a creation session in progress'
+                    : 'Tem uma sessão de criação em curso'
+                  : isEn
+                    ? 'Create a new garment from clothes you already own'
+                    : 'Criar uma nova peça a partir da roupa que já tem'}
+              </h2>
+              <p className="text-xs text-[#5C564F] leading-relaxed max-w-2xl">
+                {t.dashboard.privacyPromiseDesc}
+              </p>
             </div>
 
             {session.hasUnsavedChanges && (
@@ -134,12 +88,12 @@ export const DashboardView: React.FC = () => {
                 <div className="space-y-0.5">
                   <p className="font-medium text-[#141413]">
                     {session.sourceGarments.length}{' '}
-                    {isEn ? 'temporary source garments' : 'peças temporárias de origem'} ·{' '}
-                    {sessionUsableM2.toFixed(2)} m² {isEn ? 'usable area' : 'área útil'}
+                    {isEn ? 'source garment(s)' : 'peça(s) de origem'} · ~
+                    {sessionUsableM2.toFixed(2)} m² {isEn ? 'estimated usable fabric' : 'tecido útil estimado'}
                   </p>
                   <p className="text-[#5C564F]">
-                    {isEn ? 'Target:' : 'Alvo:'}{' '}
-                    {t.targetCategories[session.brief.targetCategory]} ·{' '}
+                    {isEn ? 'Target:' : 'Nova peça:'}{' '}
+                    {t.targetCategories[session.brief.targetCategory]} ({session.brief.targetSize}) ·{' '}
                     {session.brief.targetCutLabel} ({session.proposals.length}{' '}
                     {isEn ? 'proposals' : 'propostas'})
                   </p>
@@ -174,7 +128,7 @@ export const DashboardView: React.FC = () => {
             </div>
           </section>
 
-          {/* Saved Accepted Creations Preview */}
+          {/* Saved Projects Preview (opens directly in Unified Project Workspace) */}
           <section className="space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-editorial text-2xl text-[#141413] font-normal">
@@ -185,7 +139,7 @@ export const DashboardView: React.FC = () => {
                 onClick={() => setActiveSection('creations')}
                 className="text-xs text-[#5C564F] hover:text-[#141413] inline-flex items-center gap-1 cursor-pointer"
               >
-                <span>{isEn ? 'View all' : 'Ver tudo'}</span>
+                <span>{isEn ? 'View all projects' : 'Ver todos os projetos'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -215,16 +169,8 @@ export const DashboardView: React.FC = () => {
                   >
                     <div className="space-y-1">
                       <p className="text-xs text-[#5C564F]">
-                        {t.targetCategories[proj.brief.targetCategory]} ·{' '}
+                        {t.targetCategories[proj.brief.targetCategory]} ({proj.brief.targetSize ?? 'M'}) ·{' '}
                         {t.validationStages[proj.validationStage]}
-                        {proj.feasibilityReport && (
-                          <>
-                            {' · '}
-                            <span className="font-mono text-[#141413]">
-                              {t.feasibilityStatuses[proj.feasibilityReport.status]}
-                            </span>
-                          </>
-                        )}
                       </p>
                       <h3 className="font-editorial text-xl text-[#141413]">{proj.title}</h3>
                       <p className="text-[11px] text-[#8C7355]">
@@ -232,26 +178,27 @@ export const DashboardView: React.FC = () => {
                         {isEn ? 'source materials (0 source photos stored)' : 'materiais de origem (0 fotos guardadas)'}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => {
-                          setActiveProjectId(proj.id);
-                          setActiveSection('patterns');
-                        }}
+                        onClick={() => openProjectWorkspace(proj.id, 'patterns')}
                         className="px-3 py-2 border border-[#E5DFD5] text-xs text-[#141413] hover:bg-[#FAF8F5] cursor-pointer"
                       >
                         {t.creations.openInPatterns}
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setActiveProjectId(proj.id);
-                          setActiveSection('cost_estimator');
-                        }}
-                        className="px-3 py-2 bg-[#141413] text-[#FAF8F5] text-xs hover:bg-[#2B2A27] cursor-pointer"
+                        onClick={() => openProjectWorkspace(proj.id, 'cost')}
+                        className="px-3 py-2 border border-[#E5DFD5] text-xs text-[#141413] hover:bg-[#FAF8F5] cursor-pointer"
                       >
                         {t.creations.openInCost}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openProjectWorkspace(proj.id, 'design')}
+                        className="px-3 py-2 bg-[#141413] text-[#FAF8F5] text-xs hover:bg-[#2B2A27] cursor-pointer"
+                      >
+                        {isEn ? 'Open Project' : 'Abrir Projeto'}
                       </button>
                     </div>
                   </div>
@@ -261,58 +208,41 @@ export const DashboardView: React.FC = () => {
           </section>
         </div>
 
-        {/* Right: Quick Studio Actions & Recent Activity */}
+        {/* Right: Clean Summary & Recent Activity */}
         <div className="lg:col-span-4 space-y-6">
           <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
             <h2 className="font-editorial text-xl text-[#141413] font-normal">
-              {t.dashboard.quickActions}
+              {isEn ? 'Studio Summary' : 'Resumo do Estúdio'}
             </h2>
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                onClick={startNewCreationSession}
-                className="w-full text-left px-4 py-3 border border-[#141413] bg-[#FAF8F5] hover:bg-[#F2EDE6] transition-colors flex items-center justify-between text-sm cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-2.5 font-medium">
-                  <Sparkles className="w-4 h-4 text-[#8C7355]" />
-                  <span>{t.nav.create}</span>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="bg-[#FAF8F5] border border-[#E5DFD5] p-3">
+                <p className="text-[#5C564F]">{t.dashboard.kpiCreations}</p>
+                <p className="font-mono text-xl text-[#141413] mt-1 tabular-nums">{projects.length}</p>
+              </div>
+              <div className="bg-[#FAF8F5] border border-[#E5DFD5] p-3">
+                <p className="text-[#5C564F]">{t.dashboard.kpiQuotesOrders}</p>
+                <p className="font-mono text-xl text-[#141413] mt-1 tabular-nums">
+                  {quotations.length} / {orders.length}
+                </p>
+              </div>
+              <div className="bg-[#FAF8F5] border border-[#E5DFD5] p-3 col-span-2 flex items-center justify-between">
+                <span className="text-[#5C564F]">{t.dashboard.kpiCredits}</span>
+                <span className="font-mono text-base text-[#141413] tabular-nums">
+                  {profile.aiCredits} IA
                 </span>
-                <ArrowRight className="w-4 h-4 text-[#141413]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveSection('creations')}
-                className="w-full text-left px-4 py-3 border border-[#E5DFD5] hover:bg-[#FAF8F5] transition-colors flex items-center justify-between text-sm cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <Bookmark className="w-4 h-4 text-[#8C7355]" />
-                  <span>{t.nav.creations}</span>
-                </span>
-                <ArrowRight className="w-4 h-4 text-[#5C564F]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveSection('patterns')}
-                className="w-full text-left px-4 py-3 border border-[#E5DFD5] hover:bg-[#FAF8F5] transition-colors flex items-center justify-between text-sm cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <Ruler className="w-4 h-4 text-[#8C7355]" />
-                  <span>{t.nav.patterns}</span>
-                </span>
-                <ArrowRight className="w-4 h-4 text-[#5C564F]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveSection('cost_estimator')}
-                className="w-full text-left px-4 py-3 border border-[#E5DFD5] hover:bg-[#FAF8F5] transition-colors flex items-center justify-between text-sm cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <Calculator className="w-4 h-4 text-[#8C7355]" />
-                  <span>{t.nav.cost_estimator}</span>
-                </span>
-                <ArrowRight className="w-4 h-4 text-[#5C564F]" />
-              </button>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setActiveSection('creations')}
+              className="w-full text-left px-4 py-2.5 border border-[#E5DFD5] hover:bg-[#FAF8F5] transition-colors flex items-center justify-between text-xs cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 font-medium text-[#141413]">
+                <Bookmark className="w-3.5 h-3.5 text-[#8C7355]" />
+                <span>{t.nav.creations}</span>
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-[#5C564F]" />
+            </button>
           </section>
 
           <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">

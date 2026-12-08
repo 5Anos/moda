@@ -1,5 +1,6 @@
 import { auth } from './firebase';
 import type {
+  AtelierApprovalRecord,
   BodyMeasurements,
   DesignBrief,
   FashionConcept,
@@ -14,6 +15,9 @@ export interface AiGarmentRecognitionResult {
   suggestedName: string;
   category: string;
   silhouette: string;
+  fabricAppearance?: string;
+  patternsAndPrints?: string;
+  drapeClues?: string;
   mainColor: string;
   mainColorHex: string;
   estimatedFabricType: string;
@@ -24,8 +28,31 @@ export interface AiGarmentRecognitionResult {
   visibleConstruction: string[];
   detectedFastenings: string[];
   reusableSections: string[];
+  detailsWorthPreserving?: string[];
   missingMeasurements: string[];
   confidenceNote: string;
+}
+
+export interface ServerConfigHealth {
+  ok: boolean;
+  environment: string;
+  geminiApiKeyConfigured: boolean;
+  geminiTextModel: string;
+  geminiImageModelConfigured: boolean;
+  geminiImageModel: string | null;
+  firebaseAdminConfigured: boolean;
+  stripeSecretConfigured: boolean;
+  stripeWebhookConfigured: boolean;
+  corsOriginsConfigured: boolean;
+  checkedAt: string;
+}
+
+export interface StripeCheckoutResponse {
+  available: boolean;
+  checkoutUrl?: string;
+  sessionId?: string;
+  missingEnvVars?: string[];
+  reason?: string;
 }
 
 const API_BASE_URL =
@@ -83,7 +110,7 @@ export async function generateDesignProposalsWithAi(params: {
 }): Promise<FashionConcept[]> {
   const endpoint = '/api/ai/generate-designs';
   const headers = await getAuthHeaders();
-  // Privacy: NEVER send source photos to design generation — send sanitized metadata summaries only
+  // Privacy: NEVER send source photos to text design generation — sanitized metadata summaries only
   const sanitizedGarments = params.garments.map(sanitizeSourceGarmentForPersistence);
 
   const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
@@ -111,15 +138,16 @@ export async function generateDesignProposalsWithAi(params: {
     params.language,
   );
 
-  if (concepts.length === 0) {
+  // HONESTY RULE: Require 3 distinct concepts; never silently substitute or pad with demo concepts
+  if (concepts.length < 3) {
     throw new Error(
       params.language === 'en'
-        ? 'Gemini did not return any design concepts. Please try again.'
-        : 'O Google Gemini não devolveu propostas de design. Tente novamente.',
+        ? `Google Gemini returned ${concepts.length} valid concept(s) instead of 3. Please retry.`
+        : `O Google Gemini devolveu apenas ${concepts.length} proposta(s) válida(s) em vez de 3. Por favor tente novamente.`,
     );
   }
 
-  return concepts;
+  return concepts.slice(0, 3);
 }
 
 export async function refineProposalWithAi(params: {
@@ -167,8 +195,11 @@ export async function refineProposalWithAi(params: {
 
 export async function generateProposalVisualWithAi(params: {
   concept: FashionConcept;
+  referencePhotos?: Array<{ dataUrl: string; angle?: string; label?: string }>;
+  view?: 'front' | 'back' | 'side' | 'detail';
+  aiProcessingConsent?: boolean;
   language: Language;
-}): Promise<{ available: boolean; dataUrl?: string; reason?: string }> {
+}): Promise<{ available: boolean; dataUrl?: string; reason?: string; usedReferencePhotos?: number }> {
   const endpoint = '/api/ai/generate-visual';
   const headers = await getAuthHeaders();
   const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
@@ -177,8 +208,16 @@ export async function generateProposalVisualWithAi(params: {
     body: JSON.stringify({
       conceptName: params.concept.name,
       description: params.concept.description,
+      targetCategory: params.concept.targetCategory,
+      cutLabel: params.concept.cutLabel,
+      style: params.concept.style,
       silhouette: params.concept.silhouette,
+      materialsUsed: params.concept.materialsUsed,
+      fabricAllocations: params.concept.fabricAllocations,
       paletteHexes: params.concept.paletteHexes,
+      view: params.view ?? 'front',
+      aiProcessingConsent: Boolean(params.aiProcessingConsent),
+      referencePhotos: (params.referencePhotos ?? []).slice(0, 4),
       language: params.language,
     }),
   });
@@ -188,6 +227,7 @@ export async function generateProposalVisualWithAi(params: {
       available: boolean;
       dataUrl?: string;
       reason?: string;
+      usedReferencePhotos?: number;
     }>(res, params.language, endpoint);
   } catch (err) {
     return {
@@ -200,4 +240,102 @@ export async function generateProposalVisualWithAi(params: {
             : 'A geração de imagem IA em direto está indisponível neste momento.',
     };
   }
+}
+
+export async function fetchAdminConfigHealth(language: Language): Promise<ServerConfigHealth> {
+  const endpoint = '/api/admin/config-health';
+  const headers = await getAuthHeaders();
+  const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
+    method: 'GET',
+    headers,
+  });
+  return parseApiJsonResponse<ServerConfigHealth>(res, language, endpoint);
+}
+
+export async function requestAtelierProjectApproval(params: {
+  projectId: string;
+  projectVersion: number;
+  checksCompleted: string[];
+  conditions: string;
+  language: Language;
+}): Promise<AtelierApprovalRecord> {
+  const endpoint = '/api/atelier/approve-project';
+  const headers = await getAuthHeaders();
+  const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      projectId: params.projectId,
+      projectVersion: params.projectVersion,
+      checksCompleted: params.checksCompleted,
+      conditions: params.conditions,
+      language: params.language,
+    }),
+  });
+  const data = await parseApiJsonResponse<{ approval?: AtelierApprovalRecord }>(
+    res,
+    params.language,
+    endpoint,
+  );
+  if (!data.approval) {
+    throw new Error(
+      params.language === 'en'
+        ? 'Atelier approval endpoint returned an incomplete response.'
+        : 'O servidor de validação de ateliê devolveu uma resposta incompleta.',
+    );
+  }
+  return data.approval;
+}
+
+export async function createStripeCheckoutSession(params: {
+  mode: 'credit_pack' | 'subscription' | 'atelier_order';
+  itemId: string;
+  title: string;
+  amountEur: number;
+  projectId?: string;
+  orderId?: string;
+  language: Language;
+}): Promise<StripeCheckoutResponse> {
+  const endpoint = '/api/payments/checkout';
+  const headers = await getAuthHeaders();
+  const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  const rawText = await res.text();
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+  } catch {
+    return {
+      available: false,
+      reason:
+        params.language === 'en'
+          ? 'Payment server is unavailable on this deployment.'
+          : 'O servidor de pagamentos está indisponível nesta publicação.',
+    };
+  }
+  if (!res.ok) {
+    return {
+      available: false,
+      missingEnvVars: Array.isArray(parsed.missingEnvVars)
+        ? (parsed.missingEnvVars as string[])
+        : undefined,
+      reason:
+        typeof parsed.error === 'string'
+          ? parsed.error
+          : typeof parsed.reason === 'string'
+            ? parsed.reason
+            : params.language === 'en'
+              ? 'Stripe payments are not configured on this server.'
+              : 'Os pagamentos Stripe não estão configurados neste servidor.',
+    };
+  }
+  return {
+    available: Boolean(parsed.available ?? parsed.checkoutUrl),
+    checkoutUrl: typeof parsed.checkoutUrl === 'string' ? parsed.checkoutUrl : undefined,
+    sessionId: typeof parsed.sessionId === 'string' ? parsed.sessionId : undefined,
+    reason: typeof parsed.reason === 'string' ? parsed.reason : undefined,
+  };
 }

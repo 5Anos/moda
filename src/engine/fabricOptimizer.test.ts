@@ -65,7 +65,7 @@ test('packs physically measured panels with zero overlaps, containment valid, an
   }
 });
 
-test('never declares production_ready without explicit atelierValidated flag', () => {
+test('never declares production_ready from bare atelierValidated flag — requires verified partner/admin AtelierApprovalRecord', () => {
   const withoutApproval = runSmartFabricOptimization({
     patternPieces: [makePiece()],
     availablePanels: [makePanel()],
@@ -74,13 +74,45 @@ test('never declares production_ready without explicit atelierValidated flag', (
   });
   assert.notEqual(withoutApproval.validationStage, 'production_ready');
 
-  const withApproval = runSmartFabricOptimization({
+  // Bare boolean flag without verified AtelierApprovalRecord MUST NOT grant production_ready
+  const bareFlagOnly = runSmartFabricOptimization({
     patternPieces: [makePiece()],
     availablePanels: [makePanel()],
     atelierValidated: true,
     language: 'en',
   });
-  assert.equal(withApproval.validationStage, 'production_ready');
+  assert.notEqual(bareFlagOnly.validationStage, 'production_ready');
+
+  const withVerifiedApproval = runSmartFabricOptimization({
+    patternPieces: [makePiece()],
+    availablePanels: [makePanel()],
+    atelierValidated: true,
+    atelierApproval: {
+      id: 'apr-verified-1',
+      projectId: 'proj-1',
+      approvedByUid: 'partner-uid-1',
+      approvedByEmail: 'atelier@example.pt',
+      approvedByRole: 'partner',
+      approvedAt: new Date().toISOString(),
+      projectVersion: 1,
+      checksCompleted: ['Painéis medidos fisicamente', 'Fio direito verificado'],
+      conditions: 'Pronto para corte em mesa.',
+    },
+    language: 'en',
+  });
+  assert.equal(withVerifiedApproval.validationStage, 'production_ready');
+});
+
+test('flags pattern pieces with null dimensions as MEASUREMENTS_REQUIRED instead of fabricating sizes', () => {
+  const report = runSmartFabricOptimization({
+    patternPieces: [makePiece({ widthCm: null, heightCm: null })],
+    availablePanels: [makePanel()],
+    language: 'pt-PT',
+  });
+
+  assert.equal(report.status, 'MEASUREMENTS_REQUIRED');
+  assert.equal(report.validationStage, 'measurements_required');
+  assert.ok(report.missingMeasurements.length > 0);
 });
 
 test('returns MEASUREMENTS_REQUIRED when panels are only AI-estimated or commercial-size estimates', () => {

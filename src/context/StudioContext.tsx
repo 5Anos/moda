@@ -10,8 +10,10 @@ import React, {
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../lib/firebase';
 import {
+  type CloudDeletionReport,
   deleteAllUserCloudData,
   deleteProjectDoc,
+  fetchPartnerAteliers,
   fetchUserNotifications,
   fetchUserOrders,
   fetchUserProjects,
@@ -21,6 +23,7 @@ import {
   markNotificationReadDoc,
   saveNotificationDoc,
   saveOrderDoc,
+  savePartnerAtelierDoc,
   savePlatformConfigDoc,
   saveProjectDoc,
   saveQuotationDoc,
@@ -33,6 +36,7 @@ import {
   stripSourcePhotosForPersistence,
 } from '../lib/imagePrivacy';
 import type {
+  AtelierApprovalRecord,
   BodyMeasurements,
   CreationSession,
   CreationStep,
@@ -46,6 +50,7 @@ import type {
   Order,
   PartnerAtelier,
   PlatformConfig,
+  ProjectWorkspaceTab,
   Quotation,
   RecoveredPanel,
   SessionSourceGarment,
@@ -63,6 +68,7 @@ import {
 } from '../data/seedStudio';
 import {
   calculatePanelUsableArea,
+  isPanelMeasurementChanged,
   summarizeGarmentRecovery,
 } from '../engine/textileRecovery';
 import { runSmartFabricOptimization } from '../engine/fabricOptimizer';
@@ -81,10 +87,14 @@ interface StudioContextValue {
   firebaseUser: User | null;
   isDemoMode: boolean;
   isAuthenticated: boolean;
+  isPartner: boolean;
   isAdmin: boolean;
   syncingCloud: boolean;
   activeSection: StudioSection;
   setActiveSection: (s: StudioSection) => void;
+  activeProjectTab: ProjectWorkspaceTab;
+  setActiveProjectTab: (tab: ProjectWorkspaceTab) => void;
+  openProjectWorkspace: (projectId: string, tab?: ProjectWorkspaceTab) => void;
   profile: UserProfile;
   /** Strictly in-memory temporary creation session (NEVER persisted to DB/localStorage/IndexedDB) */
   session: CreationSession;
@@ -123,16 +133,25 @@ interface StudioContextValue {
   orders: Order[];
   notifications: NotificationItem[];
   creditTransactions: CreditTransaction[];
+  realPartners: PartnerAtelier[];
   partnerAteliers: PartnerAtelier[];
   platformConfig: PlatformConfig;
   toast: { type: 'info' | 'success' | 'warning'; text: string } | null;
   clearToast: () => void;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
   enterDemoMode: () => void;
   signOutUser: () => Promise<void>;
   saveProject: (project: DesignProject) => Promise<void>;
   removeProject: (projectId: string) => Promise<void>;
   toggleFavoriteProject: (projectId: string) => Promise<void>;
+  savePartnerProfile: (partner: PartnerAtelier) => Promise<void>;
+  submitPartnerQuote: (params: {
+    quotationId: string;
+    quotedTotalEur: number;
+    leadTimeDays: number;
+    notes: string;
+  }) => Promise<void>;
+  applyAtelierApproval: (projectId: string, approval: AtelierApprovalRecord) => Promise<void>;
   requestQuotation: (params: {
     project: DesignProject;
     atelier: PartnerAtelier;
@@ -147,7 +166,7 @@ interface StudioContextValue {
   recordLocalCreditUsage: (amount: number, reason: string) => void;
   markNotificationRead: (id: string) => Promise<void>;
   exportPersonalData: () => void;
-  clearPersonalData: () => Promise<{ ok: boolean; error?: string }>;
+  clearPersonalData: () => Promise<{ ok: boolean; error?: string; report?: CloudDeletionReport }>;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -177,6 +196,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [activeSection, setActiveSection] = useState<StudioSection>('dashboard');
+  const [activeProjectTab, setActiveProjectTab] = useState<ProjectWorkspaceTab>('design');
 
   const [profile, setProfile] = useState<UserProfile>(DEMO_PROFILE);
   const [session, setSession] = useState<CreationSession>(() =>
@@ -187,6 +207,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [realPartners, setRealPartners] = useState<PartnerAtelier[]>([]);
   const [creditTransactions, setCreditTransactions] = useState<CreditTransaction[]>([
     {
       id: 'tx-welcome',
@@ -199,6 +220,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
   const [toast, setToast] = useState<{ type: 'info' | 'success' | 'warning'; text: string } | null>(
     null,
+  );
+
+  const openProjectWorkspace = useCallback(
+    (projectId: string, tab: ProjectWorkspaceTab = 'design') => {
+      setActiveProjectId(projectId);
+      setActiveProjectTab(tab);
+      setActiveSection('creations');
+    },
+    [],
   );
 
   // Keep ref to latest session garments so unmount/sign-out always revokes Object URLs
@@ -307,12 +337,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           cloudOrders,
           cloudNotifications,
           cloudConfig,
+          cloudPartners,
         ] = await Promise.all([
           fetchUserProjects(user.uid),
           fetchUserQuotations(user.uid),
           fetchUserOrders(user.uid),
           fetchUserNotifications(user.uid),
           loadPlatformConfig(),
+          fetchPartnerAteliers(),
         ]);
 
         setProjects(cloudProjects);
@@ -322,6 +354,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setQuotations(cloudQuotations);
         setOrders(cloudOrders);
         setNotifications(cloudNotifications);
+        setRealPartners(cloudPartners.filter((p) => !p.isDemoExample && p.active !== false));
         if (cloudConfig) {
           setPlatformConfig(cloudConfig);
         }
@@ -340,7 +373,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return unsubscribe;
   }, []);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
     try {
       await signInWithPopup(auth, googleProvider);
       setActiveSection('dashboard');
@@ -350,25 +383,38 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? 'Signed in to Firebase Atelier.'
           : 'Sessão iniciada no Atelier Firebase.',
       );
+      return { ok: true };
     } catch (error: any) {
       const code = String(error?.code || '');
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
-      if (code === 'auth/unauthorized-domain' || String(error?.message || '').includes('unauthorized-domain')) {
-        showToast(
-          'warning',
+      let msg: string;
+      if (
+        code === 'auth/unauthorized-domain' ||
+        String(error?.message || '').includes('unauthorized-domain')
+      ) {
+        msg =
           language === 'en'
-            ? `Sign-in is blocked on "${host}" (unauthorized Firebase domain). Open the published Google AI Studio / Cloud Run app link so Firebase Login and live Gemini AI work.`
-            : `O login está bloqueado em "${host}" (domínio não autorizado no Firebase). Abra a aplicação pelo link publicado no Google AI Studio (Cloud Run) para usar o Login Google e a IA Gemini em direto.`,
-        );
-        return;
-      }
-      showToast(
-        'warning',
-        error?.message ||
+            ? `Sign-in is blocked on "${host}" (unauthorized Firebase domain). Add this domain in Firebase Console → Authentication → Authorized domains, or open the published Cloud Run app URL.`
+            : `O login está bloqueado em "${host}" (domínio não autorizado no Firebase). Adicione este domínio na Consola Firebase → Authentication → Domínios autorizados, ou abra o endereço publicado no Cloud Run.`;
+      } else if (code === 'auth/popup-blocked') {
+        msg =
+          language === 'en'
+            ? 'The Google sign-in popup was blocked by your browser. Allow popups for this site and try again.'
+            : 'A janela de início de sessão Google foi bloqueada pelo navegador. Permita popups para este site e tente novamente.';
+      } else if (code === 'auth/popup-closed-by-user') {
+        msg =
+          language === 'en'
+            ? 'Google sign-in was cancelled before completing.'
+            : 'O início de sessão com Google foi cancelado antes de concluir.';
+      } else {
+        msg =
+          error?.message ||
           (language === 'en'
-            ? 'Google sign-in was cancelled.'
-            : 'O início de sessão com Google foi cancelado.'),
-      );
+            ? 'Google sign-in failed. Please try again.'
+            : 'O início de sessão com Google falhou. Tente novamente.');
+      }
+      showToast('warning', msg);
+      return { ok: false, error: msg };
     }
   }, [language, showToast]);
 
@@ -489,6 +535,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               shape,
               damagePercent,
             );
+            const changed = isPanelMeasurementChanged(panel, {
+              lengthCm,
+              widthCm,
+              damagePercent,
+            });
             return {
               ...panel,
               ...updates,
@@ -498,7 +549,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               damagePercent,
               grossAreaCm2,
               usableAreaCm2,
-              provenance: updates.provenance ?? 'physically_measured',
+              // HONESTY RULE: Never promote unchanged prefilled estimates to physically_measured
+              provenance:
+                updates.provenance ?? (changed ? 'physically_measured' : panel.provenance),
             };
           });
           const summary = summarizeGarmentRecovery(nextPanels);
@@ -705,6 +758,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : undefined,
         finalGarmentMeasurements: { ...session.finalGarmentMeasurements },
         atelierValidated: false,
+        projectVersion: 1,
         isFavorite: false,
         isDemoProject: session.generationMode === 'demo_example' || Boolean(chosen.isDemoConcept),
         status: 'accepted',
@@ -828,6 +882,93 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await saveProject({ ...target, isFavorite: !target.isFavorite });
     },
     [projects, saveProject],
+  );
+
+  // ==================== PARTNER ATELIER ACTIONS ====================
+  const savePartnerProfile = useCallback(
+    async (partner: PartnerAtelier) => {
+      const now = new Date().toISOString();
+      const normalized: PartnerAtelier = {
+        ...partner,
+        ownerUid: partner.ownerUid || firebaseUser?.uid || profile.uid,
+        isDemoExample: false,
+        updatedAt: now,
+        createdAt: partner.createdAt || now,
+      };
+      if (firebaseUser) {
+        await savePartnerAtelierDoc(normalized);
+      }
+      setRealPartners((prev) => {
+        const exists = prev.some((p) => p.id === normalized.id);
+        return exists
+          ? prev.map((p) => (p.id === normalized.id ? normalized : p))
+          : [normalized, ...prev];
+      });
+      showToast(
+        'success',
+        language === 'en' ? 'Partner atelier profile saved.' : 'Perfil de ateliê parceiro guardado.',
+      );
+    },
+    [firebaseUser, language, profile.uid, showToast],
+  );
+
+  const submitPartnerQuote = useCallback(
+    async (params: {
+      quotationId: string;
+      quotedTotalEur: number;
+      leadTimeDays: number;
+      notes: string;
+    }) => {
+      const target = quotations.find((q) => q.id === params.quotationId);
+      if (!target) return;
+      const updated: Quotation = {
+        ...target,
+        quotedTotalEur: params.quotedTotalEur,
+        leadTimeDays: params.leadTimeDays,
+        notes: params.notes,
+        status: 'quoted',
+        updatedAt: new Date().toISOString(),
+      };
+      if (firebaseUser) {
+        await saveQuotationDoc(updated);
+      }
+      setQuotations((prev) => prev.map((q) => (q.id === updated.id ? updated : q)));
+      showToast(
+        'success',
+        language === 'en' ? 'Quotation submitted to customer.' : 'Orçamento enviado ao cliente.',
+      );
+    },
+    [firebaseUser, language, quotations, showToast],
+  );
+
+  const applyAtelierApproval = useCallback(
+    async (projectId: string, approval: AtelierApprovalRecord) => {
+      const target = projects.find((p) => p.id === projectId);
+      if (!target) return;
+      const concept =
+        target.concepts.find((c) => c.id === target.selectedConceptId) ?? target.concepts[0];
+      const allPanels = target.sourceMaterials.flatMap((s) => s.recoveredPanels);
+      const feasibility = concept
+        ? runSmartFabricOptimization({
+            patternPieces: concept.patternPieces,
+            availablePanels: allPanels,
+            additionalMaterials: concept.additionalMaterials,
+            atelierApproval: approval,
+            language,
+          })
+        : target.feasibilityReport;
+
+      const updated: DesignProject = {
+        ...target,
+        atelierApproval: approval,
+        atelierValidated: Boolean(feasibility?.atelierValidated),
+        feasibilityReport: feasibility,
+        validationStage: feasibility?.validationStage ?? target.validationStage,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveProject(updated);
+    },
+    [language, projects, saveProject],
   );
 
   // ==================== QUOTATIONS & ORDERS (HONEST DEMO / UNCONFIGURED SEPARATION) ====================
@@ -1068,11 +1209,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     URL.revokeObjectURL(url);
   }, [orders, profile, projects, quotations]);
 
-  const clearPersonalData = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+  const clearPersonalData = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+    report?: CloudDeletionReport;
+  }> => {
     try {
+      let report: CloudDeletionReport | undefined;
       if (firebaseUser) {
-        // Must succeed on Firestore before reporting success
-        await deleteAllUserCloudData(firebaseUser.uid);
+        report = await deleteAllUserCloudData(firebaseUser.uid, firebaseUser);
       }
       revokeGarmentPhotoUrls(sessionGarmentsRef.current);
       setSession(createEmptyCreationSession(language));
@@ -1087,17 +1232,27 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         gdprConsent: false,
         aiProcessingConsent: false,
       }));
+
+      if (report && report.warnings.length > 0) {
+        const partialMsg =
+          language === 'en'
+            ? `Deleted ${report.deletedDocs} Firestore doc(s) and ${report.deletedStorageFiles} visual(s), with warnings: ${report.warnings.join(' | ')}`
+            : `Eliminados ${report.deletedDocs} registo(s) no Firestore e ${report.deletedStorageFiles} visual(is), com avisos: ${report.warnings.join(' | ')}`;
+        showToast('warning', partialMsg);
+        return { ok: false, error: partialMsg, report };
+      }
+
       showToast(
         'info',
         firebaseUser
           ? language === 'en'
-            ? 'All your cloud records in Firestore were deleted.'
-            : 'Todos os teus registos na nuvem Firebase foram eliminados.'
+            ? `All cloud records (${report?.deletedDocs ?? 0} docs, ${report?.deletedStorageFiles ?? 0} visuals) and authentication account were deleted.`
+            : `Todos os registos na nuvem (${report?.deletedDocs ?? 0} documentos, ${report?.deletedStorageFiles ?? 0} visuais) e a conta de autenticação foram eliminados.`
           : language === 'en'
             ? 'Local preview session data cleared.'
             : 'Dados da sessão de demonstração local limpos.',
       );
-      return { ok: true };
+      return { ok: true, report };
     } catch (err) {
       const msg =
         err instanceof Error
@@ -1120,6 +1275,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     isDemoMode ||
     profile.role === 'admin' ||
     (Boolean(firebaseUser?.emailVerified) && firebaseUser?.email === BOOTSTRAPPED_ADMIN_EMAIL);
+  const isPartner = isAdmin || profile.role === 'partner';
+
+  const partnerAteliers = useMemo(
+    () => (realPartners.length > 0 ? realPartners : DEMO_EXAMPLE_ATELIERS),
+    [realPartners],
+  );
 
   const value: StudioContextValue = {
     language,
@@ -1129,10 +1290,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     firebaseUser,
     isDemoMode,
     isAuthenticated,
+    isPartner,
     isAdmin,
     syncingCloud,
     activeSection,
     setActiveSection,
+    activeProjectTab,
+    setActiveProjectTab,
+    openProjectWorkspace,
     profile,
     session,
     startNewCreationSession,
@@ -1158,7 +1323,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     orders,
     notifications,
     creditTransactions,
-    partnerAteliers: DEMO_EXAMPLE_ATELIERS,
+    realPartners,
+    partnerAteliers,
     platformConfig,
     toast,
     clearToast,
@@ -1168,6 +1334,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     saveProject,
     removeProject,
     toggleFavoriteProject,
+    savePartnerProfile,
+    submitPartnerQuote,
+    applyAtelierApproval,
     requestQuotation,
     approveQuotation,
     advanceOrderStatus,

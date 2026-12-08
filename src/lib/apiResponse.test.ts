@@ -125,6 +125,9 @@ test('normalizeAiConcepts sanitizes unknown style/fabric enums and preserves 3 d
   const brief: DesignBrief = {
     selectedGarmentIds: ['g-denim'],
     targetCategory: 'dress',
+    targetSize: 'M',
+    targetSizingProfile: 'womenswear',
+    targetFit: 'regular',
     targetCutId: 'wrap_dress',
     targetCutLabel: 'Vestido Cruzado',
     styles: ['minimalist'],
@@ -190,4 +193,106 @@ test('normalizeAiConcepts sanitizes unknown style/fabric enums and preserves 3 d
   assert.equal(normalized[0].fabricAllocations[0].fabricType, 'denim');
   assert.equal(normalized[0].fabricAllocations[0].colorHex, '#243B5A');
   assert.equal(normalized[0].patternPieces[0].stretchRequired, 'none');
+});
+
+test('normalizeAiConcepts NEVER fabricates 1200, 25, 35, 1.5, or 4 when AI omits numeric fields', () => {
+  const garments: SessionSourceGarment[] = [
+    {
+      id: 'g-1',
+      name: 'Camisa Algodão',
+      category: 'shirt',
+      commercialSize: 'M',
+      mainColor: 'Branco',
+      mainColorHex: '#FFFFFF',
+      secondaryColors: [],
+      condition: 'good',
+      visibleDamage: '',
+      stains: '',
+      existingModifications: '',
+      comments: '',
+      fabricType: 'cotton',
+      composition: '100% Cotton',
+      compositionConfirmed: true,
+      thickness: 'light',
+      texture: 'poplin',
+      stretch: 'none',
+      tempPhotos: [],
+      measurements: { provenance: 'standard_size_estimate' },
+      recoveredPanels: [],
+      originalAreaCm2: 6000,
+      estimatedRecoverableAreaCm2: 4800,
+      confirmedRecoveredAreaCm2: 0,
+      usableCuttingAreaCm2: 4100,
+      disassemblyConfirmed: false,
+      provenance: 'standard_size_estimate',
+    },
+  ];
+  const brief: DesignBrief = {
+    selectedGarmentIds: ['g-1'],
+    targetCategory: 'top',
+    targetSize: 'M',
+    targetSizingProfile: 'womenswear',
+    targetFit: 'regular',
+    targetCutId: 'top_boxy',
+    targetCutLabel: 'Top Reto',
+    styles: ['minimalist'],
+    preferredColors: '',
+    silhouette: 'Straight',
+    length: 'standard',
+    neckline: 'Crew',
+    collar: 'None',
+    sleeveType: 'Short',
+    waistline: 'Natural',
+    fit: 'relaxed',
+    decorativeDetails: '',
+    textureCombinations: '',
+    complexity: 'simple',
+    dreamDescription: '',
+    additionalInstructions: '',
+  };
+
+  const normalized = normalizeAiConcepts(
+    [
+      {
+        id: 'c-nulls',
+        name: 'Top Minimalista Sem Medidas',
+        description: 'Proposta conceitual sem dimensões fechadas.',
+        fabricAllocations: [
+          {
+            garmentId: 'g-1',
+            garmentName: 'Camisa Algodão',
+            fabricType: 'cotton',
+            colorHex: '#FFFFFF',
+            sectionsUsed: ['Costas'],
+            roleInDesign: 'Corpo',
+            // estimatedAreaCm2 intentionally omitted
+          },
+        ],
+        patternPieces: [
+          {
+            id: 'pp-null',
+            name: 'Frente',
+            quantity: 1,
+            // widthCm, heightCm, seamAllowanceCm intentionally omitted
+            requiredMaterial: 'cotton',
+            sourceGarmentId: 'g-1',
+            sourceGarmentName: 'Camisa Algodão',
+            grainLocked: true,
+            stretchRequired: 'none',
+          },
+        ],
+        // estimatedLaborHours intentionally omitted
+      },
+    ],
+    brief,
+    garments,
+    'pt-PT',
+  );
+
+  assert.equal(normalized.length, 1);
+  assert.equal(normalized[0].fabricAllocations[0].estimatedAreaCm2, null);
+  assert.equal(normalized[0].patternPieces[0].widthCm, null);
+  assert.equal(normalized[0].patternPieces[0].heightCm, null);
+  assert.equal(normalized[0].patternPieces[0].seamAllowanceCm, null);
+  assert.equal(normalized[0].estimatedLaborHours, null);
 });

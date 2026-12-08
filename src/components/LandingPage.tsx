@@ -6,9 +6,10 @@ import { StudioImage } from './GarmentIllustration';
 
 interface LandingPageProps {
   onOpenAuth: () => void;
+  onOpenPrivacy: () => void;
 }
 
-export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
+export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onOpenPrivacy }) => {
   const { t, language, setLanguage, enterDemoMode } = useStudio();
 
   const sourceShowcase = [
@@ -189,8 +190,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
             <div className="max-w-2xl mb-12">
               <p className="text-xs text-[#8C7355] mb-3">
                 {language === 'en'
-                  ? 'TEMP PHOTOS → MEASUREMENTS → CUT & STYLE → 3 AI PROPOSALS → ACCEPT → PATTERNS'
-                  : 'FOTOS TEMPORÁRIAS → MEDIDAS → CORTE E ESTILO → 3 PROPOSTAS IA → ACEITAR → MOLDES'}
+                  ? '1. SOURCE CLOTHES → 2. TARGET GARMENT & STYLE → 3. 3 PROPOSALS & ACCEPTANCE'
+                  : '1. PEÇAS DE ORIGEM → 2. NOVA PEÇA, TAMANHO E ESTILO → 3. 3 PROPOSTAS E ACEITAÇÃO'}
               </p>
               <h2 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
                 {t.landing.journeyTitle}
@@ -370,8 +371,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
           <div className="flex items-center gap-6">
             <button
               type="button"
-              onClick={onOpenAuth}
-              className="hover:text-[#141413] transition-colors cursor-pointer"
+              onClick={onOpenPrivacy}
+              className="hover:text-[#141413] underline-offset-4 hover:underline transition-colors cursor-pointer"
             >
               {t.landing.gdprLink}
             </button>

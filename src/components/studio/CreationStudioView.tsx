@@ -5,8 +5,9 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Columns,
-  Download,
   Edit3,
   Lock,
   Plus,
@@ -21,8 +22,8 @@ import {
 } from 'lucide-react';
 import { useStudio } from '../../context/StudioContext';
 import type {
+  CommercialSize,
   CreationStep,
-  DesignBrief,
   FabricThickness,
   FabricType,
   FashionConcept,
@@ -31,7 +32,9 @@ import type {
   GarmentCondition,
   PhotoAngle,
   SessionSourceGarment,
+  SizingProfile,
   StretchLevel,
+  TargetFit,
   TargetGarmentCategory,
   TempSourcePhoto,
 } from '../../types/studio';
@@ -41,7 +44,12 @@ import {
   MAX_PHOTOS_PER_GARMENT,
   revokeGarmentPhotoUrls,
 } from '../../lib/imagePrivacy';
-import { analyzeGarmentWithAi } from '../../lib/aiClient';
+import {
+  analyzeGarmentWithAi,
+  generateDesignProposalsWithAi,
+  generateProposalVisualWithAi,
+  refineProposalWithAi,
+} from '../../lib/aiClient';
 import {
   generateLocalCreativeProposals,
   refineProposalLocally,
@@ -50,7 +58,8 @@ import {
   renderRealisticProposalPhoto,
   sampleDominantColorFromPhotoUrl,
 } from '../../engine/realisticGarmentCompositor';
-import { cm2ToM2, decomposeGarmentPanels, summarizeGarmentRecovery } from '../../engine/textileRecovery';
+import { cm2ToM2, decomposeGarmentWithRange, summarizeGarmentRecovery } from '../../engine/textileRecovery';
+import { estimateTargetGarmentRequirements } from '../../engine/garmentSizeEstimator';
 import { StudioImage, TechnicalFlatIllustration } from '../GarmentIllustration';
 
 const SOURCE_CATEGORIES: GarmentCategory[] = [
@@ -84,19 +93,6 @@ const TARGET_CATEGORIES: TargetGarmentCategory[] = [
   'custom',
 ];
 
-const FABRIC_TYPES: FabricType[] = [
-  'denim',
-  'cotton',
-  'linen',
-  'wool',
-  'polyester',
-  'silk',
-  'leather',
-  'elastane',
-  'mixed',
-  'unknown',
-];
-
 const ALL_STYLES: FashionStyle[] = [
   'rock',
   'punk',
@@ -114,47 +110,72 @@ const ALL_STYLES: FashionStyle[] = [
   'futuristic',
 ];
 
-const CONDITIONS: GarmentCondition[] = ['excellent', 'good', 'fair', 'worn'];
-const STRETCHES: StretchLevel[] = ['none', 'low', 'medium', 'high'];
-const SIZES: SessionSourceGarment['commercialSize'][] = [
+const FABRIC_TYPES: FabricType[] = [
+  'denim',
+  'cotton',
+  'linen',
+  'wool',
+  'polyester',
+  'silk',
+  'leather',
+  'elastane',
+  'mixed',
+  'unknown',
+];
+
+const COMMERCIAL_SIZES: CommercialSize[] = [
   'XS',
   'S',
   'M',
   'L',
   'XL',
   'XXL',
+  'XXXL',
   'Other',
   'Unknown',
 ];
 
-const PHOTO_ANGLES: Array<{ id: PhotoAngle; labelPt: string; labelEn: string }> = [
-  { id: 'front', labelPt: 'Frente', labelEn: 'Front' },
-  { id: 'back', labelPt: 'Costas', labelEn: 'Back' },
-  { id: 'side', labelPt: 'Lateral', labelEn: 'Side' },
-  { id: 'fabric_closeup', labelPt: 'Detalhe Tecido', labelEn: 'Fabric Close-Up' },
-  { id: 'seams', labelPt: 'Costuras', labelEn: 'Seams' },
-  { id: 'damage_detail', labelPt: 'Danos / Desgaste', labelEn: 'Damage Detail' },
-  { id: 'disassembled', labelPt: 'Desmanchada', labelEn: 'Disassembled' },
+const TARGET_SIZES: CommercialSize[] = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
+
+const TARGET_FITS: Array<{ id: TargetFit; pt: string; en: string }> = [
+  { id: 'fitted', pt: 'Ajustado', en: 'Fitted' },
+  { id: 'regular', pt: 'Regular', en: 'Regular' },
+  { id: 'relaxed', pt: 'Descontraído', en: 'Relaxed' },
+  { id: 'oversized', pt: 'Oversized', en: 'Oversized' },
+];
+
+const SIZING_PROFILES: Array<{ id: SizingProfile; pt: string; en: string }> = [
+  { id: 'womenswear', pt: 'Senhora (EU)', en: 'Womenswear (EU)' },
+  { id: 'menswear', pt: 'Homem (EU)', en: 'Menswear (EU)' },
+  { id: 'unisex', pt: 'Unissexo (EU)', en: 'Unisex (EU)' },
+];
+
+const PHOTO_ANGLES: Array<{ id: PhotoAngle; pt: string; en: string }> = [
+  { id: 'front', pt: 'Frente', en: 'Front' },
+  { id: 'back', pt: 'Costas', en: 'Back' },
+  { id: 'fabric_closeup', pt: 'Detalhe do Tecido', en: 'Fabric Close-up' },
+  { id: 'damage_detail', pt: 'Desgaste / Danos', en: 'Wear / Damage' },
+  { id: 'side', pt: 'Perfil', en: 'Side' },
+  { id: 'disassembled', pt: 'Desmanchada', en: 'Disassembled' },
 ];
 
 interface DraftGarmentForm {
-  id?: string;
+  id: string;
   name: string;
   category: GarmentCategory;
-  commercialSize: SessionSourceGarment['commercialSize'];
+  brand: string;
+  commercialSize: CommercialSize;
+  sizingProfile: SizingProfile;
   mainColor: string;
   mainColorHex: string;
+  condition: GarmentCondition;
+  visibleDamage: string;
   fabricType: FabricType;
   composition: string;
   compositionConfirmed: boolean;
   thickness: FabricThickness;
-  weightGsm: string;
   stretch: StretchLevel;
   texture: string;
-  condition: GarmentCondition;
-  visibleDamage: string;
-  stains: string;
-  existingModifications: string;
   comments: string;
   lengthCm: string;
   widthCm: string;
@@ -162,41 +183,33 @@ interface DraftGarmentForm {
   chestCm: string;
   tempPhotos: TempSourcePhoto[];
   aiAnalysis?: SessionSourceGarment['aiAnalysis'];
-  provenance: SessionSourceGarment['provenance'];
 }
 
-function createEmptyDraft(language: 'pt-PT' | 'en'): DraftGarmentForm {
+function emptyDraft(lang: 'pt-PT' | 'en'): DraftGarmentForm {
   return {
+    id: `src_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     name: '',
     category: 'jeans',
+    brand: '',
     commercialSize: 'M',
-    mainColor: language === 'en' ? 'Indigo Blue' : 'Azul Índigo',
-    mainColorHex: '#243B5A',
-    fabricType: 'unknown',
-    composition: language === 'en' ? 'Unknown' : 'Desconhecida',
-    compositionConfirmed: false,
-    thickness: 'medium',
-    weightGsm: '',
-    stretch: 'none',
-    texture: '',
+    sizingProfile: 'womenswear',
+    mainColor: lang === 'en' ? 'Indigo Blue' : 'Azul Índigo',
+    mainColorHex: '#2f4562',
     condition: 'good',
     visibleDamage: '',
-    stains: '',
-    existingModifications: '',
+    fabricType: 'denim',
+    composition: lang === 'en' ? 'Unknown' : 'Desconhecida',
+    compositionConfirmed: false,
+    thickness: 'heavy',
+    stretch: 'low',
+    texture: '',
     comments: '',
     lengthCm: '',
     widthCm: '',
     waistCm: '',
     chestCm: '',
     tempPhotos: [],
-    provenance: 'user_confirmed',
   };
-}
-
-function parseOptionalNumber(val: string): number | undefined {
-  if (!val.trim()) return undefined;
-  const n = Number(val);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
 export const CreationStudioView: React.FC = () => {
@@ -214,7 +227,6 @@ export const CreationStudioView: React.FC = () => {
     updateSessionGarmentPanel,
     updateSessionBodyMeasurements,
     setSessionSaveBodyToProfile,
-    updateSessionFinalGarmentMeasurements,
     updateSessionBrief,
     setSessionProposals,
     selectSessionProposal,
@@ -222,46 +234,129 @@ export const CreationStudioView: React.FC = () => {
     acceptAndSaveSessionProposal,
     grantAiProcessingConsent,
     recordLocalCreditUsage,
-    setActiveSection,
-    signInWithGoogle,
+    openProjectWorkspace,
   } = useStudio();
 
   const isEn = language === 'en';
 
-  // Discard confirmation inline
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
-
-  // Step 1: Source Garment Form State
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [draft, setDraft] = useState<DraftGarmentForm>(() => createEmptyDraft(language));
+  // Step 1 — Source garment form state
+  const [draft, setDraft] = useState<DraftGarmentForm>(() => emptyDraft(language));
+  const [editingGarmentId, setEditingGarmentId] = useState<string | null>(null);
   const [selectedAngle, setSelectedAngle] = useState<PhotoAngle>('front');
   const [photoError, setPhotoError] = useState<string | null>(null);
-  const [analyzingPhoto, setAnalyzingPhoto] = useState(false);
-  const [aiAnalyzeNotice, setAiAnalyzeNotice] = useState<string | null>(null);
+  const [analyzingAi, setAnalyzingAi] = useState(false);
+  const [aiAnalyzeError, setAiAnalyzeError] = useState<string | null>(null);
+  const [showExactMeasurementsDrawer, setShowExactMeasurementsDrawer] = useState(false);
+  const [editingPanelsGarmentId, setEditingPanelsGarmentId] = useState<string | null>(null);
 
-  // Step 2: Inline panel edit state
-  const [editingPanel, setEditingPanel] = useState<{
-    garmentId: string;
-    panelId: string;
-    lengthCm: string;
-    widthCm: string;
-    damagePercent: string;
-  } | null>(null);
+  // Step 2 — Optional body measurements drawer
+  const [showBodyMeasurementsDrawer, setShowBodyMeasurementsDrawer] = useState(false);
 
-  // Step 3 & 4: Generation, Refinement, Visual & Save States
-  const [generating, setGenerating] = useState(false);
+  // Step 3 — Proposal generation, visuals & refinement state
+  const [generatingLiveAi, setGeneratingLiveAi] = useState(false);
+  const [generatingOffline, setGeneratingOffline] = useState(false);
   const [generationError, setGenerationError] = useState<string | null>(null);
-  const [localVariationSeed, setLocalVariationSeed] = useState(0);
-  const [compareOpen, setCompareOpen] = useState(false);
-  const [activePreviewTab, setActivePreviewTab] = useState<'front' | 'back' | 'side' | 'swatches'>('front');
-  const [refineText, setRefineText] = useState('');
+  const [variationCounter, setVariationCounter] = useState(0);
+  const [showCompareModal, setShowCompareModal] = useState(false);
+  const [previewTab, setPreviewTab] = useState<'realistic' | 'front' | 'back' | 'side' | 'swatches'>('realistic');
+  const [visualView, setVisualView] = useState<'front' | 'back' | 'side' | 'detail'>('front');
+  const [generatingAiVisual, setGeneratingAiVisual] = useState(false);
+  const [aiVisualNote, setAiVisualNote] = useState<string | null>(null);
+  const [refinementInput, setRefinementInput] = useState('');
   const [refining, setRefining] = useState(false);
-  const [refineNotice, setRefineNotice] = useState<string | null>(null);
+  const [refinementMessage, setRefinementMessage] = useState<string | null>(null);
+  const [saveVisualWithConsent, setSaveVisualWithConsent] = useState(false);
   const [customTitle, setCustomTitle] = useState('');
-  const [saveVisualConsent, setSaveVisualConsent] = useState(false);
-  const [savingCreation, setSavingCreation] = useState(false);
+  const [accepting, setAccepting] = useState(false);
 
-  const dynamicCuts = useMemo(
+  const steps: Array<{ id: CreationStep; num: string; label: string }> = [
+    { id: 'sources', num: '1', label: t.create.stepSources },
+    { id: 'design_brief', num: '2', label: t.create.stepBrief },
+    { id: 'proposals', num: '3', label: t.create.stepProposals },
+  ];
+
+  // Live automatic recovery estimate for current draft garment
+  const draftRecoveryPreview = useMemo(() => {
+    const parsedL = Number(draft.lengthCm) > 0 ? Number(draft.lengthCm) : undefined;
+    const parsedW = Number(draft.widthCm) > 0 ? Number(draft.widthCm) : undefined;
+    return decomposeGarmentWithRange({
+      garmentId: draft.id,
+      garmentName: draft.name || t.categories[draft.category],
+      category: draft.category,
+      commercialSize: draft.commercialSize,
+      sizingProfile: draft.sizingProfile,
+      brand: draft.brand || undefined,
+      fabricType: draft.fabricType,
+      mainColor: draft.mainColor,
+      mainColorHex: draft.mainColorHex,
+      stretch: draft.stretch,
+      condition: draft.condition,
+      lengthCm: parsedL,
+      widthCm: parsedW,
+      hasAiAnalysis: Boolean(draft.aiAnalysis),
+      language,
+    });
+  }, [
+    draft.aiAnalysis,
+    draft.brand,
+    draft.category,
+    draft.commercialSize,
+    draft.condition,
+    draft.fabricType,
+    draft.id,
+    draft.lengthCm,
+    draft.mainColor,
+    draft.mainColorHex,
+    draft.name,
+    draft.sizingProfile,
+    draft.stretch,
+    draft.widthCm,
+    language,
+    t.categories,
+  ]);
+
+  // Total estimated usable range across all garments in the session
+  const sessionRecoveryTotals = useMemo(() => {
+    let minCm2 = 0;
+    let maxCm2 = 0;
+    let expectedCm2 = 0;
+
+    for (const g of session.sourceGarments) {
+      if (g.recoveryRange) {
+        minCm2 += g.recoveryRange.usableMinCm2;
+        maxCm2 += g.recoveryRange.usableMaxCm2;
+        expectedCm2 += g.recoveryRange.expectedUsableCm2;
+      } else {
+        minCm2 += Math.round(g.usableCuttingAreaCm2 * 0.85);
+        maxCm2 += Math.round(g.usableCuttingAreaCm2 * 1.15);
+        expectedCm2 += g.usableCuttingAreaCm2;
+      }
+    }
+    return { minCm2, maxCm2, expectedCm2 };
+  }, [session.sourceGarments]);
+
+  // Independent target garment calculation (target size + fit + optional body measurements)
+  const targetRequirement = useMemo(
+    () =>
+      estimateTargetGarmentRequirements({
+        targetCategory: session.brief.targetCategory,
+        targetSize: session.brief.targetSize || 'M',
+        profileId: session.brief.targetSizingProfile || 'womenswear',
+        fit: session.brief.targetFit || 'regular',
+        length: session.brief.length,
+        bodyMeasurements: session.bodyMeasurements,
+      }),
+    [
+      session.bodyMeasurements,
+      session.brief.length,
+      session.brief.targetCategory,
+      session.brief.targetFit,
+      session.brief.targetSize,
+      session.brief.targetSizingProfile,
+    ],
+  );
+
+  const availableCuts = useMemo(
     () => getCutsForCategory(session.brief.targetCategory),
     [session.brief.targetCategory],
   );
@@ -274,65 +369,23 @@ export const CreationStudioView: React.FC = () => {
     [session.proposals, session.selectedProposalId],
   );
 
-  const steps: Array<{ id: CreationStep; label: string }> = [
-    { id: 'sources', label: t.create.stepSources },
-    { id: 'measurements', label: t.create.stepMeasurements },
-    { id: 'design_brief', label: t.create.stepBrief },
-    { id: 'proposals', label: t.create.stepProposals },
-  ];
+  const formatM2 = (cm2: number) => {
+    const val = (cm2 / 10000).toFixed(2);
+    return isEn ? val : val.replace('.', ',');
+  };
 
   // ==================== STEP 1 HANDLERS ====================
-  const handleOpenNewForm = () => {
-    setDraft(createEmptyDraft(language));
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setPhotoError(null);
-    setAiAnalyzeNotice(null);
-    setShowAddForm(true);
-  };
-
-  const handleEditGarment = (g: SessionSourceGarment) => {
-    setDraft({
-      id: g.id,
-      name: g.name,
-      category: g.category,
-      commercialSize: g.commercialSize,
-      mainColor: g.mainColor,
-      mainColorHex: g.mainColorHex,
-      fabricType: g.fabricType,
-      composition: g.composition,
-      compositionConfirmed: g.compositionConfirmed,
-      thickness: g.thickness,
-      weightGsm: g.weightGsm ? String(g.weightGsm) : '',
-      stretch: g.stretch,
-      texture: g.texture,
-      condition: g.condition,
-      visibleDamage: g.visibleDamage,
-      stains: g.stains,
-      existingModifications: g.existingModifications,
-      comments: g.comments,
-      lengthCm: g.measurements.lengthCm ? String(g.measurements.lengthCm) : '',
-      widthCm: g.measurements.widthCm ? String(g.measurements.widthCm) : '',
-      waistCm: g.measurements.waistCm ? String(g.measurements.waistCm) : '',
-      chestCm: g.measurements.chestCm ? String(g.measurements.chestCm) : '',
-      tempPhotos: g.tempPhotos,
-      aiAnalysis: g.aiAnalysis,
-      provenance: g.provenance,
-    });
-    setPhotoError(null);
-    setAiAnalyzeNotice(null);
-    setShowAddForm(true);
-  };
-
-  const handleUploadTempPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (files.length === 0) return;
 
-    setPhotoError(null);
     const remainingSlots = MAX_PHOTOS_PER_GARMENT - draft.tempPhotos.length;
     if (remainingSlots <= 0) {
       setPhotoError(
         isEn
-          ? `Maximum ${MAX_PHOTOS_PER_GARMENT} temporary photos per garment.`
+          ? `Maximum ${MAX_PHOTOS_PER_GARMENT} temporary photographs per garment.`
           : `Máximo de ${MAX_PHOTOS_PER_GARMENT} fotografias temporárias por peça.`,
       );
       return;
@@ -344,21 +397,33 @@ export const CreationStudioView: React.FC = () => {
         const tempPhoto = await createTemporarySourcePhoto(file, selectedAngle);
         added.push(tempPhoto);
       } catch (err) {
-        setPhotoError(err instanceof Error ? err.message : 'Invalid image file.');
+        setPhotoError(
+          err instanceof Error
+            ? err.message
+            : isEn
+              ? 'Invalid photograph file.'
+              : 'Ficheiro de imagem inválido.',
+        );
       }
     }
+
     if (added.length > 0) {
-      const sampledHex = await sampleDominantColorFromPhotoUrl(added[0].objectUrl);
-      setDraft((prev) => ({
-        ...prev,
-        tempPhotos: [...prev.tempPhotos, ...added],
-        mainColorHex:
-          sampledHex && prev.tempPhotos.length === 0 ? sampledHex : prev.mainColorHex,
-      }));
+      const nextPhotos = [...draft.tempPhotos, ...added];
+      setDraft((prev) => ({ ...prev, tempPhotos: nextPhotos }));
+      if (draft.tempPhotos.length === 0 && added[0]?.objectUrl) {
+        try {
+          const sampledHex = await sampleDominantColorFromPhotoUrl(added[0].objectUrl);
+          if (sampledHex) {
+            setDraft((prev) => ({ ...prev, mainColorHex: sampledHex }));
+          }
+        } catch {
+          // Non-critical color sampling fallback
+        }
+      }
     }
   };
 
-  const handleRemoveTempPhoto = (photoId: string) => {
+  const handleRemoveDraftPhoto = (photoId: string) => {
     const target = draft.tempPhotos.find((p) => p.id === photoId);
     if (target) {
       revokeGarmentPhotoUrls([{ tempPhotos: [target] }]);
@@ -369,1530 +434,1346 @@ export const CreationStudioView: React.FC = () => {
     }));
   };
 
-  const handleAnalyzePhotos = async () => {
-    setAiAnalyzeNotice(null);
-    if (!profile.aiProcessingConsent) {
-      setAiAnalyzeNotice(
-        isEn
-          ? 'Please confirm explicit AI photo processing consent before sending temporary photos to Google Gemini.'
-          : 'Por favor, confirme o consentimento explícito de processamento por IA antes de enviar fotografias temporárias ao Google Gemini.',
-      );
-      return;
-    }
+  const handleAnalyzePhotosWithGemini = async () => {
+    setAiAnalyzeError(null);
     if (!firebaseUser) {
-      setAiAnalyzeNotice(
+      setAiAnalyzeError(
         isEn
-          ? 'Live Google Gemini vision analysis requires Firebase Google sign-in. In Demo mode, fill in or edit garment metadata manually.'
-          : 'A análise visual em direto com Google Gemini requer início de sessão com Google (Firebase). Em modo Demonstração, preencha ou edite os campos manualmente.',
+          ? 'Sign in with Google to run live Google Gemini photo analysis.'
+          : 'Inicie sessão com Google para analisar fotografias com o Google Gemini em direto.',
       );
       return;
     }
-    const analyzable = draft.tempPhotos.filter((p) => Boolean(p.transientDataUrl));
-    if (analyzable.length === 0) {
-      setAiAnalyzeNotice(
+    if (!profile.aiProcessingConsent) {
+      setAiAnalyzeError(
         isEn
-          ? 'Upload at least one local photograph (JPEG, PNG, or WEBP) before running AI analysis.'
-          : 'Carregue pelo menos uma fotografia local (JPEG, PNG ou WEBP) antes de executar a análise por IA.',
+          ? 'Please enable explicit AI photo processing consent below before sending temporary photos to Google Gemini.'
+          : 'Por favor ative o consentimento explícito de processamento IA abaixo antes de enviar fotografias temporárias ao Google Gemini.',
+      );
+      return;
+    }
+    const sendablePhotos = draft.tempPhotos
+      .filter((p) => Boolean(p.transientDataUrl))
+      .map((p) => ({ dataUrl: p.transientDataUrl!, angle: p.angle }));
+    if (sendablePhotos.length === 0) {
+      setAiAnalyzeError(
+        isEn
+          ? 'Upload at least one temporary garment photograph first.'
+          : 'Carregue primeiro pelo menos uma fotografia temporária da peça.',
       );
       return;
     }
 
-    setAnalyzingPhoto(true);
+    setAnalyzingAi(true);
     try {
-      const result = await analyzeGarmentWithAi({
-        photos: analyzable.map((p) => ({
-          dataUrl: p.transientDataUrl!,
-          angle: p.angle,
-        })),
+      const analysis = await analyzeGarmentWithAi({
+        photos: sendablePhotos,
         notes: draft.comments,
-        aiProcessingConsent: profile.aiProcessingConsent,
+        aiProcessingConsent: true,
         language,
       });
-
-      const validCategory = SOURCE_CATEGORIES.includes(result.category as GarmentCategory)
-        ? (result.category as GarmentCategory)
-        : draft.category;
-      const validFabric = FABRIC_TYPES.includes(result.estimatedFabricType as FabricType)
-        ? (result.estimatedFabricType as FabricType)
-        : 'unknown';
-      const validThickness: FabricThickness =
-        result.estimatedThickness === 'light' ||
-        result.estimatedThickness === 'medium' ||
-        result.estimatedThickness === 'heavy'
-          ? result.estimatedThickness
-          : draft.thickness;
-      const validStretch = STRETCHES.includes(result.estimatedStretch as StretchLevel)
-        ? (result.estimatedStretch as StretchLevel)
-        : draft.stretch;
-
       setDraft((prev) => ({
         ...prev,
-        name: prev.name.trim() || result.suggestedName || prev.name,
-        category: validCategory,
-        mainColor: result.mainColor || prev.mainColor,
-        mainColorHex: /^#[0-9A-Fa-f]{6}$/.test(result.mainColorHex)
-          ? result.mainColorHex
-          : prev.mainColorHex,
-        fabricType: validFabric,
-        composition:
-          prev.compositionConfirmed && prev.composition
-            ? prev.composition
-            : result.suggestedComposition || (isEn ? 'Unknown' : 'Desconhecida'),
-        thickness: validThickness,
-        stretch: validStretch,
-        texture: result.textureDescription || prev.texture,
-        provenance: 'ai_estimated',
+        name: prev.name || analysis.suggestedName || prev.name,
+        category: SOURCE_CATEGORIES.includes(analysis.category as GarmentCategory)
+          ? (analysis.category as GarmentCategory)
+          : prev.category,
+        mainColor: analysis.mainColor || prev.mainColor,
+        mainColorHex:
+          analysis.mainColorHex && /^#[0-9a-fA-F]{6}$/.test(analysis.mainColorHex)
+            ? analysis.mainColorHex
+            : prev.mainColorHex,
+        fabricType: FABRIC_TYPES.includes(analysis.estimatedFabricType as FabricType)
+          ? (analysis.estimatedFabricType as FabricType)
+          : prev.fabricType,
+        thickness: (['light', 'medium', 'heavy'] as FabricThickness[]).includes(
+          analysis.estimatedThickness as FabricThickness,
+        )
+          ? (analysis.estimatedThickness as FabricThickness)
+          : prev.thickness,
+        stretch: (['none', 'low', 'medium', 'high'] as StretchLevel[]).includes(
+          analysis.estimatedStretch as StretchLevel,
+        )
+          ? (analysis.estimatedStretch as StretchLevel)
+          : prev.stretch,
+        texture: analysis.textureDescription || prev.texture,
         aiAnalysis: {
-          silhouette: result.silhouette,
-          visibleConstruction: result.visibleConstruction ?? [],
-          detectedFastenings: result.detectedFastenings ?? [],
-          reusableSections: result.reusableSections ?? [],
-          missingMeasurements: result.missingMeasurements ?? [],
-          confidenceNote: result.confidenceNote,
+          silhouette: analysis.silhouette,
+          fabricAppearance: analysis.fabricAppearance,
+          patternsAndPrints: analysis.patternsAndPrints,
+          drapeClues: analysis.drapeClues,
+          visibleConstruction: analysis.visibleConstruction ?? [],
+          detectedFastenings: analysis.detectedFastenings ?? [],
+          reusableSections: analysis.reusableSections ?? [],
+          detailsWorthPreserving: analysis.detailsWorthPreserving ?? [],
+          missingMeasurements: analysis.missingMeasurements ?? [],
+          confidenceNote: analysis.confidenceNote,
           analyzedAt: new Date().toISOString(),
         },
       }));
-      recordLocalCreditUsage(1, isEn ? 'Temporary photo AI analysis' : 'Análise IA de fotografia temporária');
-      setAiAnalyzeNotice(
-        isEn
-          ? 'AI visual observations applied (marked as AI-estimated). Physical measurements must still be entered in centimeters.'
-          : 'Observações visuais de IA aplicadas (marcadas como estimadas por IA). As medições físicas continuam a ter de ser introduzidas em centímetros.',
-      );
     } catch (err) {
-      setAiAnalyzeNotice(err instanceof Error ? err.message : 'AI analysis failed.');
+      setAiAnalyzeError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Gemini photo analysis failed.'
+            : 'Falha na análise de fotografias com Google Gemini.',
+      );
     } finally {
-      setAnalyzingPhoto(false);
+      setAnalyzingAi(false);
     }
   };
 
-  const handleSaveSourceGarment = (e: React.FormEvent) => {
+  const handleSaveGarmentToSession = (e: React.FormEvent) => {
     e.preventDefault();
-    const garmentId = draft.id || `src_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const lengthCm = parseOptionalNumber(draft.lengthCm);
-    const widthCm = parseOptionalNumber(draft.widthCm);
-    const waistCm = parseOptionalNumber(draft.waistCm);
-    const chestCm = parseOptionalNumber(draft.chestCm);
-    const hasPhysicalDims = Boolean(lengthCm && widthCm);
-    const provenance: SessionSourceGarment['provenance'] = hasPhysicalDims
-      ? 'physically_measured'
-      : draft.provenance === 'ai_estimated'
-        ? 'ai_estimated'
-        : 'user_confirmed';
+    const resolvedName =
+      draft.name.trim() || `${t.categories[draft.category]} ${draft.mainColor}`.trim();
+    const parsedL = Number(draft.lengthCm) > 0 ? Number(draft.lengthCm) : undefined;
+    const parsedW = Number(draft.widthCm) > 0 ? Number(draft.widthCm) : undefined;
+    const parsedWaist = Number(draft.waistCm) > 0 ? Number(draft.waistCm) : undefined;
+    const parsedChest = Number(draft.chestCm) > 0 ? Number(draft.chestCm) : undefined;
 
-    const garmentName =
-      draft.name.trim() || `${t.categories[draft.category]} (${draft.mainColor || '#'})`;
-
-    const panels = decomposeGarmentPanels({
-      garmentId,
-      garmentName,
+    const { panels, range } = decomposeGarmentWithRange({
+      garmentId: draft.id,
+      garmentName: resolvedName,
       category: draft.category,
       commercialSize: draft.commercialSize,
+      sizingProfile: draft.sizingProfile,
+      brand: draft.brand.trim() || undefined,
       fabricType: draft.fabricType,
-      mainColor: draft.mainColor || (isEn ? 'Neutral' : 'Neutro'),
-      mainColorHex: draft.mainColorHex || '#243B5A',
+      mainColor: draft.mainColor.trim() || (isEn ? 'Neutral' : 'Neutro'),
+      mainColorHex: draft.mainColorHex,
       stretch: draft.stretch,
       condition: draft.condition,
-      lengthCm,
-      widthCm,
-      provenance,
+      lengthCm: parsedL,
+      widthCm: parsedW,
+      hasAiAnalysis: Boolean(draft.aiAnalysis),
       language,
     });
-    const summary = summarizeGarmentRecovery(panels);
 
-    const nextGarment: SessionSourceGarment = {
-      id: garmentId,
-      name: garmentName,
+    const existing = editingGarmentId
+      ? session.sourceGarments.find((g) => g.id === editingGarmentId)
+      : undefined;
+    const finalPanels =
+      existing && existing.recoveredPanels.some((p) => p.provenance === 'physically_measured')
+        ? existing.recoveredPanels
+        : panels;
+
+    const summary = summarizeGarmentRecovery(finalPanels);
+    const hasFlatDims = Boolean(parsedL && parsedW);
+    const measurementProvenance = hasFlatDims
+      ? 'user_reported_garment'
+      : draft.aiAnalysis
+        ? 'ai_estimated'
+        : 'standard_size_estimate';
+
+    const garment: SessionSourceGarment = {
+      id: draft.id,
+      name: resolvedName,
       category: draft.category,
+      brand: draft.brand.trim() || undefined,
       commercialSize: draft.commercialSize,
-      mainColor: draft.mainColor || (isEn ? 'Neutral' : 'Neutro'),
-      mainColorHex: draft.mainColorHex || '#243B5A',
+      sizingProfile: draft.sizingProfile,
+      mainColor: draft.mainColor.trim() || (isEn ? 'Neutral' : 'Neutro'),
+      mainColorHex: draft.mainColorHex,
       secondaryColors: [],
       condition: draft.condition,
-      visibleDamage: draft.visibleDamage.trim() || (isEn ? 'None reported' : 'Sem danos reportados'),
-      stains: draft.stains.trim() || (isEn ? 'None' : 'Nenhuma'),
-      existingModifications: draft.existingModifications.trim() || (isEn ? 'None' : 'Nenhuma'),
+      visibleDamage: draft.visibleDamage.trim(),
+      stains: '',
+      existingModifications: '',
       comments: draft.comments.trim(),
       fabricType: draft.fabricType,
       composition:
-        draft.composition.trim() || (isEn ? 'Unknown' : 'Desconhecida'),
+        draft.compositionConfirmed && draft.composition.trim()
+          ? draft.composition.trim()
+          : isEn
+            ? 'Unknown'
+            : 'Desconhecida',
       compositionConfirmed: draft.compositionConfirmed,
       thickness: draft.thickness,
-      weightGsm: parseOptionalNumber(draft.weightGsm),
       texture: draft.texture.trim(),
       stretch: draft.stretch,
       tempPhotos: draft.tempPhotos,
       measurements: {
-        lengthCm,
-        widthCm,
-        waistCm,
-        chestCm,
-        provenance,
+        lengthCm: parsedL,
+        widthCm: parsedW,
+        waistCm: parsedWaist,
+        chestCm: parsedChest,
+        provenance: measurementProvenance,
       },
       aiAnalysis: draft.aiAnalysis,
-      recoveredPanels: panels,
+      recoveredPanels: finalPanels,
+      recoveryRange: {
+        grossAreaCm2: range.grossAreaCm2,
+        expectedUsableCm2: range.expectedUsableCm2,
+        usableMinCm2: range.usableMinCm2,
+        usableMaxCm2: range.usableMaxCm2,
+        damagedAreaCm2: range.damagedAreaCm2,
+        seamAndCuttingLossCm2: range.seamAndCuttingLossCm2,
+        confidence: range.confidence,
+        confidenceReasonPt: range.confidenceReasonPt,
+        confidenceReasonEn: range.confidenceReasonEn,
+        profileId: range.profileId,
+        profileVersion: range.profileVersion,
+        euNumericRef: range.euNumericRef,
+        summaryPt: range.summaryPt,
+        summaryEn: range.summaryEn,
+      },
       ...summary,
       disassemblyConfirmed: false,
-      provenance,
+      provenance: measurementProvenance,
     };
 
-    upsertSessionSourceGarment(nextGarment);
-    setShowAddForm(false);
-    setDraft(createEmptyDraft(language));
+    upsertSessionSourceGarment(garment);
+    setEditingGarmentId(null);
+    setDraft(emptyDraft(language));
+    setShowExactMeasurementsDrawer(false);
+    setPhotoError(null);
+    setAiAnalyzeError(null);
+  };
+
+  const handleEditExistingGarment = (g: SessionSourceGarment) => {
+    setEditingGarmentId(g.id);
+    setDraft({
+      id: g.id,
+      name: g.name,
+      category: g.category,
+      brand: g.brand ?? '',
+      commercialSize: g.commercialSize,
+      sizingProfile: g.sizingProfile ?? 'womenswear',
+      mainColor: g.mainColor,
+      mainColorHex: g.mainColorHex,
+      condition: g.condition,
+      visibleDamage: g.visibleDamage,
+      fabricType: g.fabricType,
+      composition: g.composition,
+      compositionConfirmed: g.compositionConfirmed,
+      thickness: g.thickness,
+      stretch: g.stretch,
+      texture: g.texture,
+      comments: g.comments,
+      lengthCm: g.measurements.lengthCm ? String(g.measurements.lengthCm) : '',
+      widthCm: g.measurements.widthCm ? String(g.measurements.widthCm) : '',
+      waistCm: g.measurements.waistCm ? String(g.measurements.waistCm) : '',
+      chestCm: g.measurements.chestCm ? String(g.measurements.chestCm) : '',
+      tempPhotos: g.tempPhotos,
+      aiAnalysis: g.aiAnalysis,
+    });
+    setShowExactMeasurementsDrawer(Boolean(g.measurements.lengthCm || g.measurements.widthCm));
   };
 
   // ==================== STEP 2 HANDLERS ====================
-  const handleUpdateGarmentFlatMeasurements = (
-    g: SessionSourceGarment,
-    field: 'lengthCm' | 'widthCm' | 'waistCm' | 'chestCm',
-    rawVal: string,
-  ) => {
-    const num = parseOptionalNumber(rawVal);
-    const nextMeas = {
-      ...g.measurements,
-      [field]: num,
-      provenance:
-        (field === 'lengthCm' ? num : g.measurements.lengthCm) &&
-        (field === 'widthCm' ? num : g.measurements.widthCm)
-          ? ('physically_measured' as const)
-          : g.measurements.provenance,
-    };
-    const nextPanels = decomposeGarmentPanels({
-      garmentId: g.id,
-      garmentName: g.name,
-      category: g.category,
-      commercialSize: g.commercialSize,
-      fabricType: g.fabricType,
-      mainColor: g.mainColor,
-      mainColorHex: g.mainColorHex,
-      stretch: g.stretch,
-      condition: g.condition,
-      lengthCm: nextMeas.lengthCm,
-      widthCm: nextMeas.widthCm,
-      provenance: nextMeas.provenance,
-      language,
-    });
-    const summary = summarizeGarmentRecovery(nextPanels);
-    upsertSessionSourceGarment({
-      ...g,
-      measurements: nextMeas,
-      recoveredPanels: nextPanels,
-      provenance: nextMeas.provenance,
-      ...summary,
-    });
-  };
-
-  const handleSavePanelEdit = () => {
-    if (!editingPanel) return;
-    const lengthCm = Math.max(5, Number(editingPanel.lengthCm) || 10);
-    const widthCm = Math.max(5, Number(editingPanel.widthCm) || 10);
-    const damagePercent = Math.min(95, Math.max(0, Number(editingPanel.damagePercent) || 0));
-    updateSessionGarmentPanel(editingPanel.garmentId, editingPanel.panelId, {
-      lengthCm,
-      widthCm,
-      damagePercent,
-      provenance: 'physically_measured',
-      confirmedDisassembled: true,
-    });
-    setEditingPanel(null);
-  };
-
-  // ==================== STEP 3 HANDLERS ====================
   const handleSelectTargetCategory = (cat: TargetGarmentCategory) => {
-    const nextCuts = getCutsForCategory(cat);
-    const keepAiRecommend = session.brief.targetCutId === AI_RECOMMEND_CUT_ID;
-    const nextCutId = keepAiRecommend
-      ? AI_RECOMMEND_CUT_ID
-      : nextCuts[0]?.id ?? AI_RECOMMEND_CUT_ID;
+    const cuts = getCutsForCategory(cat);
+    const nextCutId = cuts[0]?.id ?? AI_RECOMMEND_CUT_ID;
+    const nextCutLabel = getCutLabel(cat, nextCutId, language);
     updateSessionBrief({
       targetCategory: cat,
       targetCutId: nextCutId,
-      targetCutLabel: getCutLabel(cat, nextCutId, language),
-    });
-  };
-
-  const handleSelectCut = (cutId: string) => {
-    updateSessionBrief({
-      targetCutId: cutId,
-      targetCutLabel: getCutLabel(session.brief.targetCategory, cutId, language),
+      targetCutLabel: nextCutLabel,
     });
   };
 
   const handleToggleStyle = (style: FashionStyle) => {
-    const exists = session.brief.styles.includes(style);
-    const nextStyles = exists
-      ? session.brief.styles.length > 1
-        ? session.brief.styles.filter((s) => s !== style)
-        : session.brief.styles
-      : [...session.brief.styles, style];
-    updateSessionBrief({ styles: nextStyles });
+    const current = session.brief.styles;
+    const exists = current.includes(style);
+    const next = exists
+      ? current.length > 1
+        ? current.filter((s) => s !== style)
+        : current
+      : [...current, style].slice(0, 4);
+    updateSessionBrief({ styles: next });
   };
 
-  const handleGenerateLocalEngine = async () => {
+  // ==================== STEP 3 HANDLERS ====================
+  const renderLocalPhotosForConcepts = async (concepts: FashionConcept[]) => {
+    return Promise.all(
+      concepts.map(async (concept, idx) => {
+        try {
+          const rendered = await renderRealisticProposalPhoto({
+            concept,
+            garments: session.sourceGarments,
+            proposalIndex: idx,
+          });
+          return {
+            ...concept,
+            previewImageUrl: rendered.dataUrl,
+            visualKind: 'local_realistic' as const,
+            visualSourceNote: isEn
+              ? rendered.usedRealPhotosCount > 0
+                ? `Offline realistic composite crafted from ${rendered.usedRealPhotosCount} uploaded garment photograph(s).`
+                : 'Offline realistic textile composite rendered from your fabric specifications.'
+              : rendered.usedRealPhotosCount > 0
+                ? `Composição realista offline construída a partir de ${rendered.usedRealPhotosCount} fotografia(s) carregada(s).`
+                : 'Composição têxtil realista offline gerada a partir das especificações dos seus tecidos.',
+          };
+        } catch {
+          return concept;
+        }
+      }),
+    );
+  };
+
+  const handleGenerateLiveGemini = async () => {
     setGenerationError(null);
+    setAiVisualNote(null);
     if (session.sourceGarments.length === 0) {
       setGenerationError(
         isEn
-          ? 'Add at least one source garment (or load the 4 demo garments in Step 1) first.'
-          : 'Adicione pelo menos uma peça de origem (ou carregue as 4 peças de exemplo no Passo 1) primeiro.',
+          ? 'Add at least one source garment in Step 1 first.'
+          : 'Adicione primeiro pelo menos uma peça de origem no Passo 1.',
+      );
+      return;
+    }
+    if (!firebaseUser) {
+      setGenerationError(
+        isEn
+          ? 'Live Google Gemini AI requires signing in with Google. You can also use the Offline Creative Engine below without signing in.'
+          : 'O Google Gemini (IA em Direto) requer início de sessão com Google. Também pode usar o Motor Criativo Offline abaixo sem iniciar sessão.',
       );
       return;
     }
 
-    setGenerating(true);
+    setGeneratingLiveAi(true);
     try {
-      const nextSeed = localVariationSeed;
-      const localProposals = generateLocalCreativeProposals({
+      const liveConcepts = await generateDesignProposalsWithAi({
         garments: session.sourceGarments,
         brief: session.brief,
         bodyMeasurements: session.bodyMeasurements,
         finalGarmentMeasurements: session.finalGarmentMeasurements,
         language,
-        variationIndex: nextSeed,
       });
-
-      // Render photorealistic studio garment photographs for ALL 3 proposals 100% offline in the browser,
-      // directly draping the user's uploaded garment photos (or woven textile textures) onto real studio folds.
-      const renderedProposals = await Promise.all(
-        localProposals.map(async (proposal, idx): Promise<FashionConcept> => {
-          try {
-            const visual = await renderRealisticProposalPhoto({
-              concept: proposal,
-              proposalIndex: idx,
-              garments: session.sourceGarments,
-              variationSeed: nextSeed,
-            });
-            const note =
-              visual.usedRealPhotosCount > 0
-                ? isEn
-                  ? `Realistic studio composite using ${visual.usedRealPhotosCount} of your uploaded garment photo(s) mapped onto real studio drapery (100% offline).`
-                  : `Fotomontagem realista de estúdio com ${visual.usedRealPhotosCount} foto(s) real(is) das peças que carregou aplicadas em drapeado real (100% offline).`
-                : isEn
-                  ? 'Realistic studio composite using woven textile textures matched to your source garments (upload garment photos in Step 1 to drape your real prints & fabrics).'
-                  : 'Fotomontagem realista de estúdio com texturas têxteis fiéis às suas peças (carregue fotos das roupas no Passo 1 para aplicar os seus padrões e tecidos reais).';
-
-            return {
-              ...proposal,
-              previewImageUrl: visual.dataUrl,
-              visualKind: 'local_realistic',
-              visualSourceNote: note,
-            };
-          } catch {
-            return proposal;
-          }
-        }),
+      const enriched = await renderLocalPhotosForConcepts(liveConcepts);
+      setSessionProposals(enriched, 'live_ai');
+      recordLocalCreditUsage(
+        1,
+        isEn ? '3 Live Gemini AI concepts' : '3 propostas Google Gemini (IA em direto)',
       );
-
-      setLocalVariationSeed((prev) => prev + 1);
-      setSessionProposals(renderedProposals, 'local_engine');
-      setActivePreviewTab('front');
-      setCustomTitle(renderedProposals[0]?.name ?? '');
-      setRefineNotice(null);
+      setPreviewTab('realistic');
+    } catch (err) {
+      setGenerationError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Google Gemini generation failed.'
+            : 'A geração com Google Gemini falhou.',
+      );
     } finally {
-      setGenerating(false);
+      setGeneratingLiveAi(false);
     }
   };
 
-  // ==================== STEP 4 HANDLERS ====================
-  const handleRefine = async () => {
-    if (!selectedProposal || !refineText.trim()) return;
-    setRefineNotice(null);
-    const instruction = refineText.trim();
-    setRefining(true);
+  const handleGenerateOfflineProposals = async (nextSeedOffset = 0) => {
+    setGenerationError(null);
+    setAiVisualNote(null);
+    if (session.sourceGarments.length === 0) {
+      setGenerationError(
+        isEn
+          ? 'Add at least one source garment in Step 1 first.'
+          : 'Adicione primeiro pelo menos uma peça de origem no Passo 1.',
+      );
+      return;
+    }
+
+    setGeneratingOffline(true);
     try {
-      const { updated, changesSummary } = refineProposalLocally({
-        concept: selectedProposal,
-        instruction,
+      const seed = variationCounter + nextSeedOffset + 1;
+      setVariationCounter(seed);
+      const localConcepts = generateLocalCreativeProposals({
         garments: session.sourceGarments,
+        brief: session.brief,
+        bodyMeasurements: session.bodyMeasurements,
+        finalGarmentMeasurements: session.finalGarmentMeasurements,
+        language,
+        variationIndex: seed,
+      });
+      const withPhotos = await renderLocalPhotosForConcepts(localConcepts);
+      setSessionProposals(withPhotos, 'local_engine');
+      setPreviewTab('realistic');
+    } catch (err) {
+      setGenerationError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Offline creative engine failed.'
+            : 'O motor criativo offline falhou.',
+      );
+    } finally {
+      setGeneratingOffline(false);
+    }
+  };
+
+  const handleGenerateAiVisualForSelected = async () => {
+    if (!selectedProposal) return;
+    setAiVisualNote(null);
+    if (!firebaseUser) {
+      setAiVisualNote(
+        isEn
+          ? 'Sign in with Google to generate live Gemini visuals.'
+          : 'Inicie sessão com Google para gerar visuais com Google Gemini.',
+      );
+      return;
+    }
+    const refPhotos = profile.aiProcessingConsent
+      ? session.sourceGarments
+          .flatMap((g) =>
+            g.tempPhotos
+              .filter((p) => Boolean(p.transientDataUrl))
+              .slice(0, 1)
+              .map((p) => ({
+                dataUrl: p.transientDataUrl!,
+                angle: p.angle,
+                label: `${g.name} (${g.fabricType}, ${g.mainColor})`,
+              })),
+          )
+          .slice(0, 4)
+      : [];
+
+    setGeneratingAiVisual(true);
+    try {
+      const res = await generateProposalVisualWithAi({
+        concept: selectedProposal,
+        referencePhotos: refPhotos,
+        view: visualView,
+        aiProcessingConsent: profile.aiProcessingConsent,
         language,
       });
-
-      const proposalIndex = Math.max(
-        0,
-        session.proposals.findIndex((p) => p.id === selectedProposal.id),
-      );
-      let finalUpdated: FashionConcept = updated;
-      try {
-        const visual = await renderRealisticProposalPhoto({
-          concept: updated,
-          proposalIndex,
-          garments: session.sourceGarments,
-          variationSeed: Math.max(0, localVariationSeed - 1),
+      if (res.available && res.dataUrl) {
+        updateSessionProposal({
+          ...selectedProposal,
+          previewImageUrl: res.dataUrl,
+          visualKind: 'ai_generated',
+          visualSourceNote: isEn
+            ? `Generated live with Google Gemini (${visualView} view${res.usedReferencePhotos ? `, referencing ${res.usedReferencePhotos} source photo(s)` : ''}).`
+            : `Gerado em direto com Google Gemini (vista ${visualView}${res.usedReferencePhotos ? `, com referência a ${res.usedReferencePhotos} foto(s) de origem` : ''}).`,
         });
-        finalUpdated = {
-          ...updated,
-          previewImageUrl: visual.dataUrl,
-          visualKind: 'local_realistic',
-        };
-      } catch {
-        // Keep existing preview if canvas rendering fails
+        setPreviewTab('realistic');
+        setAiVisualNote(
+          isEn ? 'Live Gemini visual generated.' : 'Visual IA Google Gemini gerado com sucesso.',
+        );
+      } else {
+        setAiVisualNote(
+          res.reason ||
+            (isEn
+              ? 'Live Gemini image model is not configured on this server.'
+              : 'O modelo de imagem Gemini não está configurado neste servidor.'),
+        );
       }
+    } finally {
+      setGeneratingAiVisual(false);
+    }
+  };
 
-      updateSessionProposal(finalUpdated);
-      setActivePreviewTab('front');
-      setRefineText('');
-      setRefineNotice(changesSummary);
+  const handleRefineSelected = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProposal || !refinementInput.trim()) return;
+    setRefining(true);
+    setRefinementMessage(null);
+    const instruction = refinementInput.trim();
+
+    try {
+      if (session.generationMode === 'live_ai' && firebaseUser) {
+        const refined = await refineProposalWithAi({
+          concept: selectedProposal,
+          instruction,
+          garments: session.sourceGarments,
+          language,
+        });
+        updateSessionProposal(refined);
+        setRefinementMessage(
+          isEn
+            ? 'Live Google Gemini updated the proposal and 2D cutting feasibility was recalculated.'
+            : 'O Google Gemini atualizou a proposta e a viabilidade de corte 2D foi recalculada.',
+        );
+      } else {
+        const { updated, changesSummary } = refineProposalLocally({
+          concept: selectedProposal,
+          instruction,
+          garments: session.sourceGarments,
+          language,
+        });
+        const idx = Math.max(
+          0,
+          session.proposals.findIndex((p) => p.id === selectedProposal.id),
+        );
+        const reRendered = await renderRealisticProposalPhoto({
+          concept: updated,
+          garments: session.sourceGarments,
+          proposalIndex: idx,
+        });
+        updateSessionProposal({
+          ...updated,
+          previewImageUrl: reRendered.dataUrl,
+          visualKind: 'local_realistic',
+        });
+        setRefinementMessage(changesSummary);
+      }
+      setRefinementInput('');
+    } catch (err) {
+      setRefinementMessage(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Refinement failed.'
+            : 'Falha ao refinar a proposta.',
+      );
     } finally {
       setRefining(false);
     }
   };
 
-  const handleDownloadPreview = () => {
-    if (!selectedProposal?.previewImageUrl) return;
-    const link = document.createElement('a');
-    link.href = selectedProposal.previewImageUrl;
-    const safeName = (customTitle || selectedProposal.name || 'atelier-reverie')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
-    link.download = `${safeName || 'proposta'}.jpg`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  const handleAcceptAndSave = async () => {
+  const handleAcceptProposal = async () => {
     if (!selectedProposal) return;
-    setSavingCreation(true);
+    setAccepting(true);
     try {
       const saved = await acceptAndSaveSessionProposal({
         proposalId: selectedProposal.id,
-        saveGeneratedVisualWithConsent: saveVisualConsent,
+        saveGeneratedVisualWithConsent: saveVisualWithConsent,
         customTitle: customTitle.trim() || selectedProposal.name,
       });
       if (saved) {
-        setActiveSection('creations');
+        openProjectWorkspace(saved.id, 'design');
       }
     } finally {
-      setSavingCreation(false);
+      setAccepting(false);
     }
+  };
+
+  const confidenceStyle = (conf: 'low' | 'medium' | 'higher') => {
+    if (conf === 'higher') return 'border-[#1B6B4A]/35 bg-[#1B6B4A]/10 text-[#1B6B4A]';
+    if (conf === 'medium') return 'border-[#8C7355]/40 bg-[#F2EDE6] text-[#8C7355]';
+    return 'border-[#A15C07]/40 bg-[#FEF6EC] text-[#A15C07]';
+  };
+
+  const confidenceLabel = (conf: 'low' | 'medium' | 'higher') => {
+    if (conf === 'higher') return isEn ? 'Higher confidence' : 'Confiança mais elevada';
+    if (conf === 'medium') return isEn ? 'Medium confidence' : 'Confiança média';
+    return isEn ? 'Lower confidence' : 'Confiança reduzida';
   };
 
   return (
     <div className="space-y-8">
-      {/* Header + Discard */}
-      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 pb-6 border-b border-[#E5DFD5]">
+      {/* Header & Session Actions */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E5DFD5] pb-6">
         <div className="space-y-1.5">
-          <p className="text-xs text-[#8C7355] font-mono">
-            {isEn ? 'TEMPORARY CREATION SESSION' : 'SESSÃO TEMPORÁRIA DE CRIAÇÃO'} ·{' '}
-            {session.sourceGarments.length}{' '}
-            {isEn ? 'source pieces' : 'peças de origem'}
-          </p>
           <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
             {t.create.title}
           </h1>
-          <p className="text-sm text-[#5C564F] max-w-3xl">{t.create.subtitle}</p>
+          <p className="text-sm text-[#5C564F] max-w-2xl">{t.create.subtitle}</p>
+          <p className="text-xs text-[#1B6B4A] flex items-center gap-1.5 pt-1">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>{t.create.privacyBanner}</span>
+          </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {confirmDiscard ? (
-            <div className="flex items-center gap-2 bg-[#F2EDE6] border border-[#E5DFD5] px-3 py-2 text-xs">
-              <span className="text-[#141413]">
-                {isEn ? 'Clear temporary session & photos?' : 'Limpar sessão e fotos temporárias?'}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  discardCreationSession();
-                  setConfirmDiscard(false);
-                  setShowAddForm(false);
-                }}
-                className="px-2.5 py-1 bg-[#8C2F2B] text-white font-medium cursor-pointer"
-              >
-                {t.common.confirm}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDiscard(false)}
-                className="px-2.5 py-1 border border-[#E5DFD5] bg-white text-[#141413] cursor-pointer"
-              >
-                {t.common.cancel}
-              </button>
-            </div>
-          ) : (
+        <div className="flex flex-wrap gap-2 shrink-0">
+          {session.sourceGarments.length === 0 && (
             <button
               type="button"
-              onClick={() =>
-                session.hasUnsavedChanges ? setConfirmDiscard(true) : discardCreationSession()
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#E5DFD5] bg-white text-xs text-[#5C564F] hover:text-[#141413] hover:bg-[#FAF8F5] cursor-pointer"
+              onClick={loadDemoSessionGarments}
+              className="px-4 py-2.5 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] transition-colors cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>{t.create.discardSession}</span>
+              {t.create.loadDemoPack}
+            </button>
+          )}
+          {session.hasUnsavedChanges && (
+            <button
+              type="button"
+              onClick={discardCreationSession}
+              className="px-4 py-2.5 border border-[#E5DFD5] bg-white text-[#5C564F] text-xs hover:text-[#A82424] hover:border-[#A82424] transition-colors cursor-pointer"
+            >
+              {t.create.discardSession}
             </button>
           )}
         </div>
       </div>
 
-      {/* Persistent Photo Privacy Banner */}
-      <div className="bg-white border border-[#E5DFD5] p-4 flex items-start gap-3">
-        <Lock className="w-4 h-4 text-[#1B6B4A] shrink-0 mt-0.5" />
-        <p className="text-xs text-[#5C564F] leading-relaxed">{t.create.privacyBanner}</p>
-      </div>
-
-      {/* 4-Step Interactive Stepper */}
-      <nav aria-label="Creation steps" className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+      {/* 3-Step Guided Stepper */}
+      <nav aria-label="Creation steps" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {steps.map((s) => {
           const active = session.step === s.id;
+          const locked = s.id !== 'sources' && session.sourceGarments.length === 0;
           return (
             <button
               key={s.id}
               type="button"
+              disabled={locked}
               onClick={() => setSessionStep(s.id)}
-              className={`px-4 py-3 text-left text-xs border transition-colors cursor-pointer ${
+              className={`flex items-center gap-3 px-4 py-3.5 border text-left transition-colors ${
                 active
-                  ? 'bg-[#141413] text-[#FAF8F5] border-[#141413] font-medium'
-                  : 'bg-white text-[#5C564F] border-[#E5DFD5] hover:text-[#141413] hover:bg-[#FAF8F5]'
+                  ? 'border-[#141413] bg-[#141413] text-[#FAF8F5]'
+                  : locked
+                    ? 'border-[#E5DFD5] bg-[#F2EDE6]/60 text-[#A8A095] cursor-not-allowed'
+                    : 'border-[#E5DFD5] bg-white text-[#141413] hover:border-[#8C7355] cursor-pointer'
               }`}
             >
-              {s.label}
+              <span
+                className={`w-6 h-6 flex items-center justify-center text-xs font-mono border shrink-0 ${
+                  active
+                    ? 'border-[#C7B8A1] bg-[#C7B8A1] text-[#141413] font-semibold'
+                    : 'border-[#E5DFD5] text-[#5C564F]'
+                }`}
+              >
+                {s.num}
+              </span>
+              <span className="text-xs font-medium leading-snug">{s.label}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* ==================== STEP 1: SOURCE GARMENTS & TEMP PHOTOS ==================== */}
+      {/* ==================== STEP 1: SOURCE GARMENTS ==================== */}
       {session.step === 'sources' && (
-        <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-editorial text-2xl text-[#141413] font-normal">
-                {t.create.stepSources}
-              </h2>
-              <p className="text-xs text-[#5C564F] mt-0.5">
-                {isEn
-                  ? 'Add one or more old garments or fabric remnants for this creation session only.'
-                  : 'Adicione uma ou mais peças de roupa antiga ou retalhos apenas para esta sessão de criação.'}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={loadDemoSessionGarments}
-                className="px-4 py-2.5 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] cursor-pointer"
-              >
-                {t.create.loadDemoPack}
-              </button>
-              <button
-                type="button"
-                onClick={handleOpenNewForm}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t.create.addSourceGarment}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Add / Edit Source Garment Form */}
-          {showAddForm && (
-            <form
-              onSubmit={handleSaveSourceGarment}
-              className="bg-white border border-[#141413] p-6 space-y-6"
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-[#E5DFD5]">
-                <h3 className="font-editorial text-xl text-[#141413]">
-                  {draft.id
+        <div className="grid lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Garment Form */}
+          <form
+            onSubmit={handleSaveGarmentToSession}
+            className="lg:col-span-7 bg-white border border-[#E5DFD5] p-6 space-y-6"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[#E5DFD5] pb-4">
+              <div>
+                <h2 className="font-editorial text-2xl text-[#141413] font-normal">
+                  {editingGarmentId
                     ? isEn
-                      ? 'Edit Temporary Source Garment'
-                      : 'Editar Peça de Origem Temporária'
+                      ? 'Edit Source Garment'
+                      : 'Editar Peça de Origem'
                     : t.create.addSourceGarment}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowAddForm(false)}
-                  className="text-xs text-[#5C564F] hover:text-[#141413] cursor-pointer"
-                >
-                  {t.common.close}
-                </button>
-              </div>
-
-              {/* Multi-angle Temporary Photo Upload */}
-              <div className="space-y-3 bg-[#FAF8F5] border border-[#E5DFD5] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-medium text-[#141413]">
-                      {isEn
-                        ? 'Temporary Session Photographs (Memory-Only, max 6)'
-                        : 'Fotografias Temporárias da Sessão (Apenas Memória, máx. 6)'}
-                    </p>
-                    <p className="text-xs text-[#5C564F]">
-                      {isEn
-                        ? 'JPEG, PNG or WEBP up to 8 MB. Revoked automatically when discarded or accepted.'
-                        : 'JPEG, PNG ou WEBP até 8 MB. Removidas automaticamente ao descartar ou guardar a criação.'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <select
-                      aria-label={isEn ? 'Photo angle' : 'Ângulo da fotografia'}
-                      value={selectedAngle}
-                      onChange={(e) => setSelectedAngle(e.target.value as PhotoAngle)}
-                      className="border border-[#E5DFD5] bg-white px-2.5 py-2 text-xs text-[#141413]"
-                    >
-                      {PHOTO_ANGLES.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {isEn ? a.labelEn : a.labelPt}
-                        </option>
-                      ))}
-                    </select>
-                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] cursor-pointer">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Upload Photos' : 'Carregar Fotos'}</span>
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        multiple
-                        onChange={(e) => void handleUploadTempPhotos(e)}
-                        className="sr-only"
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                {photoError && (
-                  <p className="text-xs text-[#8C2F2B] font-medium">{photoError}</p>
-                )}
-
-                {draft.tempPhotos.length > 0 && (
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-2">
-                    {draft.tempPhotos.map((p) => (
-                      <div key={p.id} className="relative border border-[#E5DFD5] bg-white">
-                        <img
-                          src={p.objectUrl}
-                          alt={p.caption || p.angle}
-                          className="w-full h-20 object-cover"
-                        />
-                        <div className="px-1.5 py-1 flex items-center justify-between text-[10px] text-[#5C564F]">
-                          <span className="truncate">{p.angle}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTempPhoto(p.id)}
-                            aria-label={t.common.delete}
-                            className="text-[#8C2F2B] hover:underline cursor-pointer"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Explicit AI Photo Consent Gate */}
-                <div className="pt-3 border-t border-[#E5DFD5] space-y-2.5">
-                  <p className="text-xs font-medium text-[#141413]">{t.create.aiConsentTitle}</p>
-                  <label className="flex items-start gap-2.5 text-xs text-[#5C564F] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={profile.aiProcessingConsent}
-                      onChange={() => {
-                        if (!profile.aiProcessingConsent) {
-                          void grantAiProcessingConsent();
-                        }
-                      }}
-                      className="mt-0.5 accent-[#141413]"
-                    />
-                    <span>{t.create.aiConsentLabel}</span>
-                  </label>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      disabled={analyzingPhoto}
-                      onClick={() => void handleAnalyzePhotos()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#141413] bg-white text-xs font-medium text-[#141413] hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-[#8C7355]" />
-                      <span>
-                        {analyzingPhoto ? t.create.aiAnalyzing : t.create.aiAnalyzeBtn}
-                      </span>
-                    </button>
-                    {aiAnalyzeNotice && (
-                      <span className="text-xs text-[#5C564F]">{aiAnalyzeNotice}</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Core Garment Identification Fields */}
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-                <label className="space-y-1">
-                  <span className="text-[#5C564F]">{isEn ? 'Garment Name' : 'Nome da Peça'}</span>
-                  <input
-                    type="text"
-                    required
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                    placeholder={isEn ? 'e.g. Vintage Indigo Jeans' : 'ex.: Calças de Ganga Índigo'}
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                  />
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-[#5C564F]">{isEn ? 'Category' : 'Categoria'}</span>
-                  <select
-                    value={draft.category}
-                    onChange={(e) =>
-                      setDraft({ ...draft, category: e.target.value as GarmentCategory })
-                    }
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                  >
-                    {SOURCE_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {t.categories[c]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-[#5C564F]">
-                    {isEn ? 'Commercial Size (ref. only)' : 'Tamanho Comercial (ref.)'}
-                  </span>
-                  <select
-                    value={draft.commercialSize}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        commercialSize: e.target.value as SessionSourceGarment['commercialSize'],
-                      })
-                    }
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                  >
-                    {SIZES.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <div className="space-y-1">
-                  <span className="text-[#5C564F]">{isEn ? 'Primary Color' : 'Cor Principal'}</span>
-                  <div className="flex gap-2">
-                    <input
-                      type="color"
-                      value={draft.mainColorHex}
-                      onChange={(e) => setDraft({ ...draft, mainColorHex: e.target.value })}
-                      className="w-10 h-9 border border-[#E5DFD5] bg-white p-0.5 cursor-pointer"
-                    />
-                    <input
-                      type="text"
-                      value={draft.mainColor}
-                      onChange={(e) => setDraft({ ...draft, mainColor: e.target.value })}
-                      className="flex-1 min-w-0 border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                    />
-                  </div>
-                </div>
-
-                <label className="space-y-1">
-                  <span className="text-[#5C564F]">{isEn ? 'Fabric Type' : 'Tipo de Tecido'}</span>
-                  <select
-                    value={draft.fabricType}
-                    onChange={(e) =>
-                      setDraft({ ...draft, fabricType: e.target.value as FabricType })
-                    }
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                  >
-                    {FABRIC_TYPES.map((f) => (
-                      <option key={f} value={f}>
-                        {t.fabrics[f]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-[#5C564F]">
-                    {isEn
-                      ? 'Fiber Composition (leave Unknown if label is missing)'
-                      : 'Composição Têxtil (mantenha Desconhecida se sem etiqueta)'}
-                  </span>
-                  <input
-                    type="text"
-                    value={draft.composition}
-                    onChange={(e) => setDraft({ ...draft, composition: e.target.value })}
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                  />
-                </label>
-
-                <label className="flex items-center gap-2 pt-5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={draft.compositionConfirmed}
-                    onChange={(e) =>
-                      setDraft({ ...draft, compositionConfirmed: e.target.checked })
-                    }
-                    className="accent-[#141413]"
-                  />
-                  <span className="text-[#141413]">
-                    {isEn ? 'Confirmed on care label' : 'Confirmada na etiqueta'}
-                  </span>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-[#5C564F]">{isEn ? 'Thickness' : 'Espessura'}</span>
-                  <select
-                    value={draft.thickness}
-                    onChange={(e) =>
-                      setDraft({ ...draft, thickness: e.target.value as FabricThickness })
-                    }
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                  >
-                    <option value="light">{isEn ? 'Light' : 'Leve'}</option>
-                    <option value="medium">{isEn ? 'Medium' : 'Média'}</option>
-                    <option value="heavy">{isEn ? 'Heavy' : 'Pesada'}</option>
-                  </select>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-[#5C564F]">{isEn ? 'Stretch' : 'Elasticidade'}</span>
-                  <select
-                    value={draft.stretch}
-                    onChange={(e) =>
-                      setDraft({ ...draft, stretch: e.target.value as StretchLevel })
-                    }
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                  >
-                    {STRETCHES.map((s) => (
-                      <option key={s} value={s}>
-                        {t.stretchLevels[s]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-[#5C564F]">{isEn ? 'Condition' : 'Estado'}</span>
-                  <select
-                    value={draft.condition}
-                    onChange={(e) =>
-                      setDraft({ ...draft, condition: e.target.value as GarmentCondition })
-                    }
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                  >
-                    {CONDITIONS.map((c) => (
-                      <option key={c} value={c}>
-                        {t.conditions[c]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-[#5C564F]">
-                    {isEn ? 'Weight GSM (optional)' : 'Gramagem GSM (opcional)'}
-                  </span>
-                  <input
-                    type="number"
-                    min={40}
-                    max={900}
-                    value={draft.weightGsm}
-                    onChange={(e) => setDraft({ ...draft, weightGsm: e.target.value })}
-                    placeholder="280"
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white font-mono"
-                  />
-                </label>
-
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-[#5C564F]">
-                    {isEn ? 'Visible Damage / Wear' : 'Danos Visíveis / Desgaste'}
-                  </span>
-                  <input
-                    type="text"
-                    value={draft.visibleDamage}
-                    onChange={(e) => setDraft({ ...draft, visibleDamage: e.target.value })}
-                    placeholder={
-                      isEn ? 'e.g. Frayed lower hem (5 cm)' : 'ex.: Desgaste na bainha inferior (5 cm)'
-                    }
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                  />
-                </label>
-
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-[#5C564F]">
-                    {isEn ? 'Texture / Notes' : 'Textura / Comentários'}
-                  </span>
-                  <input
-                    type="text"
-                    value={draft.comments}
-                    onChange={(e) => setDraft({ ...draft, comments: e.target.value })}
-                    placeholder={
-                      isEn ? 'Stains, existing alterations, trim notes...' : 'Manchas, arranjos anteriores, notas...'
-                    }
-                    className="w-full border border-[#E5DFD5] px-3 py-2 text-[#141413] bg-white"
-                  />
-                </label>
-              </div>
-
-              {/* Optional Flat Physical Dimensions right in Step 1 */}
-              <div className="pt-3 border-t border-[#E5DFD5] space-y-2">
-                <p className="text-xs font-medium text-[#141413]">
+                </h2>
+                <p className="text-xs text-[#5C564F] mt-1">
                   {isEn
-                    ? 'Optional Flat Garment Measurements (cm) — recommended for accurate recovery'
-                    : 'Medidas Planas da Peça de Origem (cm, opcional aqui — recomendadas)'}
+                    ? 'Select garment type and commercial size — we calculate a realistic usable fabric range automatically.'
+                    : 'Selecione o tipo de peça e o tamanho comercial — calculamos automaticamente um intervalo realista de tecido aproveitável.'}
                 </p>
-                <p className="text-[11px] text-[#8C7355]">{t.create.commercialSizeWarning}</p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <label className="space-y-1">
-                    <span className="text-[#5C564F]">{isEn ? 'Length (cm)' : 'Comprimento (cm)'}</span>
-                    <input
-                      type="number"
-                      min={10}
-                      max={250}
-                      value={draft.lengthCm}
-                      onChange={(e) => setDraft({ ...draft, lengthCm: e.target.value })}
-                      className="w-full border border-[#E5DFD5] px-3 py-2 font-mono"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[#5C564F]">{isEn ? 'Width (cm)' : 'Largura (cm)'}</span>
-                    <input
-                      type="number"
-                      min={10}
-                      max={250}
-                      value={draft.widthCm}
-                      onChange={(e) => setDraft({ ...draft, widthCm: e.target.value })}
-                      className="w-full border border-[#E5DFD5] px-3 py-2 font-mono"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[#5C564F]">{isEn ? 'Waist (cm)' : 'Cintura (cm)'}</span>
-                    <input
-                      type="number"
-                      min={30}
-                      max={180}
-                      value={draft.waistCm}
-                      onChange={(e) => setDraft({ ...draft, waistCm: e.target.value })}
-                      className="w-full border border-[#E5DFD5] px-3 py-2 font-mono"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[#5C564F]">{isEn ? 'Chest (cm)' : 'Peito (cm)'}</span>
-                    <input
-                      type="number"
-                      min={40}
-                      max={180}
-                      value={draft.chestCm}
-                      onChange={(e) => setDraft({ ...draft, chestCm: e.target.value })}
-                      className="w-full border border-[#E5DFD5] px-3 py-2 font-mono"
-                    />
-                  </label>
-                </div>
               </div>
-
-              <div className="flex justify-end gap-2 pt-2">
+              {editingGarmentId && (
                 <button
                   type="button"
-                  onClick={() => setShowAddForm(false)}
-                  className="px-4 py-2 border border-[#E5DFD5] text-xs text-[#5C564F] hover:text-[#141413] cursor-pointer"
+                  onClick={() => {
+                    setEditingGarmentId(null);
+                    setDraft(emptyDraft(language));
+                  }}
+                  className="text-xs text-[#5C564F] hover:text-[#141413] underline cursor-pointer"
                 >
                   {t.common.cancel}
                 </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] cursor-pointer"
-                >
-                  {isEn ? 'Add to Active Session' : 'Adicionar à Sessão Ativa'}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* Session Source Garments List */}
-          {session.sourceGarments.length === 0 ? (
-            <div className="bg-white border border-[#E5DFD5] p-10 text-center space-y-4">
-              <p className="font-editorial text-2xl text-[#141413]">
-                {isEn
-                  ? 'No source garments in this session yet'
-                  : 'Ainda sem peças de origem nesta sessão'}
-              </p>
-              <p className="text-xs text-[#5C564F] max-w-lg mx-auto leading-relaxed">
-                {isEn
-                  ? 'Add your own clothes with temporary memory-only photos, or load our 4 labelled demonstration garments to test the complete upcycling pipeline.'
-                  : 'Adicione as suas peças com fotografias temporárias em memória ou carregue o conjunto de 4 peças de exemplo para testar todo o fluxo de criação.'}
-              </p>
-              <div className="flex flex-wrap justify-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={handleOpenNewForm}
-                  className="px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] cursor-pointer"
-                >
-                  {t.create.addSourceGarment}
-                </button>
-                <button
-                  type="button"
-                  onClick={loadDemoSessionGarments}
-                  className="px-5 py-2.5 border border-[#141413] text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] cursor-pointer"
-                >
-                  {t.create.loadDemoPack}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="grid md:grid-cols-2 gap-4">
-              {session.sourceGarments.map((g) => (
-                <div key={g.id} className="bg-white border border-[#E5DFD5] flex overflow-hidden">
-                  <div className="w-32 shrink-0 bg-[#F2EDE6]">
-                    <StudioImage
-                      src={g.tempPhotos[0]?.objectUrl}
-                      alt={g.name}
-                      swatchHex={g.mainColorHex}
-                      fallbackTitle={t.categories[g.category]}
-                      className="w-full h-full object-cover min-h-[140px]"
-                    />
-                  </div>
-                  <div className="p-4 flex-1 min-w-0 flex flex-col justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="text-sm font-medium text-[#141413] truncate">{g.name}</h3>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 border border-[#E5DFD5] text-[#5C564F] shrink-0">
-                          {t.provenance[g.provenance]}
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#5C564F]">
-                        {t.categories[g.category]} · {t.fabrics[g.fabricType]} ·{' '}
-                        {g.commercialSize}
-                      </p>
-                      <p className="text-[11px] text-[#5C564F] truncate">
-                        {g.composition} ({g.tempPhotos.length}{' '}
-                        {isEn ? 'temp photo(s)' : 'foto(s) temp.'})
-                      </p>
-                      <p className="text-[11px] font-mono text-[#141413] tabular-nums">
-                        {g.recoveredPanels.length} {isEn ? 'panels' : 'painéis'} ·{' '}
-                        {cm2ToM2(g.usableCuttingAreaCm2).toFixed(2)} m²{' '}
-                        {isEn ? 'usable' : 'úteis'}
-                      </p>
-                    </div>
-                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#F2EDE6]">
-                      <button
-                        type="button"
-                        onClick={() => handleEditGarment(g)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#E5DFD5] text-xs text-[#141413] hover:bg-[#FAF8F5] cursor-pointer"
-                      >
-                        <Edit3 className="w-3 h-3" />
-                        <span>{t.common.edit}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeSessionSourceGarment(g.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#E5DFD5] text-xs text-[#8C2F2B] hover:bg-[#FAF8F5] cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>{t.common.delete}</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="flex justify-end pt-2">
-            <button
-              type="button"
-              disabled={session.sourceGarments.length === 0}
-              onClick={() => setSessionStep('measurements')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-40 cursor-pointer"
-            >
-              <span>{t.create.stepMeasurements}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== STEP 2: 4 DISTINCT MEASUREMENT GROUPS ==================== */}
-      {session.step === 'measurements' && (
-        <div className="space-y-8">
-          <div className="bg-[#F2EDE6] border border-[#E5DFD5] p-4 flex items-start gap-3 text-xs text-[#5C564F]">
-            <Ruler className="w-4 h-4 text-[#8C7355] shrink-0 mt-0.5" />
-            <span>
-              {t.create.commercialSizeWarning} {t.patterns.bodyVsGarmentNotice}
-            </span>
-          </div>
-
-          {/* Group A: Source Garment Flat Measurements */}
-          <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-            <h2 className="font-editorial text-xl text-[#141413] font-normal">
-              {t.create.measGroup1Title}
-            </h2>
-            {session.sourceGarments.length === 0 ? (
-              <p className="text-xs text-[#5C564F]">
-                {isEn ? 'Add source garments in Step 1 first.' : 'Adicione peças de origem no Passo 1 primeiro.'}
-              </p>
-            ) : (
-              <div className="space-y-4">
-                {session.sourceGarments.map((g) => (
-                  <div
-                    key={g.id}
-                    className="border border-[#E5DFD5] p-4 grid sm:grid-cols-6 gap-3 items-end text-xs"
-                  >
-                    <div className="sm:col-span-2">
-                      <p className="font-medium text-[#141413]">{g.name}</p>
-                      <p className="text-[11px] text-[#5C564F]">
-                        {t.provenance[g.measurements.provenance]} · {g.commercialSize}
-                      </p>
-                    </div>
-                    <label className="space-y-1">
-                      <span className="text-[#5C564F]">{isEn ? 'Length (cm)' : 'Comp. (cm)'}</span>
-                      <input
-                        type="number"
-                        value={g.measurements.lengthCm ?? ''}
-                        onChange={(e) =>
-                          handleUpdateGarmentFlatMeasurements(g, 'lengthCm', e.target.value)
-                        }
-                        className="w-full border border-[#E5DFD5] px-2.5 py-1.5 font-mono"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[#5C564F]">{isEn ? 'Width (cm)' : 'Largura (cm)'}</span>
-                      <input
-                        type="number"
-                        value={g.measurements.widthCm ?? ''}
-                        onChange={(e) =>
-                          handleUpdateGarmentFlatMeasurements(g, 'widthCm', e.target.value)
-                        }
-                        className="w-full border border-[#E5DFD5] px-2.5 py-1.5 font-mono"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[#5C564F]">{isEn ? 'Waist (cm)' : 'Cintura (cm)'}</span>
-                      <input
-                        type="number"
-                        value={g.measurements.waistCm ?? ''}
-                        onChange={(e) =>
-                          handleUpdateGarmentFlatMeasurements(g, 'waistCm', e.target.value)
-                        }
-                        className="w-full border border-[#E5DFD5] px-2.5 py-1.5 font-mono"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[#5C564F]">{isEn ? 'Chest (cm)' : 'Peito (cm)'}</span>
-                      <input
-                        type="number"
-                        value={g.measurements.chestCm ?? ''}
-                        onChange={(e) =>
-                          handleUpdateGarmentFlatMeasurements(g, 'chestCm', e.target.value)
-                        }
-                        className="w-full border border-[#E5DFD5] px-2.5 py-1.5 font-mono"
-                      />
-                    </label>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Group B: Recovered Fabric Panels (cm) */}
-          <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-editorial text-xl text-[#141413] font-normal">
-                {t.create.measGroup2Title}
-              </h2>
-              <span className="text-xs font-mono text-[#5C564F] tabular-nums">
-                {isEn ? 'Confirmed measured area:' : 'Área medida confirmada:'}{' '}
-                <strong className="text-[#141413]">
-                  {cm2ToM2(
-                    session.sourceGarments.reduce((s, g) => s + g.confirmedRecoveredAreaCm2, 0),
-                  ).toFixed(2)}{' '}
-                  m²
-                </strong>
-              </span>
+              )}
             </div>
 
-            <div className="space-y-5">
-              {session.sourceGarments.map((g) => (
-                <div key={g.id} className="border border-[#E5DFD5] overflow-hidden">
-                  <div className="bg-[#FAF8F5] px-4 py-2.5 border-b border-[#E5DFD5] flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-[#141413]">
-                      {g.name} ({t.fabrics[g.fabricType]})
-                    </span>
-                    <span className="font-mono text-[#5C564F] tabular-nums">
-                      {isEn ? 'Gross' : 'Bruta'}: {cm2ToM2(g.originalAreaCm2).toFixed(2)} m² ·{' '}
-                      {isEn ? 'Usable' : 'Útil'}: {cm2ToM2(g.usableCuttingAreaCm2).toFixed(2)} m²
-                    </span>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead>
-                        <tr className="border-b border-[#F2EDE6] text-[#5C564F]">
-                          <th className="py-2 px-4 font-normal">{isEn ? 'Panel' : 'Painel'}</th>
-                          <th className="py-2 px-3 font-normal">{isEn ? 'Dimensions' : 'Dimensões'}</th>
-                          <th className="py-2 px-3 font-normal">{isEn ? 'Damage' : 'Dano'}</th>
-                          <th className="py-2 px-3 font-normal">{isEn ? 'Usable' : 'Área Útil'}</th>
-                          <th className="py-2 px-3 font-normal">{isEn ? 'Provenance' : 'Origem'}</th>
-                          <th className="py-2 px-4 text-right font-normal">{t.common.edit}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#F2EDE6]">
-                        {g.recoveredPanels.map((panel) => {
-                          const isEditing =
-                            editingPanel?.garmentId === g.id &&
-                            editingPanel?.panelId === panel.id;
-                          return (
-                            <tr key={panel.id}>
-                              <td className="py-2.5 px-4 font-medium text-[#141413]">
-                                {panel.name}
-                              </td>
-                              <td className="py-2.5 px-3 font-mono tabular-nums">
-                                {isEditing ? (
-                                  <div className="flex items-center gap-1">
-                                    <input
-                                      type="number"
-                                      value={editingPanel.lengthCm}
-                                      onChange={(e) =>
-                                        setEditingPanel({
-                                          ...editingPanel,
-                                          lengthCm: e.target.value,
-                                        })
-                                      }
-                                      className="w-16 border border-[#141413] px-1.5 py-1"
-                                    />
-                                    <span>×</span>
-                                    <input
-                                      type="number"
-                                      value={editingPanel.widthCm}
-                                      onChange={(e) =>
-                                        setEditingPanel({
-                                          ...editingPanel,
-                                          widthCm: e.target.value,
-                                        })
-                                      }
-                                      className="w-16 border border-[#141413] px-1.5 py-1"
-                                    />
-                                  </div>
-                                ) : (
-                                  `${panel.lengthCm} × ${panel.widthCm} cm`
-                                )}
-                              </td>
-                              <td className="py-2.5 px-3 font-mono tabular-nums">
-                                {isEditing ? (
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    max={95}
-                                    value={editingPanel.damagePercent}
-                                    onChange={(e) =>
-                                      setEditingPanel({
-                                        ...editingPanel,
-                                        damagePercent: e.target.value,
-                                      })
-                                    }
-                                    className="w-14 border border-[#141413] px-1.5 py-1"
-                                  />
-                                ) : (
-                                  `${panel.damagePercent}%`
-                                )}
-                              </td>
-                              <td className="py-2.5 px-3 font-mono tabular-nums">
-                                {cm2ToM2(panel.usableAreaCm2).toFixed(3)} m²
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <span
-                                  className={`font-mono text-[10px] px-1.5 py-0.5 border ${
-                                    panel.provenance === 'physically_measured'
-                                      ? 'border-[#1B6B4A] text-[#1B6B4A]'
-                                      : 'border-[#B86E1A] text-[#B86E1A]'
-                                  }`}
-                                >
-                                  {t.provenance[panel.provenance]}
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-4 text-right">
-                                {isEditing ? (
-                                  <div className="inline-flex gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={handleSavePanelEdit}
-                                      className="px-2 py-1 bg-[#141413] text-white cursor-pointer"
-                                    >
-                                      {t.common.save}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingPanel(null)}
-                                      className="px-2 py-1 border border-[#E5DFD5] cursor-pointer"
-                                    >
-                                      {t.common.cancel}
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setEditingPanel({
-                                        garmentId: g.id,
-                                        panelId: panel.id,
-                                        lengthCm: String(panel.lengthCm),
-                                        widthCm: String(panel.widthCm),
-                                        damagePercent: String(panel.damagePercent),
-                                      })
-                                    }
-                                    className="underline text-[#141413] hover:text-[#8C7355] cursor-pointer"
-                                  >
-                                    {isEn ? 'Measure (cm)' : 'Medir (cm)'}
-                                  </button>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Group C & Group D side by side */}
-          <div className="grid lg:grid-cols-2 gap-6">
-            {/* Group C: Body Measurements (session-only unless opted in) */}
-            <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-              <h2 className="font-editorial text-xl text-[#141413] font-normal">
-                {t.create.measGroup3Title}
-              </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                {(
-                  [
-                    ['bustCm', isEn ? 'Bust (cm)' : 'Busto (cm)'],
-                    ['waistCm', isEn ? 'Waist (cm)' : 'Cintura (cm)'],
-                    ['hipsCm', isEn ? 'Hips (cm)' : 'Anca (cm)'],
-                    ['shoulderWidthCm', isEn ? 'Shoulders (cm)' : 'Ombros (cm)'],
-                    ['heightCm', isEn ? 'Height (cm)' : 'Altura (cm)'],
-                    ['armLengthCm', isEn ? 'Arm (cm)' : 'Braço (cm)'],
-                    ['inseamCm', isEn ? 'Inseam (cm)' : 'Entrepernas (cm)'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <label key={key} className="space-y-1">
-                    <span className="text-[#5C564F]">{label}</span>
-                    <input
-                      type="number"
-                      value={session.bodyMeasurements[key] ?? ''}
-                      onChange={(e) =>
-                        updateSessionBodyMeasurements({
-                          ...session.bodyMeasurements,
-                          [key]: parseOptionalNumber(e.target.value),
-                          provenance: 'user_confirmed',
-                        })
-                      }
-                      className="w-full border border-[#E5DFD5] px-2.5 py-2 font-mono"
-                    />
-                  </label>
-                ))}
-                <label className="space-y-1">
-                  <span className="text-[#5C564F]">{isEn ? 'Wearing Ease' : 'Folga'}</span>
-                  <select
-                    value={session.bodyMeasurements.easePreference}
-                    onChange={(e) =>
-                      updateSessionBodyMeasurements({
-                        ...session.bodyMeasurements,
-                        easePreference: e.target.value as 'close' | 'standard' | 'relaxed',
-                      })
-                    }
-                    className="w-full border border-[#E5DFD5] px-2.5 py-2 bg-white"
-                  >
-                    <option value="close">{isEn ? 'Close (+2 cm)' : 'Justa (+2 cm)'}</option>
-                    <option value="standard">{isEn ? 'Standard (+4 cm)' : 'Padrão (+4 cm)'}</option>
-                    <option value="relaxed">{isEn ? 'Relaxed (+8 cm)' : 'Ampla (+8 cm)'}</option>
-                  </select>
+            {/* Temporary Photographs */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-medium text-[#141413]">
+                  {isEn ? 'Temporary Photographs (Optional)' : 'Fotografias Temporárias (Opcional)'}
                 </label>
-              </div>
-              <label className="flex items-start gap-2.5 pt-2 text-xs text-[#5C564F] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={session.saveBodyToProfile}
-                  onChange={(e) => setSessionSaveBodyToProfile(e.target.checked)}
-                  className="mt-0.5 accent-[#141413]"
-                />
-                <span>{t.create.saveBodyToProfileLabel}</span>
-              </label>
-            </section>
-
-            {/* Group D: Final Target Garment Measurements */}
-            <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-              <h2 className="font-editorial text-xl text-[#141413] font-normal">
-                {t.create.measGroup4Title}
-              </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                {(
-                  [
-                    ['targetLengthCm', isEn ? 'Garment Length (cm)' : 'Comp. Final (cm)'],
-                    ['targetWaistCm', isEn ? 'Garment Waist (cm)' : 'Cintura Peça (cm)'],
-                    ['targetBustOrChestCm', isEn ? 'Bust/Chest (cm)' : 'Peito Peça (cm)'],
-                    ['targetHipCm', isEn ? 'Garment Hip (cm)' : 'Anca Peça (cm)'],
-                    ['targetSleeveLengthCm', isEn ? 'Sleeve (cm)' : 'Manga (cm)'],
-                    ['targetInseamCm', isEn ? 'Inseam (cm)' : 'Entrepernas (cm)'],
-                    ['targetHemWidthCm', isEn ? 'Hem Width (cm)' : 'Largura Bainha (cm)'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <label key={key} className="space-y-1">
-                    <span className="text-[#5C564F]">{label}</span>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={selectedAngle}
+                    onChange={(e) => setSelectedAngle(e.target.value as PhotoAngle)}
+                    className="bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-1.5 text-xs text-[#141413]"
+                  >
+                    {PHOTO_ANGLES.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {isEn ? a.en : a.pt}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] transition-colors cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    {isEn ? 'Upload' : 'Carregar'}
                     <input
-                      type="number"
-                      value={session.finalGarmentMeasurements[key] ?? ''}
-                      onChange={(e) =>
-                        updateSessionFinalGarmentMeasurements({
-                          ...session.finalGarmentMeasurements,
-                          [key]: parseOptionalNumber(e.target.value),
-                        })
-                      }
-                      className="w-full border border-[#E5DFD5] px-2.5 py-2 font-mono"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      multiple
+                      onChange={handlePhotoUpload}
+                      className="hidden"
                     />
                   </label>
-                ))}
+                </div>
               </div>
-              <label className="block space-y-1 text-xs">
-                <span className="text-[#5C564F]">
-                  {isEn ? 'Fit & Proportion Notes' : 'Notas de Caimento e Proporção'}
-                </span>
+
+              {photoError && (
+                <p className="text-xs text-[#A82424] border border-[#A82424]/30 bg-[#FEF2F2] px-3 py-2">
+                  {photoError}
+                </p>
+              )}
+
+              {draft.tempPhotos.length > 0 && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                    {draft.tempPhotos.map((p) => (
+                      <div key={p.id} className="relative border border-[#E5DFD5] bg-[#FAF8F5]">
+                        <img
+                          src={p.objectUrl}
+                          alt={p.caption || p.angle}
+                          className="w-full h-24 object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDraftPhoto(p.id)}
+                          aria-label={t.common.delete}
+                          className="absolute top-1 right-1 p-1 bg-white/90 text-[#141413] hover:text-[#A82424] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Explicit AI Photo Consent + Gemini Analysis Button */}
+                  <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-3.5 space-y-2.5">
+                    <label className="flex items-start gap-2.5 text-xs text-[#5C564F] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={profile.aiProcessingConsent}
+                        onChange={() => {
+                          if (!profile.aiProcessingConsent) {
+                            void grantAiProcessingConsent();
+                          }
+                        }}
+                        className="mt-0.5 accent-[#141413]"
+                      />
+                      <span>{t.create.aiConsentLabel}</span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={analyzingAi}
+                      onClick={handleAnalyzePhotosWithGemini}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
+                    >
+                      <Wand2 className="w-3.5 h-3.5 text-[#8C7355]" />
+                      {analyzingAi ? t.create.aiAnalyzing : t.create.aiAnalyzeBtn}
+                    </button>
+                    {aiAnalyzeError && <p className="text-xs text-[#A82424]">{aiAnalyzeError}</p>}
+                    {draft.aiAnalysis && (
+                      <p className="text-xs text-[#1B6B4A]">{draft.aiAnalysis.confidenceNote}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Core Simple Fields */}
+            <div className="grid sm:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Garment Type' : 'Tipo de Peça'}
+                </label>
+                <select
+                  value={draft.category}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, category: e.target.value as GarmentCategory }))
+                  }
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                >
+                  {SOURCE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {t.categories[cat]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Garment Name (Optional)' : 'Nome da Peça (Opcional)'}
+                </label>
                 <input
                   type="text"
-                  value={session.finalGarmentMeasurements.fitNotes ?? ''}
-                  onChange={(e) =>
-                    updateSessionFinalGarmentMeasurements({
-                      ...session.finalGarmentMeasurements,
-                      fitNotes: e.target.value,
-                    })
-                  }
-                  placeholder={
-                    isEn ? 'e.g. Cinched waist, ankle-grazing hem...' : 'ex.: Cintura marcada, bainha midi...'
-                  }
-                  className="w-full border border-[#E5DFD5] px-3 py-2"
+                  value={draft.name}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
+                  placeholder={isEn ? 'e.g. Vintage Indigo Jeans' : 'ex.: Calças de Ganga Índigo'}
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
                 />
-              </label>
-            </section>
-          </div>
+              </div>
 
-          <div className="flex items-center justify-between pt-2">
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Commercial Size' : 'Tamanho Comercial'}
+                </label>
+                <select
+                  value={draft.commercialSize}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      commercialSize: e.target.value as CommercialSize,
+                    }))
+                  }
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                >
+                  {COMMERCIAL_SIZES.map((sz) => (
+                    <option key={sz} value={sz}>
+                      {sz === 'Unknown'
+                        ? isEn
+                          ? 'Unknown'
+                          : 'Desconhecido'
+                        : sz === 'Other'
+                          ? isEn
+                            ? 'Other'
+                            : 'Outro'
+                          : sz}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'European Sizing Profile' : 'Perfil de Tamanhos (EU)'}
+                </label>
+                <select
+                  value={draft.sizingProfile}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      sizingProfile: e.target.value as SizingProfile,
+                    }))
+                  }
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                >
+                  {SIZING_PROFILES.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {isEn ? sp.en : sp.pt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Main Fabric' : 'Tecido Principal'}
+                </label>
+                <select
+                  value={draft.fabricType}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, fabricType: e.target.value as FabricType }))
+                  }
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                >
+                  {FABRIC_TYPES.map((f) => (
+                    <option key={f} value={f}>
+                      {t.fabrics[f]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Condition' : 'Estado da Peça'}
+                </label>
+                <select
+                  value={draft.condition}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      condition: e.target.value as GarmentCondition,
+                    }))
+                  }
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                >
+                  {(['excellent', 'good', 'fair', 'worn'] as GarmentCondition[]).map((c) => (
+                    <option key={c} value={c}>
+                      {t.conditions[c]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Color & Swatch' : 'Cor Principal'}
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={draft.mainColorHex}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, mainColorHex: e.target.value }))
+                    }
+                    className="w-10 h-9 bg-white border border-[#E5DFD5] cursor-pointer"
+                  />
+                  <input
+                    type="text"
+                    value={draft.mainColor}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, mainColor: e.target.value }))}
+                    className="flex-1 bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Brand (Optional)' : 'Marca (Opcional)'}
+                </label>
+                <input
+                  type="text"
+                  value={draft.brand}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, brand: e.target.value }))}
+                  placeholder={isEn ? 'e.g. Levi’s, Zara, Massimo Dutti' : 'ex.: Levi’s, Zara, Massimo Dutti'}
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                />
+              </div>
+            </div>
+
+            {/* Automatic Live Recovery Range Banner */}
+            <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium text-[#141413]">
+                  {isEn
+                    ? draftRecoveryPreview.range.summaryEn
+                    : draftRecoveryPreview.range.summaryPt}
+                </p>
+                <span
+                  className={`px-2 py-0.5 text-[10px] font-mono border ${confidenceStyle(
+                    draftRecoveryPreview.range.confidence,
+                  )}`}
+                >
+                  {confidenceLabel(draftRecoveryPreview.range.confidence)}
+                </span>
+              </div>
+              <p className="text-xs text-[#5C564F] leading-relaxed">
+                {isEn
+                  ? draftRecoveryPreview.range.confidenceReasonEn
+                  : draftRecoveryPreview.range.confidenceReasonPt}
+              </p>
+            </div>
+
+            {/* Optional Collapsed Drawer: "Tenho as medidas exatas" */}
+            <div className="border border-[#E5DFD5] bg-[#FAF8F5]">
+              <button
+                type="button"
+                onClick={() => setShowExactMeasurementsDrawer((v) => !v)}
+                className="w-full flex items-center justify-between px-4 py-3 text-left text-xs font-medium text-[#141413] hover:bg-[#F2EDE6] cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Ruler className="w-4 h-4 text-[#8C7355]" />
+                  {isEn
+                    ? 'I know the exact garment measurements (Optional)'
+                    : 'Tenho as medidas exatas da peça (Opcional)'}
+                </span>
+                {showExactMeasurementsDrawer ? (
+                  <ChevronUp className="w-4 h-4 text-[#5C564F]" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-[#5C564F]" />
+                )}
+              </button>
+
+              {showExactMeasurementsDrawer && (
+                <div className="px-4 pb-4 pt-3 border-t border-[#E5DFD5] bg-white space-y-3">
+                  <p className="text-xs text-[#5C564F]">
+                    {isEn
+                      ? 'Optional flat garment dimensions refine the recovery range estimate (tagged as user-reported flat dimensions, not disassembled panels).'
+                      : 'Medidas opcionais da peça estendida afinam a estimativa (identificadas como medidas gerais informadas por si, distintas de painéis desmanchados).'}
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div>
+                      <label className="block text-[#5C564F] mb-1">
+                        {isEn ? 'Length (cm)' : 'Comprimento (cm)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={15}
+                        max={220}
+                        value={draft.lengthCm}
+                        onChange={(e) => setDraft((prev) => ({ ...prev, lengthCm: e.target.value }))}
+                        placeholder="—"
+                        className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 font-mono text-[#141413]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#5C564F] mb-1">
+                        {isEn ? 'Width (cm)' : 'Largura (cm)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={15}
+                        max={220}
+                        value={draft.widthCm}
+                        onChange={(e) => setDraft((prev) => ({ ...prev, widthCm: e.target.value }))}
+                        placeholder="—"
+                        className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 font-mono text-[#141413]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#5C564F] mb-1">
+                        {isEn ? 'Waist (cm)' : 'Cintura (cm)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={40}
+                        max={180}
+                        value={draft.waistCm}
+                        onChange={(e) => setDraft((prev) => ({ ...prev, waistCm: e.target.value }))}
+                        placeholder="—"
+                        className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 font-mono text-[#141413]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#5C564F] mb-1">
+                        {isEn ? 'Chest (cm)' : 'Peito (cm)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={50}
+                        max={180}
+                        value={draft.chestCm}
+                        onChange={(e) => setDraft((prev) => ({ ...prev, chestCm: e.target.value }))}
+                        placeholder="—"
+                        className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 font-mono text-[#141413]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
-              type="button"
-              onClick={() => setSessionStep('sources')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 border border-[#E5DFD5] bg-white text-xs text-[#141413] hover:bg-[#FAF8F5] cursor-pointer"
+              type="submit"
+              className="w-full py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{t.common.back}</span>
+              <Plus className="w-4 h-4" />
+              {editingGarmentId
+                ? isEn
+                  ? 'Update Garment in Session'
+                  : 'Atualizar Peça na Sessão'
+                : isEn
+                  ? 'Add Garment to Session'
+                  : 'Adicionar Peça à Sessão'}
             </button>
-            <button
-              type="button"
-              onClick={() => setSessionStep('design_brief')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] cursor-pointer"
-            >
-              <span>{t.create.stepBrief}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+          </form>
+
+          {/* Right: Session Garments Summary */}
+          <div className="lg:col-span-5 space-y-5">
+            <div className="bg-white border border-[#E5DFD5] p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-editorial text-xl text-[#141413] font-normal">
+                  {isEn ? 'Selected Clothes' : 'Roupa Selecionada'} ({session.sourceGarments.length})
+                </h2>
+                {session.sourceGarments.length > 0 && (
+                  <span className="text-xs font-mono text-[#8C7355] tabular-nums">
+                    {formatM2(sessionRecoveryTotals.minCm2)}–{formatM2(sessionRecoveryTotals.maxCm2)} m²
+                  </span>
+                )}
+              </div>
+
+              {session.sourceGarments.length === 0 ? (
+                <div className="border border-dashed border-[#E5DFD5] bg-[#FAF8F5] p-6 text-center space-y-2">
+                  <p className="text-xs text-[#5C564F]">
+                    {isEn
+                      ? 'Add 1 or more garments on the left, or load 4 example garments to test immediately.'
+                      : 'Adicione 1 ou mais peças à esquerda, ou carregue 4 peças de exemplo para experimentar de imediato.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {session.sourceGarments.map((g) => (
+                    <div key={g.id} className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {g.tempPhotos[0]?.objectUrl ? (
+                            <img
+                              src={g.tempPhotos[0].objectUrl}
+                              alt={g.name}
+                              className="w-12 h-12 object-cover border border-[#E5DFD5] shrink-0"
+                            />
+                          ) : (
+                            <span
+                              className="w-10 h-10 border border-[#E5DFD5] shrink-0"
+                              style={{ backgroundColor: g.mainColorHex }}
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[#141413] truncate">{g.name}</p>
+                            <p className="text-[11px] text-[#5C564F]">
+                              {t.categories[g.category]} · {g.commercialSize} · {t.fabrics[g.fabricType]}
+                            </p>
+                            <p className="text-[11px] font-mono text-[#8C7355] mt-0.5">
+                              {g.recoveryRange
+                                ? `${isEn ? 'Approx.' : 'Aprox.'} ${formatM2(
+                                    g.recoveryRange.usableMinCm2,
+                                  )}–${formatM2(g.recoveryRange.usableMaxCm2)} m²`
+                                : `${cm2ToM2(g.usableCuttingAreaCm2)} m²`}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleEditExistingGarment(g)}
+                            className="p-1.5 text-[#5C564F] hover:text-[#141413] cursor-pointer"
+                            title={t.common.edit}
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeSessionSourceGarment(g.id)}
+                            className="p-1.5 text-[#5C564F] hover:text-[#A82424] cursor-pointer"
+                            title={t.common.delete}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Optional Individual Panel Measurement Editor */}
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingPanelsGarmentId((cur) => (cur === g.id ? null : g.id))
+                          }
+                          className="text-[11px] text-[#5C564F] hover:text-[#141413] inline-flex items-center gap-1.5 underline cursor-pointer"
+                        >
+                          <Ruler className="w-3.5 h-3.5 text-[#8C7355]" />
+                          {editingPanelsGarmentId === g.id
+                            ? isEn
+                              ? 'Hide recovered panels'
+                              : 'Ocultar painéis recuperados'
+                            : isEn
+                              ? `Measure disassembled panels (${g.recoveredPanels.length})`
+                              : `Medir painéis desmanchados (${g.recoveredPanels.length})`}
+                        </button>
+
+                        {editingPanelsGarmentId === g.id && (
+                          <div className="mt-3 space-y-2 border-t border-[#E5DFD5] pt-3">
+                            <p className="text-[11px] text-[#5C564F]">
+                              {isEn
+                                ? 'Only panels whose cm dimensions you physically change are marked as "Physically measured".'
+                                : 'Apenas os painéis cujas dimensões em cm alterar manualmente passam a "Medido fisicamente".'}
+                            </p>
+                            {g.recoveredPanels.map((panel) => (
+                              <div
+                                key={panel.id}
+                                className="grid grid-cols-12 gap-2 items-center text-xs bg-white p-2 border border-[#E5DFD5]"
+                              >
+                                <div className="col-span-5 truncate text-[#141413]">
+                                  {panel.name}
+                                  <span className="block text-[10px] text-[#8C7355]">
+                                    {t.provenance[panel.provenance]}
+                                  </span>
+                                </div>
+                                <div className="col-span-3">
+                                  <input
+                                    type="number"
+                                    min={5}
+                                    max={250}
+                                    value={panel.lengthCm}
+                                    onChange={(e) =>
+                                      updateSessionGarmentPanel(g.id, panel.id, {
+                                        lengthCm: Number(e.target.value) || panel.lengthCm,
+                                      })
+                                    }
+                                    aria-label={`${panel.name} length cm`}
+                                    className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2 py-1 font-mono text-xs text-[#141413]"
+                                  />
+                                </div>
+                                <div className="col-span-3">
+                                  <input
+                                    type="number"
+                                    min={5}
+                                    max={250}
+                                    value={panel.widthCm}
+                                    onChange={(e) =>
+                                      updateSessionGarmentPanel(g.id, panel.id, {
+                                        widthCm: Number(e.target.value) || panel.widthCm,
+                                      })
+                                    }
+                                    aria-label={`${panel.name} width cm`}
+                                    className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2 py-1 font-mono text-xs text-[#141413]"
+                                  />
+                                </div>
+                                <span className="col-span-1 text-[10px] text-[#5C564F]">cm</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={session.sourceGarments.length === 0}
+                onClick={() => setSessionStep('design_brief')}
+                className="w-full py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>{isEn ? 'Continue to Step 2' : 'Avançar para o Passo 2'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* ==================== STEP 3: TARGET GARMENT, DYNAMIC CUT & STYLE ==================== */}
+      {/* ==================== STEP 2: WHAT TO CREATE ==================== */}
       {session.step === 'design_brief' && (
-        <div className="space-y-8">
-          {/* Target Garment Category Selector */}
-          <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-            <h2 className="font-editorial text-xl text-[#141413] font-normal">
-              {t.create.targetCategoryLabel}
-            </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-              {TARGET_CATEGORIES.map((cat) => {
-                const active = session.brief.targetCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => handleSelectTargetCategory(cat)}
-                    className={`px-3 py-2.5 text-xs border text-left transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#141413] text-[#FAF8F5] border-[#141413] font-medium'
-                        : 'bg-[#FAF8F5] text-[#141413] border-[#E5DFD5] hover:border-[#8C7355]'
-                    }`}
-                  >
-                    {t.targetCategories[cat]}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Dynamic Category-Specific Cut Selection */}
-          <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-editorial text-xl text-[#141413] font-normal">
-                {t.create.dynamicCutLabel} —{' '}
-                <span className="text-[#8C7355]">
-                  {t.targetCategories[session.brief.targetCategory]}
-                </span>
+        <div className="grid lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Target Garment, Independent Target Size, Cut & Styles */}
+          <div className="lg:col-span-8 bg-white border border-[#E5DFD5] p-6 space-y-6">
+            <div>
+              <h2 className="font-editorial text-2xl text-[#141413] font-normal">
+                {t.create.stepBrief}
               </h2>
-              <span className="text-xs font-mono text-[#5C564F]">
-                {dynamicCuts.length} {isEn ? 'category cuts' : 'cortes da categoria'}
-              </span>
+              <p className="text-xs text-[#5C564F] mt-1">
+                {isEn
+                  ? 'Choose the new garment type, its independent target size and fit, cut, and style.'
+                  : 'Escolha o tipo de nova peça, o tamanho e caimento pretendidos (independentes das peças de origem), o corte e o estilo.'}
+              </p>
             </div>
 
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {/* AI Recommend Option */}
-              <button
-                type="button"
-                aria-pressed={session.brief.targetCutId === AI_RECOMMEND_CUT_ID}
-                onClick={() => handleSelectCut(AI_RECOMMEND_CUT_ID)}
-                className={`p-4 text-left border transition-colors cursor-pointer space-y-1 ${
-                  session.brief.targetCutId === AI_RECOMMEND_CUT_ID
-                    ? 'bg-[#141413] text-[#FAF8F5] border-[#141413]'
-                    : 'bg-[#FAF8F5] text-[#141413] border-[#8C7355]/50 hover:border-[#141413]'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-medium">
-                  <Sparkles className="w-3.5 h-3.5 text-[#8C7355]" />
-                  <span>{t.create.aiRecommendCutLabel}</span>
-                </div>
-                <p
-                  className={`text-[11px] leading-relaxed ${
-                    session.brief.targetCutId === AI_RECOMMEND_CUT_ID
-                      ? 'text-[#C7B8A1]'
-                      : 'text-[#5C564F]'
-                  }`}
-                >
-                  {isEn
-                    ? 'Adapts cut geometry automatically to your recovered fabric panel dimensions.'
-                    : 'Adapta a geometria do corte automaticamente às dimensões reais dos painéis recuperados.'}
-                </p>
-              </button>
-
-              {dynamicCuts.map((cut) => {
-                const active = session.brief.targetCutId === cut.id;
-                return (
-                  <button
-                    key={cut.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => handleSelectCut(cut.id)}
-                    className={`p-4 text-left border transition-colors cursor-pointer space-y-1 ${
-                      active
-                        ? 'bg-[#141413] text-[#FAF8F5] border-[#141413]'
-                        : 'bg-white text-[#141413] border-[#E5DFD5] hover:border-[#8C7355]'
-                    }`}
-                  >
-                    <p className="text-xs font-medium">
-                      {isEn ? cut.labelEn : cut.labelPt}
-                    </p>
-                    <p
-                      className={`text-[11px] leading-relaxed ${
-                        active ? 'text-[#C7B8A1]' : 'text-[#5C564F]'
+            {/* Target Category */}
+            <div className="space-y-2.5">
+              <label className="block text-xs font-medium text-[#141413]">
+                {t.create.targetCategoryLabel}
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {TARGET_CATEGORIES.map((cat) => {
+                  const active = session.brief.targetCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => handleSelectTargetCategory(cat)}
+                      className={`px-3 py-2.5 text-xs border text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#141413] bg-[#141413] text-[#FAF8F5] font-medium'
+                          : 'border-[#E5DFD5] bg-[#FAF8F5] text-[#141413] hover:border-[#8C7355]'
                       }`}
                     >
-                      {isEn ? cut.descriptionEn : cut.descriptionPt}
-                    </p>
-                  </button>
-                );
-              })}
+                      {t.targetCategories[cat]}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </section>
 
-          {/* Aesthetic Styles & Construction Preferences */}
-          <section className="bg-white border border-[#E5DFD5] p-6 space-y-5">
-            <div className="space-y-3">
-              <h2 className="font-editorial text-xl text-[#141413] font-normal">
+            {/* Independent Target Size, Profile & Fit */}
+            <div className="grid sm:grid-cols-3 gap-4 border-t border-[#E5DFD5] pt-5 text-xs">
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Target Size (New Garment)' : 'Tamanho da Nova Peça'}
+                </label>
+                <select
+                  value={session.brief.targetSize || 'M'}
+                  onChange={(e) =>
+                    updateSessionBrief({ targetSize: e.target.value as CommercialSize })
+                  }
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                >
+                  {TARGET_SIZES.map((sz) => (
+                    <option key={sz} value={sz}>
+                      {sz}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Target Sizing Profile' : 'Perfil de Tamanhos Alvo'}
+                </label>
+                <select
+                  value={session.brief.targetSizingProfile || 'womenswear'}
+                  onChange={(e) =>
+                    updateSessionBrief({
+                      targetSizingProfile: e.target.value as SizingProfile,
+                    })
+                  }
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                >
+                  {SIZING_PROFILES.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {isEn ? sp.en : sp.pt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Desired Fit' : 'Caimento Pretendido'}
+                </label>
+                <select
+                  value={session.brief.targetFit || 'regular'}
+                  onChange={(e) =>
+                    updateSessionBrief({ targetFit: e.target.value as TargetFit })
+                  }
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                >
+                  {TARGET_FITS.map((fit) => (
+                    <option key={fit.id} value={fit.id}>
+                      {isEn ? fit.en : fit.pt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Dynamic Cut Catalog */}
+            <div className="space-y-2.5 border-t border-[#E5DFD5] pt-5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-[#141413]">
+                  {t.create.dynamicCutLabel}
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSessionBrief({
+                      targetCutId: AI_RECOMMEND_CUT_ID,
+                      targetCutLabel: getCutLabel(
+                        session.brief.targetCategory,
+                        AI_RECOMMEND_CUT_ID,
+                        language,
+                      ),
+                    })
+                  }
+                  className={`px-3 py-1 text-xs border cursor-pointer ${
+                    session.brief.targetCutId === AI_RECOMMEND_CUT_ID
+                      ? 'border-[#141413] bg-[#141413] text-[#FAF8F5]'
+                      : 'border-[#E5DFD5] bg-[#FAF8F5] text-[#5C564F] hover:text-[#141413]'
+                  }`}
+                >
+                  {t.create.aiRecommendCutLabel}
+                </button>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                {availableCuts.map((cut) => {
+                  const active = session.brief.targetCutId === cut.id;
+                  return (
+                    <button
+                      key={cut.id}
+                      type="button"
+                      onClick={() =>
+                        updateSessionBrief({
+                          targetCutId: cut.id,
+                          targetCutLabel: isEn ? cut.labelEn : cut.labelPt,
+                        })
+                      }
+                      className={`p-3 border text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#141413] bg-[#F2EDE6] text-[#141413]'
+                          : 'border-[#E5DFD5] bg-white text-[#141413] hover:border-[#8C7355]'
+                      }`}
+                    >
+                      <p className="text-xs font-medium">{isEn ? cut.labelEn : cut.labelPt}</p>
+                      <p className="text-[11px] text-[#5C564F] mt-0.5 leading-snug">
+                        {isEn ? cut.descriptionEn : cut.descriptionPt}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Aesthetic Styles */}
+            <div className="space-y-2.5 border-t border-[#E5DFD5] pt-5">
+              <label className="block text-xs font-medium text-[#141413]">
                 {t.create.stylesLabel}
-              </h2>
+              </label>
               <div className="flex flex-wrap gap-2">
                 {ALL_STYLES.map((style) => {
                   const active = session.brief.styles.includes(style);
@@ -1900,12 +1781,11 @@ export const CreationStudioView: React.FC = () => {
                     <button
                       key={style}
                       type="button"
-                      aria-pressed={active}
                       onClick={() => handleToggleStyle(style)}
                       className={`px-3 py-1.5 text-xs border transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#141413] text-[#FAF8F5] border-[#141413]'
-                          : 'bg-[#FAF8F5] text-[#5C564F] border-[#E5DFD5] hover:text-[#141413]'
+                          ? 'border-[#141413] bg-[#141413] text-[#FAF8F5] font-medium'
+                          : 'border-[#E5DFD5] bg-[#FAF8F5] text-[#5C564F] hover:border-[#8C7355] hover:text-[#141413]'
                       }`}
                     >
                       {t.styles[style]}
@@ -1915,737 +1795,694 @@ export const CreationStudioView: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-3 gap-4 text-xs pt-2 border-t border-[#F2EDE6]">
-              <label className="space-y-1">
-                <span className="text-[#5C564F]">{isEn ? 'Length' : 'Comprimento'}</span>
+            {/* Length, Complexity & Description */}
+            <div className="grid sm:grid-cols-2 gap-4 border-t border-[#E5DFD5] pt-5 text-xs">
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Garment Length' : 'Comprimento'}
+                </label>
                 <select
                   value={session.brief.length}
                   onChange={(e) =>
-                    updateSessionBrief({ length: e.target.value as DesignBrief['length'] })
+                    updateSessionBrief({
+                      length: e.target.value as 'mini' | 'midi' | 'maxi' | 'cropped' | 'standard',
+                    })
                   }
-                  className="w-full border border-[#E5DFD5] px-3 py-2 bg-white"
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
                 >
-                  <option value="cropped">{isEn ? 'Cropped' : 'Curto / Cropped'}</option>
+                  <option value="cropped">{isEn ? 'Cropped' : 'Curto (Cropped)'}</option>
                   <option value="mini">Mini</option>
                   <option value="standard">{isEn ? 'Standard' : 'Padrão'}</option>
                   <option value="midi">Midi</option>
-                  <option value="maxi">Maxi / Comprido</option>
+                  <option value="maxi">{isEn ? 'Maxi / Long' : 'Comprido (Maxi)'}</option>
                 </select>
-              </label>
+              </div>
 
-              <label className="space-y-1">
-                <span className="text-[#5C564F]">{isEn ? 'Fit' : 'Caimento'}</span>
-                <select
-                  value={session.brief.fit}
-                  onChange={(e) =>
-                    updateSessionBrief({ fit: e.target.value as DesignBrief['fit'] })
-                  }
-                  className="w-full border border-[#E5DFD5] px-3 py-2 bg-white"
-                >
-                  <option value="fitted">{isEn ? 'Fitted' : 'Ajustado'}</option>
-                  <option value="tailored">{isEn ? 'Tailored' : 'Alfaiataria'}</option>
-                  <option value="structured">{isEn ? 'Structured' : 'Estruturado'}</option>
-                  <option value="asymmetrical">{isEn ? 'Asymmetrical' : 'Assimétrico'}</option>
-                  <option value="relaxed">{isEn ? 'Relaxed' : 'Amplo'}</option>
-                </select>
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-[#5C564F]">{isEn ? 'Complexity' : 'Complexidade'}</span>
+              <div>
+                <label className="block text-[#5C564F] mb-1">
+                  {isEn ? 'Construction Complexity' : 'Complexidade de Construção'}
+                </label>
                 <select
                   value={session.brief.complexity}
                   onChange={(e) =>
                     updateSessionBrief({
-                      complexity: e.target.value as DesignBrief['complexity'],
+                      complexity: e.target.value as 'simple' | 'intermediate' | 'couture',
                     })
                   }
-                  className="w-full border border-[#E5DFD5] px-3 py-2 bg-white"
+                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
                 >
-                  <option value="simple">{isEn ? 'Simple (DIY Friendly)' : 'Simples (DIY)'}</option>
-                  <option value="intermediate">{isEn ? 'Intermediate' : 'Intermédia'}</option>
-                  <option value="couture">{isEn ? 'Couture / Atelier' : 'Alta-Costura / Ateliê'}</option>
+                  <option value="simple">{isEn ? 'Simple / DIY' : 'Simples / DIY'}</option>
+                  <option value="intermediate">{isEn ? 'Tailored Atelier' : 'Ateliê Intermédio'}</option>
+                  <option value="couture">{isEn ? 'Couture / Sculpted' : 'Alta-Costura / Estruturado'}</option>
                 </select>
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-[#5C564F]">{isEn ? 'Neckline' : 'Decote'}</span>
-                <input
-                  type="text"
-                  value={session.brief.neckline}
-                  onChange={(e) => updateSessionBrief({ neckline: e.target.value })}
-                  placeholder={isEn ? 'V-neck, asymmetrical lapel...' : 'Decote em V, lapela assimétrica...'}
-                  className="w-full border border-[#E5DFD5] px-3 py-2"
-                />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-[#5C564F]">{isEn ? 'Sleeve Type' : 'Mangas'}</span>
-                <input
-                  type="text"
-                  value={session.brief.sleeveType}
-                  onChange={(e) => updateSessionBrief({ sleeveType: e.target.value })}
-                  placeholder={isEn ? 'Sleeveless, tailored long...' : 'Sem mangas, manga comprida...'}
-                  className="w-full border border-[#E5DFD5] px-3 py-2"
-                />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-[#5C564F]">{isEn ? 'Decorative Details' : 'Detalhes'}</span>
-                <input
-                  type="text"
-                  value={session.brief.decorativeDetails}
-                  onChange={(e) => updateSessionBrief({ decorativeDetails: e.target.value })}
-                  placeholder={isEn ? 'Topstitching, metal rings...' : 'Pespontos, argolas metálicas...'}
-                  className="w-full border border-[#E5DFD5] px-3 py-2"
-                />
-              </label>
+              </div>
             </div>
 
-            <label className="block space-y-1.5 text-xs">
-              <span className="font-medium text-[#141413]">{t.create.dreamLabel}</span>
+            <div>
+              <label className="block text-xs text-[#5C564F] mb-1">{t.create.dreamLabel}</label>
               <textarea
                 rows={3}
                 value={session.brief.dreamDescription}
                 onChange={(e) => updateSessionBrief({ dreamDescription: e.target.value })}
                 placeholder={t.create.dreamPlaceholder}
-                className="w-full border border-[#E5DFD5] px-3 py-2.5 text-sm text-[#141413]"
+                className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
               />
-            </label>
-          </section>
+            </div>
 
-          {generationError && (
-            <div className="bg-[#FAF0EE] border border-[#8C2F2B]/40 p-4 text-xs text-[#8C2F2B] flex items-center justify-between gap-3">
-              <span>{generationError}</span>
-              {!firebaseUser && (
+            {/* Optional Personal Body Measurements Drawer */}
+            <div className="border border-[#E5DFD5] bg-[#FAF8F5]">
+              <button
+                type="button"
+                onClick={() => setShowBodyMeasurementsDrawer((v) => !v)}
+                className="w-full flex items-center justify-between px-4 py-3 text-left text-xs font-medium text-[#141413] hover:bg-[#F2EDE6] cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Ruler className="w-4 h-4 text-[#8C7355]" />
+                  {isEn
+                    ? 'Personalize with body measurements (Optional)'
+                    : 'Personalizar com medidas corporais (Opcional)'}
+                </span>
+                {showBodyMeasurementsDrawer ? (
+                  <ChevronUp className="w-4 h-4 text-[#5C564F]" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-[#5C564F]" />
+                )}
+              </button>
+
+              {showBodyMeasurementsDrawer && (
+                <div className="px-4 pb-4 pt-3 border-t border-[#E5DFD5] bg-white space-y-3 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {(
+                      [
+                        ['bustCm', isEn ? 'Bust/Chest (cm)' : 'Peito/Busto (cm)'],
+                        ['waistCm', isEn ? 'Waist (cm)' : 'Cintura (cm)'],
+                        ['hipsCm', isEn ? 'Hips (cm)' : 'Anca (cm)'],
+                        ['heightCm', isEn ? 'Height (cm)' : 'Altura (cm)'],
+                      ] as const
+                    ).map(([field, label]) => (
+                      <div key={field}>
+                        <label className="block text-[#5C564F] mb-1">{label}</label>
+                        <input
+                          type="number"
+                          value={session.bodyMeasurements[field] ?? ''}
+                          onChange={(e) =>
+                            updateSessionBodyMeasurements({
+                              ...session.bodyMeasurements,
+                              [field]: e.target.value ? Number(e.target.value) : undefined,
+                              provenance: 'user_confirmed',
+                            })
+                          }
+                          placeholder="—"
+                          className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 font-mono text-[#141413]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-[#5C564F] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={session.saveBodyToProfile}
+                      onChange={(e) => setSessionSaveBodyToProfile(e.target.checked)}
+                      className="accent-[#141413]"
+                    />
+                    <span>{t.create.saveBodyToProfileLabel}</span>
+                  </label>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Live Target Size vs Available Source Fabric Comparison */}
+          <div className="lg:col-span-4 space-y-5">
+            <div className="bg-white border border-[#E5DFD5] p-6 space-y-4">
+              <p className="text-xs font-medium text-[#8C7355]">
+                {isEn ? 'Target vs. Source Fabric Check' : 'Verificação de Tecido Alvo vs. Origem'}
+              </p>
+
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between border-b border-[#F2EDE6] pb-2">
+                  <span className="text-[#5C564F]">
+                    {isEn ? 'Available source fabric' : 'Tecido de origem estimado'}
+                  </span>
+                  <span className="font-mono text-[#141413] font-medium tabular-nums">
+                    {formatM2(sessionRecoveryTotals.minCm2)}–{formatM2(sessionRecoveryTotals.maxCm2)} m²
+                  </span>
+                </div>
+                <div className="flex items-center justify-between border-b border-[#F2EDE6] pb-2">
+                  <span className="text-[#5C564F]">
+                    {isEn ? 'Estimated target need' : 'Necessidade da nova peça'}
+                  </span>
+                  <span className="font-mono text-[#8C7355] font-medium tabular-nums">
+                    {formatM2(targetRequirement.requiredAreaMinCm2)}–
+                    {formatM2(targetRequirement.requiredAreaMaxCm2)} m²
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-[#FAF8F5] border border-[#E5DFD5] p-3.5 space-y-1.5 text-xs text-[#5C564F]">
+                <p className="text-[11px] font-medium text-[#141413]">
+                  {isEn ? 'Estimated Finished Dimensions' : 'Dimensões Acabadas Estimadas'}
+                </p>
+                <p>
+                  {isEn ? 'Chest/Bust' : 'Peito/Busto'}:{' '}
+                  <span className="font-mono text-[#141413]">{targetRequirement.finishedBustOrChestCm} cm</span> ·{' '}
+                  {isEn ? 'Waist' : 'Cintura'}:{' '}
+                  <span className="font-mono text-[#141413]">{targetRequirement.finishedWaistCm} cm</span>
+                </p>
+                <p>
+                  {isEn ? 'Hips' : 'Anca'}:{' '}
+                  <span className="font-mono text-[#141413]">{targetRequirement.finishedHipsCm} cm</span> ·{' '}
+                  {isEn ? 'Length' : 'Comprimento'}:{' '}
+                  <span className="font-mono text-[#141413]">{targetRequirement.finishedLengthCm} cm</span>
+                </p>
+                <p className="text-[11px] text-[#5C564F] pt-1">
+                  {isEn ? targetRequirement.explanationEn : targetRequirement.explanationPt}
+                </p>
+              </div>
+
+              {sessionRecoveryTotals.maxCm2 < targetRequirement.requiredAreaMinCm2 && (
+                <div className="border border-[#A15C07]/35 bg-[#FEF6EC] p-3 text-xs text-[#A15C07] flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    {isEn
+                      ? 'Your source clothes may have less fabric than needed for this target size. Proposals may suggest an additional panel or shorter silhouette.'
+                      : 'As peças selecionadas podem ter menos tecido do que o necessário para este tamanho alvo. As propostas poderão sugerir um painel adicional ou uma silhueta mais curta.'}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => void signInWithGoogle()}
-                  className="underline font-medium shrink-0 cursor-pointer"
+                  onClick={() => setSessionStep('proposals')}
+                  className="w-full py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  {t.auth.continueWithGoogle}
+                  <span>{isEn ? 'Continue to Step 3' : 'Avançar para o Passo 3'}</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setSessionStep('sources')}
+                  className="w-full py-2.5 border border-[#E5DFD5] bg-white text-[#5C564F] text-xs hover:text-[#141413] flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Back to Source Clothes' : 'Voltar à Roupa de Origem'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== STEP 3: GENERATE 3 PROPOSALS ==================== */}
+      {session.step === 'proposals' && (
+        <div className="space-y-6">
+          {/* Generation Action Bar (Live Gemini Primary + Clearly Labelled Offline Engine) */}
+          <div className="bg-white border border-[#E5DFD5] p-6 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h2 className="font-editorial text-2xl text-[#141413] font-normal">
+                  {t.create.proposalsTitle}
+                </h2>
+                <p className="text-xs text-[#5C564F] mt-1">
+                  {t.targetCategories[session.brief.targetCategory]} ·{' '}
+                  {isEn ? 'Target Size' : 'Tamanho Alvo'} {session.brief.targetSize} ·{' '}
+                  {session.brief.targetCutLabel} · {session.sourceGarments.length}{' '}
+                  {isEn ? 'source garment(s)' : 'peça(s) de origem'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  disabled={generatingLiveAi || generatingOffline}
+                  onClick={handleGenerateLiveGemini}
+                  className="px-5 py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 text-[#C7B8A1]" />
+                  <span>
+                    {generatingLiveAi
+                      ? t.create.generating
+                      : isEn
+                        ? 'Generate 3 Proposals with Google Gemini (Live AI)'
+                        : 'Gerar 3 Propostas com Google Gemini (IA em Direto)'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={generatingLiveAi || generatingOffline}
+                  onClick={() => handleGenerateOfflineProposals(0)}
+                  className="px-5 py-3 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 ${generatingOffline ? 'animate-spin' : ''}`} />
+                  <span>
+                    {generatingOffline
+                      ? isEn
+                        ? 'Rendering 3 Realistic Proposals...'
+                        : 'A gerar 3 Propostas Realistas...'
+                      : session.proposals.length > 0 && session.generationMode === 'local_engine'
+                        ? t.create.regenerateVariationsBtn
+                        : isEn
+                          ? 'Generate 3 Realistic Proposals (Offline Engine)'
+                          : 'Gerar 3 Propostas Realistas (Motor Criativo Offline)'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {generationError && (
+              <div
+                role="alert"
+                className="border border-[#A82424]/35 bg-[#FEF2F2] px-4 py-3 text-xs text-[#A82424] flex items-start gap-2.5"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{generationError}</span>
+              </div>
+            )}
+
+            {session.generationMode && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5DFD5] pt-3 text-xs text-[#5C564F]">
+                <span className="inline-flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#1B6B4A]" />
+                  {session.generationMode === 'live_ai'
+                    ? isEn
+                      ? 'Active Mode: Live Google Gemini AI (3 distinct creative concepts).'
+                      : 'Modo ativo: Google Gemini (IA em Direto — 3 propostas criativas distintas).'
+                    : isEn
+                      ? 'Active Mode: Offline Built-In Creative Engine (no external AI API called).'
+                      : 'Modo ativo: Motor Criativo Offline Incorporado (sem chamada a API externa de IA).'}
+                </span>
+                {session.proposals.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCompareModal(true)}
+                    className="inline-flex items-center gap-1.5 text-[#141413] font-medium underline cursor-pointer"
+                  >
+                    <Columns className="w-3.5 h-3.5" />
+                    {t.create.compareBtn}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 3 Proposal Cards Grid */}
+          {session.proposals.length > 0 && (
+            <div className="grid md:grid-cols-3 gap-5">
+              {session.proposals.map((proposal, index) => {
+                const isSelected = selectedProposal?.id === proposal.id;
+                const stageLabel =
+                  t.validationStages[proposal.validationStage] ?? proposal.validationStage;
+                return (
+                  <button
+                    key={proposal.id}
+                    type="button"
+                    onClick={() => {
+                      selectSessionProposal(proposal.id);
+                      setCustomTitle(proposal.name);
+                      setAiVisualNote(null);
+                    }}
+                    className={`text-left border transition-colors bg-white flex flex-col overflow-hidden cursor-pointer ${
+                      isSelected
+                        ? 'border-[#141413] ring-1 ring-[#141413]'
+                        : 'border-[#E5DFD5] hover:border-[#8C7355]'
+                    }`}
+                  >
+                    <div className="relative h-64 bg-[#F2EDE6] overflow-hidden">
+                      {proposal.previewImageUrl ? (
+                        <StudioImage
+                          src={proposal.previewImageUrl}
+                          alt={proposal.name}
+                          className="w-full h-full object-cover object-top"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center p-4 bg-[#FAF8F5]">
+                          <TechnicalFlatIllustration
+                            concept={proposal}
+                            view="front"
+                            targetCategory={session.brief.targetCategory}
+                          />
+                        </div>
+                      )}
+                      <span className="absolute top-3 left-3 px-2.5 py-1 bg-[#141413]/90 text-[#FAF8F5] text-[10px] font-mono">
+                        {isEn ? `Option 0${index + 1}` : `Proposta 0${index + 1}`}
+                      </span>
+                      {isSelected && (
+                        <span className="absolute top-3 right-3 px-2 py-1 bg-[#1B6B4A] text-white text-[10px] font-medium inline-flex items-center gap-1">
+                          <Check className="w-3 h-3" />
+                          {isEn ? 'Selected' : 'Selecionada'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                      <div>
+                        <h3 className="font-editorial text-xl text-[#141413] leading-snug">
+                          {proposal.name}
+                        </h3>
+                        <p className="text-xs text-[#5C564F] mt-1 line-clamp-2">
+                          {proposal.description}
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5">
+                          {proposal.paletteHexes.slice(0, 4).map((hex, i) => (
+                            <span
+                              key={`${proposal.id}-hex-${i}`}
+                              className="w-4 h-4 border border-[#E5DFD5]"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                          <span className="text-[11px] text-[#5C564F] ml-1 truncate">
+                            {proposal.cutLabel}
+                          </span>
+                        </div>
+                        <p className="text-[10px] font-mono text-[#8C7355]">{stageLabel}</p>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
 
-          {/* Action Bar: Single Clean Offline Realistic 3-Proposal Generator */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          {/* Selected Proposal Detail, Visuals, Refinement & Accept */}
+          {selectedProposal && (
+            <div className="grid lg:grid-cols-12 gap-6 items-start">
+              {/* Visual Inspector */}
+              <div className="lg:col-span-5 bg-white border border-[#E5DFD5] p-5 space-y-4">
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ['realistic', isEn ? 'Realistic View' : 'Vista Realista'],
+                      ['front', t.create.views.front],
+                      ['back', t.create.views.back],
+                      ['side', t.create.views.side],
+                      ['swatches', t.create.views.swatches],
+                    ] as const
+                  ).map(([tabId, label]) => (
+                    <button
+                      key={tabId}
+                      type="button"
+                      onClick={() => setPreviewTab(tabId)}
+                      className={`px-2.5 py-1.5 text-xs border cursor-pointer ${
+                        previewTab === tabId
+                          ? 'border-[#141413] bg-[#141413] text-[#FAF8F5]'
+                          : 'border-[#E5DFD5] bg-[#FAF8F5] text-[#5C564F] hover:text-[#141413]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="border border-[#E5DFD5] bg-[#FAF8F5] min-h-[360px] flex items-center justify-center overflow-hidden">
+                  {previewTab === 'realistic' && selectedProposal.previewImageUrl ? (
+                    <StudioImage
+                      src={selectedProposal.previewImageUrl}
+                      alt={selectedProposal.name}
+                      className="w-full max-h-[460px] object-contain bg-[#F2EDE6]"
+                    />
+                  ) : previewTab === 'swatches' ? (
+                    <div className="p-5 w-full space-y-3">
+                      <p className="text-xs font-medium text-[#8C7355]">
+                        {isEn ? 'Source Fabric Allocation' : 'Alocação dos Tecidos de Origem'}
+                      </p>
+                      {selectedProposal.fabricAllocations.map((alloc, i) => (
+                        <div
+                          key={`${alloc.garmentId}-${i}`}
+                          className="flex items-start gap-3 border border-[#E5DFD5] p-3 bg-white"
+                        >
+                          <span
+                            className="w-8 h-8 border border-[#E5DFD5] shrink-0 mt-0.5"
+                            style={{ backgroundColor: alloc.colorHex }}
+                          />
+                          <div className="text-xs">
+                            <p className="font-medium text-[#141413]">{alloc.garmentName}</p>
+                            <p className="text-[#5C564F] mt-0.5">{alloc.roleInDesign}</p>
+                            <p className="text-[11px] font-mono text-[#8C7355] mt-0.5">
+                              {alloc.estimatedAreaCm2 !== null
+                                ? `${cm2ToM2(alloc.estimatedAreaCm2)} m²`
+                                : isEn
+                                  ? 'Area pending measurement'
+                                  : 'Área pendente de medição'}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="p-5 w-full">
+                      <TechnicalFlatIllustration
+                        concept={selectedProposal}
+                        view={previewTab === 'realistic' ? 'front' : previewTab}
+                        targetCategory={session.brief.targetCategory}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {selectedProposal.visualSourceNote && (
+                  <p className="text-[11px] text-[#5C564F] leading-relaxed">
+                    {selectedProposal.visualSourceNote}
+                  </p>
+                )}
+
+                {/* Optional Live Gemini Visual Rendering with Source Reference Photos */}
+                <div className="border-t border-[#E5DFD5] pt-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={visualView}
+                      onChange={(e) =>
+                        setVisualView(e.target.value as 'front' | 'back' | 'side' | 'detail')
+                      }
+                      className="bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 text-xs text-[#141413]"
+                    >
+                      <option value="front">{isEn ? 'Front studio view' : 'Vista frontal'}</option>
+                      <option value="back">{isEn ? 'Back view' : 'Vista traseira'}</option>
+                      <option value="side">{isEn ? 'Side profile' : 'Perfil lateral'}</option>
+                      <option value="detail">{isEn ? 'Fabric detail' : 'Detalhe de tecido'}</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={generatingAiVisual}
+                      onClick={handleGenerateAiVisualForSelected}
+                      className="flex-1 px-3.5 py-2 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
+                    >
+                      {generatingAiVisual
+                        ? isEn
+                          ? 'Generating Gemini Visual...'
+                          : 'A gerar Visual IA...'
+                        : t.create.generateVisualBtn}
+                    </button>
+                  </div>
+                  {aiVisualNote && <p className="text-xs text-[#5C564F]">{aiVisualNote}</p>}
+                </div>
+              </div>
+
+              {/* Specification, Refinement & Accept */}
+              <div className="lg:col-span-7 bg-white border border-[#E5DFD5] p-6 space-y-5">
+                <div>
+                  <p className="text-xs font-mono text-[#8C7355]">
+                    {t.validationStages[selectedProposal.validationStage] ??
+                      selectedProposal.validationStage}
+                  </p>
+                  <h3 className="font-editorial text-2xl text-[#141413] mt-1 font-normal">
+                    {selectedProposal.name}
+                  </h3>
+                  <p className="text-sm text-[#5C564F] mt-2 leading-relaxed">
+                    {selectedProposal.description}
+                  </p>
+                </div>
+
+                {/* Honest Feasibility Summary */}
+                {selectedProposal.feasibilityReport && (
+                  <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 space-y-2 text-xs">
+                    <p className="text-[#141413] font-medium">
+                      {selectedProposal.feasibilityReport.summary}
+                    </p>
+                    <p className="text-[#5C564F]">
+                      {isEn ? '2D Rectangular Utilization' : 'Aproveitamento 2D Preliminar'}:{' '}
+                      <span className="font-mono text-[#141413] font-medium">
+                        {selectedProposal.feasibilityReport.utilizationPercent}%
+                      </span>{' '}
+                      · {isEn ? 'Pattern Pieces' : 'Peças de Molde'}:{' '}
+                      <span className="font-mono text-[#141413]">
+                        {selectedProposal.patternPieces.length}
+                      </span>
+                    </p>
+                    {selectedProposal.additionalMaterials.length > 0 && (
+                      <p className="text-[#8C7355]">
+                        {isEn ? 'Additional findings/materials' : 'Materiais adicionais sugeridos'}:{' '}
+                        {selectedProposal.additionalMaterials.join(', ')}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Sewing Sequence Preview */}
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-[#141413]">
+                    {isEn ? 'Construction Sequence' : 'Sequência de Confeção'}
+                  </p>
+                  <ol className="space-y-1.5 text-xs text-[#5C564F]">
+                    {selectedProposal.sewingSequence.slice(0, 6).map((step, i) => (
+                      <li key={i} className="flex gap-2">
+                        <Scissors className="w-3.5 h-3.5 text-[#8C7355] shrink-0 mt-0.5" />
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+
+                {/* Conversational Refinement */}
+                <form
+                  onSubmit={handleRefineSelected}
+                  className="border-t border-[#E5DFD5] pt-4 space-y-2.5"
+                >
+                  <label className="block text-xs font-medium text-[#141413]">
+                    {isEn ? 'Refine This Proposal' : 'Refinar Esta Proposta'}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={refinementInput}
+                      onChange={(e) => setRefinementInput(e.target.value)}
+                      placeholder={t.create.refinePlaceholder}
+                      className="flex-1 bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-xs text-[#141413]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={refining || !refinementInput.trim()}
+                      className="px-4 py-2 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-40 cursor-pointer"
+                    >
+                      {refining ? t.create.refining : t.create.refineBtn}
+                    </button>
+                  </div>
+                  {refinementMessage && (
+                    <p className="text-xs text-[#1B6B4A]">{refinementMessage}</p>
+                  )}
+                </form>
+
+                {/* Accept & Save to Unified Project Workspace */}
+                <div className="border-t border-[#E5DFD5] pt-5 space-y-3">
+                  <div>
+                    <label className="block text-xs text-[#5C564F] mb-1">
+                      {isEn ? 'Project Title' : 'Título do Projeto'}
+                    </label>
+                    <input
+                      type="text"
+                      value={customTitle || selectedProposal.name}
+                      onChange={(e) => setCustomTitle(e.target.value)}
+                      className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                    />
+                  </div>
+
+                  <label className="flex items-start gap-2.5 text-xs text-[#5C564F] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={saveVisualWithConsent}
+                      onChange={(e) => setSaveVisualWithConsent(e.target.checked)}
+                      className="mt-0.5 accent-[#141413]"
+                    />
+                    <span>{t.create.saveVisualConsentLabel}</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={accepting}
+                    onClick={handleAcceptProposal}
+                    className="w-full py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-[#C7B8A1]" />
+                    <span>
+                      {accepting
+                        ? t.common.loading
+                        : isEn
+                          ? 'Accept & Open Project Workspace'
+                          : 'Aceitar e Abrir Espaço do Projeto'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Back to Step 2 */}
+          <div>
             <button
               type="button"
-              onClick={() => setSessionStep('measurements')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 border border-[#E5DFD5] bg-white text-xs text-[#141413] hover:bg-[#FAF8F5] cursor-pointer"
+              onClick={() => setSessionStep('design_brief')}
+              className="px-4 py-2.5 border border-[#E5DFD5] bg-white text-[#5C564F] text-xs hover:text-[#141413] inline-flex items-center gap-2 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{t.common.back}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={generating}
-              onClick={() => void handleGenerateLocalEngine()}
-              className="inline-flex items-center gap-2.5 px-6 py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
-            >
-              {generating ? (
-                <RefreshCw className="w-4 h-4 animate-spin text-[#C7B8A1]" />
-              ) : (
-                <Wand2 className="w-4 h-4 text-[#C7B8A1]" />
-              )}
-              <span>{generating ? t.create.generating : t.create.generateLocalBtn}</span>
+              <span>{isEn ? 'Back to Step 2' : 'Voltar ao Passo 2'}</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* ==================== STEP 4: 3 PROPOSALS, COMPARISON, REFINEMENT & ACCEPT ==================== */}
-      {session.step === 'proposals' && (
-        <div className="space-y-8">
-          {session.proposals.length === 0 ? (
-            <div className="bg-white border border-[#E5DFD5] p-10 text-center space-y-4">
-              <p className="font-editorial text-2xl text-[#141413]">
-                {isEn ? 'No proposals generated yet' : 'Ainda sem propostas geradas'}
-              </p>
-              <p className="text-xs text-[#5C564F]">
-                {isEn
-                  ? 'Return to Step 3 to choose your target garment, dynamic cut, and generate 3 distinct proposals.'
-                  : 'Regresse ao Passo 3 para escolher a peça alvo, corte dinâmico e gerar 3 propostas distintas.'}
-              </p>
+      {/* Side-by-Side Comparison Modal */}
+      {showCompareModal && session.proposals.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-5xl max-h-[88vh] overflow-y-auto border border-[#E5DFD5] bg-[#FAF8F5] p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-[#E5DFD5] pb-3">
+              <h3 className="font-editorial text-2xl text-[#141413] font-normal">
+                {isEn ? 'Compare 3 Proposals' : 'Comparação das 3 Propostas'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setSessionStep('design_brief')}
-                className="px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium cursor-pointer"
+                onClick={() => setShowCompareModal(false)}
+                className="px-3 py-1.5 border border-[#E5DFD5] bg-white text-xs text-[#141413] cursor-pointer"
               >
-                {t.create.stepBrief}
+                {t.common.close}
               </button>
             </div>
-          ) : (
-            <>
-              {/* Honest Mode & Separation Banner */}
-              <div className="bg-[#F2EDE6] border border-[#E5DFD5] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex items-start gap-2.5 max-w-3xl">
-                  <ShieldCheck className="w-4 h-4 text-[#8C7355] shrink-0 mt-0.5" />
-                  <span className="text-[#5C564F]">
-                    <strong className="text-[#141413]">
-                      {session.generationMode === 'local_engine'
-                        ? isEn
-                          ? 'BUILT-IN CREATIVE ENGINE (OFFLINE · NO EXTERNAL AI) — '
-                          : 'MOTOR CRIATIVO PRÓPRIO (OFFLINE · SEM MODELOS EXTERNOS) — '
-                        : session.generationMode === 'demo_example'
-                          ? isEn
-                            ? 'DEMONSTRATION EXAMPLE (0 credits) — '
-                            : 'EXEMPLO DE DEMONSTRAÇÃO (0 créditos) — '
-                          : isEn
-                            ? 'LIVE GEMINI AI PROPOSALS — '
-                            : 'PROPOSTAS IA GOOGLE GEMINI — '}
-                    </strong>
-                    {t.create.separationNotice}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={generating}
-                    onClick={() => void handleGenerateLocalEngine()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#141413] text-[#FAF8F5] font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${generating ? 'animate-spin' : ''}`} />
-                    <span>{generating ? t.create.generating : t.create.regenerateVariationsBtn}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCompareOpen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#141413] text-[#141413] font-medium cursor-pointer"
-                  >
-                    <Columns className="w-3.5 h-3.5" />
-                    <span>{t.create.compareBtn}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* 3 Distinct Realistic Visual Proposal Cards — ALWAYS 3 visible side-by-side on mobile & desktop */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-xs text-[#5C564F]">
-                  <span className="font-medium text-[#141413]">
-                    {isEn
-                      ? `3 Generated Proposals — tap any option to inspect`
-                      : `3 Propostas Geradas — toque em cada opção para comparar`}
-                  </span>
-                  <span className="font-mono text-[11px] text-[#8C7355]">
-                    {session.proposals.length}/3
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2.5 md:gap-5">
-                  {session.proposals.map((prop, index) => {
-                    const selected = selectedProposal?.id === prop.id;
-                    const status = prop.feasibilityReport?.status;
-                    return (
-                      <button
-                        key={prop.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => {
-                          selectSessionProposal(prop.id);
-                          setCustomTitle(prop.name);
-                          setActivePreviewTab('front');
-                        }}
-                        className={`text-left border transition-all cursor-pointer flex flex-col overflow-hidden ${
-                          selected
-                            ? 'bg-[#141413] text-[#FAF8F5] border-[#141413] ring-2 ring-[#8C7355]/50'
-                            : 'bg-white text-[#141413] border-[#E5DFD5] hover:border-[#8C7355]'
-                        }`}
-                      >
-                        {/* Realistic Garment Photograph Thumbnail directly inside each of the 3 cards */}
-                        <div className="relative aspect-[3/4] w-full bg-[#EFEAE1] overflow-hidden border-b border-current/10">
-                          {prop.previewImageUrl ? (
-                            <img
-                              src={prop.previewImageUrl}
-                              alt={prop.name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center p-2">
-                              <TechnicalFlatIllustration
-                                concept={prop}
-                                view="front"
-                                targetCategory={prop.targetCategory}
-                              />
-                            </div>
-                          )}
-                          <span
-                            className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono ${
-                              selected
-                                ? 'bg-[#141413] text-[#FAF8F5]'
-                                : 'bg-white/90 text-[#141413]'
-                            }`}
-                          >
-                            0{index + 1}
-                          </span>
-                        </div>
-
-                        <div className="p-2.5 md:p-4 flex flex-col justify-between flex-1 gap-2">
-                          <div className="space-y-1">
-                            <div className="hidden md:flex items-center justify-between gap-2 text-[11px] font-mono">
-                              <span className={selected ? 'text-[#C7B8A1]' : 'text-[#8C7355]'}>
-                                {t.styles[prop.style]}
-                              </span>
-                              <span className={selected ? 'text-[#C7B8A1]' : 'text-[#5C564F]'}>
-                                ~{prop.estimatedLaborHours}h
-                              </span>
-                            </div>
-                            <h3 className="font-editorial text-xs sm:text-sm md:text-lg font-normal leading-snug line-clamp-2">
-                              {prop.name}
-                            </h3>
-                            <p
-                              className={`max-md:hidden text-xs leading-relaxed line-clamp-2 ${
-                                selected ? 'text-[#E5DFD5]' : 'text-[#5C564F]'
-                              }`}
-                            >
-                              {prop.description}
-                            </p>
-                          </div>
-
-                          <div className="pt-2 border-t border-current/15 flex flex-wrap items-center justify-between gap-1 text-[10px] md:text-[11px] font-mono">
-                            <span className="truncate max-w-full">{prop.cutLabel}</span>
-                            {status && (
-                              <span
-                                className={`hidden sm:inline-block px-1.5 py-0.5 ${
-                                  status === 'FEASIBLE'
-                                    ? 'bg-[#1B6B4A] text-white'
-                                    : status === 'NOT_FEASIBLE'
-                                      ? 'bg-[#8C2F2B] text-white'
-                                      : 'bg-[#8C7355] text-white'
-                                }`}
-                              >
-                                {t.feasibilityStatuses[status]}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Side-by-Side Comparison Matrix */}
-              {compareOpen && (
-                <div className="bg-white border border-[#E5DFD5] overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead>
-                      <tr className="bg-[#FAF8F5] border-b border-[#E5DFD5] text-[#5C564F]">
-                        <th className="py-3 px-4 font-medium">{isEn ? 'Criterion' : 'Critério'}</th>
-                        {session.proposals.map((p) => (
-                          <th key={p.id} className="py-3 px-4 font-medium text-[#141413]">
-                            {p.name}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#F2EDE6]">
-                      <tr>
-                        <td className="py-2.5 px-4 text-[#5C564F]">{isEn ? 'Cut' : 'Corte'}</td>
-                        {session.proposals.map((p) => (
-                          <td key={p.id} className="py-2.5 px-4">
-                            {p.cutLabel}
-                          </td>
-                        ))}
-                      </tr>
-                      <tr>
-                        <td className="py-2.5 px-4 text-[#5C564F]">
-                          {isEn ? 'Complexity / Labor' : 'Complexidade / Horas'}
-                        </td>
-                        {session.proposals.map((p) => (
-                          <td key={p.id} className="py-2.5 px-4 font-mono">
-                            {p.complexity} · {p.estimatedLaborHours}h
-                          </td>
-                        ))}
-                      </tr>
-                      <tr>
-                        <td className="py-2.5 px-4 text-[#5C564F]">
-                          {isEn ? '2D Feasibility' : 'Viabilidade 2D'}
-                        </td>
-                        {session.proposals.map((p) => (
-                          <td key={p.id} className="py-2.5 px-4 font-mono">
-                            {p.feasibilityReport
-                              ? t.feasibilityStatuses[p.feasibilityReport.status]
-                              : t.validationStages[p.validationStage]}
-                          </td>
-                        ))}
-                      </tr>
-                      <tr>
-                        <td className="py-2.5 px-4 text-[#5C564F]">
-                          {isEn ? 'Unplaced Pieces' : 'Peças sem Encaixe'}
-                        </td>
-                        {session.proposals.map((p) => (
-                          <td key={p.id} className="py-2.5 px-4 font-mono">
-                            {p.feasibilityReport?.unplacedPieces.length ?? 0}
-                          </td>
-                        ))}
-                      </tr>
-                      <tr>
-                        <td className="py-2.5 px-4 text-[#5C564F]">
-                          {isEn ? 'Additional Materials' : 'Materiais Adicionais'}
-                        </td>
-                        {session.proposals.map((p) => (
-                          <td key={p.id} className="py-2.5 px-4">
-                            {p.additionalMaterials.join(', ') || '—'}
-                          </td>
-                        ))}
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {/* Selected Proposal Detailed Studio View */}
-              {selectedProposal && (
-                <div className="grid lg:grid-cols-12 gap-8 items-start">
-                  {/* Left: Visual / Technical Flat Preview + Swatches */}
-                  <div className="lg:col-span-5 bg-white border border-[#E5DFD5] p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F2EDE6]">
-                      <div className="flex gap-1 text-xs">
-                        {(
-                          [
-                            ['front', isEn ? 'Realistic Photo' : 'Foto Realista'],
-                            ['back', isEn ? 'Technical Flat' : 'Desenho Técnico'],
-                            ['swatches', isEn ? 'Fabrics Used' : 'Tecidos Usados'],
-                          ] as const
-                        ).map(([tab, label]) => (
-                          <button
-                            key={tab}
-                            type="button"
-                            onClick={() => setActivePreviewTab(tab)}
-                            className={`px-2.5 py-1 cursor-pointer whitespace-nowrap ${
-                              activePreviewTab === tab
-                                ? 'bg-[#141413] text-[#FAF8F5]'
-                                : 'text-[#5C564F] hover:text-[#141413]'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                      <span className="text-[10px] font-mono text-[#8C7355]">
-                        {selectedProposal.visualKind === 'local_realistic'
-                          ? isEn
-                            ? 'OFFLINE STUDIO COMPOSITE'
-                            : 'FOTO DE ESTÚDIO · OFFLINE'
-                          : isEn
-                            ? 'TECHNICAL FLAT'
-                            : 'DESENHO TÉCNICO'}
+            <div className="grid md:grid-cols-3 gap-4">
+              {session.proposals.map((p, idx) => (
+                <div key={p.id} className="border border-[#E5DFD5] bg-white p-4 space-y-3">
+                  <p className="text-[11px] font-mono text-[#8C7355]">
+                    0{idx + 1} · {p.cutLabel}
+                  </p>
+                  <h4 className="font-editorial text-xl text-[#141413]">{p.name}</h4>
+                  <p className="text-xs text-[#5C564F] leading-relaxed">{p.description}</p>
+                  <div className="text-xs space-y-1 border-t border-[#F2EDE6] pt-3 text-[#5C564F]">
+                    <p>
+                      {isEn ? 'Pieces' : 'Peças de molde'}:{' '}
+                      <span className="font-mono text-[#141413]">{p.patternPieces.length}</span>
+                    </p>
+                    <p>
+                      {isEn ? '2D Utilization' : 'Aproveitamento 2D'}:{' '}
+                      <span className="font-mono text-[#1B6B4A]">
+                        {p.feasibilityReport?.utilizationPercent ?? 0}%
                       </span>
-                    </div>
-
-                    {activePreviewTab === 'swatches' ? (
-                      <div className="space-y-3 py-2">
-                        {selectedProposal.fabricAllocations.map((alloc, i) => {
-                          const srcGarment = session.sourceGarments.find(
-                            (g) => g.id === alloc.garmentId,
-                          );
-                          const realThumb = srcGarment?.tempPhotos?.[0]?.objectUrl;
-                          return (
-                            <div
-                              key={`${alloc.garmentId}-${i}`}
-                              className="flex items-start gap-3 p-3 bg-[#FAF8F5] border border-[#E5DFD5] text-xs"
-                            >
-                              {realThumb ? (
-                                <img
-                                  src={realThumb}
-                                  alt={alloc.garmentName}
-                                  referrerPolicy="no-referrer"
-                                  className="w-10 h-10 object-cover border border-[#141413]/20 shrink-0"
-                                />
-                              ) : (
-                                <div
-                                  className="w-10 h-10 border border-[#141413]/20 shrink-0"
-                                  style={{ backgroundColor: alloc.colorHex }}
-                                />
-                              )}
-                              <div className="min-w-0">
-                                <p className="font-medium text-[#141413]">{alloc.garmentName}</p>
-                                <p className="text-[#5C564F]">{alloc.roleInDesign}</p>
-                                <p className="text-[11px] font-mono text-[#8C7355] mt-0.5">
-                                  {t.fabrics[alloc.fabricType]} · ~
-                                  {cm2ToM2(alloc.estimatedAreaCm2).toFixed(2)} m²
-                                </p>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : activePreviewTab === 'front' && selectedProposal.previewImageUrl ? (
-                      <div className="space-y-3">
-                        <div className="aspect-[3/4] w-full bg-[#EFEAE1] border border-[#E5DFD5] overflow-hidden">
-                          <StudioImage
-                            src={selectedProposal.previewImageUrl}
-                            alt={selectedProposal.name}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        {/* Source Fabrics Strip showing actual uploaded photos / fabric colors draped onto this proposal */}
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          {selectedProposal.fabricAllocations.map((alloc, i) => {
-                            const srcGarment = session.sourceGarments.find(
-                              (g) => g.id === alloc.garmentId,
-                            );
-                            const realThumb = srcGarment?.tempPhotos?.[0]?.objectUrl;
-                            return (
-                              <div
-                                key={`${alloc.garmentId}-strip-${i}`}
-                                className="inline-flex items-center gap-1.5 text-[11px] text-[#5C564F]"
-                              >
-                                {realThumb ? (
-                                  <img
-                                    src={realThumb}
-                                    alt={alloc.garmentName}
-                                    referrerPolicy="no-referrer"
-                                    className="w-4 h-4 object-cover border border-[#141413]/20"
-                                  />
-                                ) : (
-                                  <span
-                                    className="w-3.5 h-3.5 inline-block border border-[#141413]/20"
-                                    style={{ backgroundColor: alloc.colorHex }}
-                                  />
-                                )}
-                                <span className="truncate max-w-[140px]">{alloc.garmentName}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                        {selectedProposal.visualSourceNote && (
-                          <p className="text-[11px] text-[#5C564F] leading-relaxed">
-                            {selectedProposal.visualSourceNote}
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <TechnicalFlatIllustration
-                          concept={selectedProposal}
-                          view={activePreviewTab === 'back' ? 'front' : activePreviewTab}
-                          targetCategory={selectedProposal.targetCategory}
-                        />
-                        <p className="text-[11px] text-[#5C564F] text-center">
-                          {isEn
-                            ? 'Technical 2D pattern schematic with real dimensions and seam allowance.'
-                            : 'Desenho técnico 2D do molde com dimensões reais e margem de costura.'}
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Offline Photo Export Button */}
-                    {selectedProposal.previewImageUrl && (
-                      <div className="pt-3 border-t border-[#F2EDE6]">
-                        <button
-                          type="button"
-                          onClick={handleDownloadPreview}
-                          className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 border border-[#E5DFD5] bg-[#FAF8F5] text-xs text-[#141413] hover:bg-[#F2EDE6] cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5 text-[#8C7355]" />
-                          <span>
-                            {isEn ? 'Download Studio Photo (.jpg)' : 'Guardar Foto Realista (.jpg)'}
-                          </span>
-                        </button>
-                      </div>
-                    )}
+                    </p>
+                    <p>
+                      {isEn ? 'Status' : 'Estado'}:{' '}
+                      <span className="text-[#141413]">
+                        {t.validationStages[p.validationStage] ?? p.validationStage}
+                      </span>
+                    </p>
                   </div>
-
-                  {/* Right: Honest Feasibility + Conversational Refinement + Explicit Acceptance */}
-                  <div className="lg:col-span-7 space-y-6">
-                    {/* Feasibility Card */}
-                    {selectedProposal.feasibilityReport && (
-                      <div className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h3 className="font-editorial text-xl text-[#141413]">
-                            {t.patterns.feasibilityTitle}
-                          </h3>
-                          <span
-                            className={`text-[11px] font-mono px-2.5 py-1 ${
-                              selectedProposal.feasibilityReport.status === 'FEASIBLE'
-                                ? 'bg-[#1B6B4A] text-white'
-                                : selectedProposal.feasibilityReport.status === 'NOT_FEASIBLE'
-                                  ? 'bg-[#8C2F2B] text-white'
-                                  : 'bg-[#8C7355] text-white'
-                            }`}
-                          >
-                            {t.feasibilityStatuses[selectedProposal.feasibilityReport.status]}
-                          </span>
-                        </div>
-
-                        <p className="text-xs text-[#5C564F] leading-relaxed">
-                          <strong className="text-[#141413]">
-                            {t.validationStages[selectedProposal.feasibilityReport.validationStage]}:
-                          </strong>{' '}
-                          {selectedProposal.feasibilityReport.summary}
-                        </p>
-
-                        <p className="text-[11px] text-[#8C7355] bg-[#FAF8F5] border border-[#E5DFD5] p-3">
-                          {t.patterns.rectangularDisclaimer}
-                        </p>
-
-                        {selectedProposal.feasibilityReport.missingMeasurements.length > 0 && (
-                          <div className="bg-[#FAF0EE] border border-[#8C2F2B]/30 p-3 space-y-2 text-xs">
-                            <div className="flex items-center gap-1.5 font-medium text-[#8C2F2B]">
-                              <AlertTriangle className="w-3.5 h-3.5" />
-                              <span>
-                                {isEn
-                                  ? 'Physical panel measurements missing:'
-                                  : 'Medições físicas em falta nos painéis:'}
-                              </span>
-                            </div>
-                            <ul className="list-disc pl-5 text-[#5C564F] space-y-0.5">
-                              {selectedProposal.feasibilityReport.missingMeasurements
-                                .slice(0, 4)
-                                .map((m, i) => (
-                                  <li key={i}>{m}</li>
-                                ))}
-                            </ul>
-                            <button
-                              type="button"
-                              onClick={() => setSessionStep('measurements')}
-                              className="inline-flex items-center gap-1 underline text-[#141413] font-medium cursor-pointer"
-                            >
-                              <Ruler className="w-3 h-3" />
-                              <span>
-                                {isEn
-                                  ? 'Go to Step 2 to measure panels in cm'
-                                  : 'Ir para Passo 2 · Inserir medidas em cm'}
-                              </span>
-                            </button>
-                          </div>
-                        )}
-
-                        <div className="grid sm:grid-cols-2 gap-4 pt-2 text-xs">
-                          <div className="space-y-1.5">
-                            <p className="font-medium text-[#141413] inline-flex items-center gap-1.5">
-                              <Scissors className="w-3.5 h-3.5 text-[#8C7355]" />
-                              <span>
-                                {isEn ? 'Pattern Pieces' : 'Peças de Molde'} (
-                                {selectedProposal.patternPieces.length})
-                              </span>
-                            </p>
-                            <ul className="space-y-1 text-[#5C564F]">
-                              {selectedProposal.patternPieces.map((pp) => (
-                                <li key={pp.id} className="font-mono text-[11px]">
-                                  {pp.quantity}× {pp.name} ({pp.widthCm}×{pp.heightCm} cm)
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                          <div className="space-y-1.5">
-                            <p className="font-medium text-[#141413]">
-                              {isEn ? 'Sewing Sequence' : 'Sequência de Costura'}
-                            </p>
-                            <ul className="space-y-1 text-[#5C564F]">
-                              {selectedProposal.sewingSequence.slice(0, 4).map((step, i) => (
-                                <li key={i} className="text-[11px]">
-                                  {step}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Conversational Refinement */}
-                    <div className="bg-white border border-[#E5DFD5] p-6 space-y-3">
-                      <h3 className="font-editorial text-lg text-[#141413]">
-                        {isEn ? 'Conversational Refinement' : 'Refinamento Conversacional'}
-                      </h3>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={refineText}
-                          onChange={(e) => setRefineText(e.target.value)}
-                          placeholder={t.create.refinePlaceholder}
-                          className="flex-1 min-w-0 border border-[#E5DFD5] px-3 py-2 text-xs text-[#141413]"
-                        />
-                        <button
-                          type="button"
-                          disabled={refining || !refineText.trim()}
-                          onClick={() => void handleRefine()}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 border border-[#141413] bg-white text-xs font-medium text-[#141413] hover:bg-[#F2EDE6] disabled:opacity-40 cursor-pointer"
-                        >
-                          {refining ? (
-                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Wand2 className="w-3.5 h-3.5" />
-                          )}
-                          <span>{refining ? t.create.refining : t.create.refineBtn}</span>
-                        </button>
-                      </div>
-                      {refineNotice && (
-                        <p className="text-[11px] text-[#5C564F]">{refineNotice}</p>
-                      )}
-                    </div>
-
-                    {/* Explicit Acceptance & Save Box */}
-                    <div className="bg-[#FAF8F5] border-2 border-[#141413] p-6 space-y-4">
-                      <div className="flex items-start gap-2.5">
-                        <CheckCircle2 className="w-5 h-5 text-[#1B6B4A] shrink-0 mt-0.5" />
-                        <div>
-                          <h3 className="font-editorial text-xl text-[#141413]">
-                            {t.create.acceptAndSaveBtn}
-                          </h3>
-                          <p className="text-xs text-[#5C564F] mt-0.5">
-                            {isEn
-                              ? 'Only this accepted creation will be saved to My Creations. All temporary source garment photographs will be immediately cleared from browser memory.'
-                              : 'Apenas esta criação aceite será guardada em As Minhas Criações. Todas as fotografias temporárias das peças de origem serão limpas de imediato da memória.'}
-                          </p>
-                        </div>
-                      </div>
-
-                      <label className="block space-y-1 text-xs">
-                        <span className="text-[#5C564F]">
-                          {isEn ? 'Creation Title' : 'Título da Criação'}
-                        </span>
-                        <input
-                          type="text"
-                          value={customTitle}
-                          onChange={(e) => setCustomTitle(e.target.value)}
-                          placeholder={selectedProposal.name}
-                          className="w-full border border-[#E5DFD5] bg-white px-3 py-2 text-sm text-[#141413]"
-                        />
-                      </label>
-
-                      <label className="flex items-start gap-2.5 text-xs text-[#5C564F] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={saveVisualConsent}
-                          onChange={(e) => setSaveVisualConsent(e.target.checked)}
-                          className="mt-0.5 accent-[#141413]"
-                        />
-                        <span>{t.create.saveVisualConsentLabel}</span>
-                      </label>
-
-                      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setSessionStep('design_brief')}
-                          className="text-xs text-[#5C564F] hover:text-[#141413] underline cursor-pointer"
-                        >
-                          {isEn ? 'Adjust brief & regenerate' : 'Ajustar pedido e regenerar'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={savingCreation}
-                          onClick={() => void handleAcceptAndSave()}
-                          className="inline-flex items-center gap-2 px-6 py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
-                        >
-                          <Check className="w-4 h-4" />
-                          <span>
-                            {savingCreation ? t.common.loading : t.create.acceptAndSaveBtn}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selectSessionProposal(p.id);
+                      setShowCompareModal(false);
+                    }}
+                    className="w-full py-2 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] cursor-pointer"
+                  >
+                    {isEn ? 'Select This Option' : 'Selecionar Esta Proposta'}
+                  </button>
                 </div>
-              )}
-            </>
-          )}
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </div>

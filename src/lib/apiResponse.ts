@@ -195,14 +195,22 @@ function normalizeStretch(raw: unknown): StretchLevel {
   return 'none';
 }
 
-function clampPositiveNumber(raw: unknown, fallback: number): number {
+function parsePositiveNumberOrNull(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
   const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
+  return Number.isFinite(n) && n > 0 ? Number(n.toFixed(2)) : null;
+}
+
+function parseQuantity(raw: unknown): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 1 ? Math.round(n) : 1;
 }
 
 /**
- * Normalizes Gemini's raw concept payload into valid FashionConcept objects so UI labels,
- * color swatches, and the 2D fabric optimizer never encounter undefined enum keys or invalid dimensions.
+ * Normalizes Gemini's raw concept payload into valid FashionConcept objects.
+ * HONESTY RULE: Never injects fabricated fallback numbers (such as 1200 cm², 25 cm, 35 cm, 1.5 cm, or 4 hours)
+ * when the AI omits a measurement—missing numeric dimensions remain `null` so the feasibility engine
+ * and cost estimator report missing data transparently.
  */
 export function normalizeAiConcepts(
   rawConcepts: unknown,
@@ -236,7 +244,7 @@ export function normalizeAiConcepts(
               ? alloc.sectionsUsed.map((s: unknown) => String(s)).filter(Boolean)
               : [],
             roleInDesign: String(alloc?.roleInDesign || ''),
-            estimatedAreaCm2: clampPositiveNumber(alloc?.estimatedAreaCm2, 1200),
+            estimatedAreaCm2: parsePositiveNumberOrNull(alloc?.estimatedAreaCm2),
           };
         })
       : [];
@@ -248,12 +256,13 @@ export function normalizeAiConcepts(
           return {
             id: String(pp?.id || `piece-${idx + 1}-${pIdx + 1}`),
             name: String(pp?.name || (language === 'en' ? `Panel ${pIdx + 1}` : `Molde ${pIdx + 1}`)),
-            quantity: Math.max(1, Math.round(clampPositiveNumber(pp?.quantity, 1))),
-            widthCm: clampPositiveNumber(pp?.widthCm, 25),
-            heightCm: clampPositiveNumber(pp?.heightCm, 35),
-            seamAllowanceCm: clampPositiveNumber(pp?.seamAllowanceCm, 1.5),
-            requiredMaterial: String(
-              pp?.requiredMaterial || matchedGarment?.fabricType || 'unknown',
+            quantity: parseQuantity(pp?.quantity),
+            widthCm: parsePositiveNumberOrNull(pp?.widthCm),
+            heightCm: parsePositiveNumberOrNull(pp?.heightCm),
+            seamAllowanceCm: parsePositiveNumberOrNull(pp?.seamAllowanceCm),
+            requiredMaterial: normalizeFabricType(
+              pp?.requiredMaterial,
+              matchedGarment?.fabricType ?? 'unknown',
             ),
             sourceGarmentId: String(
               pp?.sourceGarmentId || matchedGarment?.id || `src-${idx + 1}`,
@@ -263,6 +272,7 @@ export function normalizeAiConcepts(
             ),
             grainLocked: typeof pp?.grainLocked === 'boolean' ? pp.grainLocked : true,
             stretchRequired: normalizeStretch(pp?.stretchRequired),
+            notes: typeof pp?.notes === 'string' && pp.notes.trim() ? pp.notes.trim() : undefined,
           };
         })
       : [];
@@ -272,6 +282,21 @@ export function normalizeAiConcepts(
           .map((hex: unknown) => (typeof hex === 'string' ? hex.trim() : ''))
           .filter((hex: string) => /^#[0-9A-Fa-f]{6}$/.test(hex))
       : [];
+
+    const missingInfo = Array.isArray(c?.missingInformation)
+      ? c.missingInformation.map((m: unknown) => String(m)).filter(Boolean)
+      : [];
+    const hasMissingPieceDims = normalizedPieces.some(
+      (p: { widthCm: number | null; heightCm: number | null }) =>
+        p.widthCm === null || p.heightCm === null,
+    );
+    if (hasMissingPieceDims) {
+      missingInfo.push(
+        language === 'en'
+          ? 'One or more pattern pieces lack exact cm dimensions and require manual or atelier drafting.'
+          : 'Uma ou mais peças de molde não têm dimensões exatas em cm e requerem medição manual ou modelagem de ateliê.',
+      );
+    }
 
     return {
       id: String(c?.id || `ai-proposal-${Date.now()}-${idx + 1}`),
@@ -300,13 +325,17 @@ export function normalizeAiConcepts(
         ? c.sewingSequence.map((s: unknown) => String(s)).filter(Boolean)
         : [],
       assemblyNotes: String(c?.assemblyNotes || ''),
-      estimatedLaborHours: clampPositiveNumber(c?.estimatedLaborHours, 4),
+      estimatedLaborHours: parsePositiveNumberOrNull(c?.estimatedLaborHours),
       complexity: normalizeComplexity(c?.complexity, brief.complexity),
+      technicalLimitations: Array.isArray(c?.technicalLimitations)
+        ? c.technicalLimitations.map((s: unknown) => String(s)).filter(Boolean)
+        : [],
+      missingInformation: missingInfo,
       paletteHexes:
         paletteHexes.length > 0
           ? paletteHexes
           : garments.slice(0, 3).map((g) => g.mainColorHex || '#141413'),
-      validationStage: 'preliminary_technical',
+      validationStage: hasMissingPieceDims ? 'measurements_required' : 'preliminary_technical',
       originalGarmentIds: garments.map((g) => g.id),
       visualKind: 'schematic_flat',
       visualSourceNote:

@@ -29,9 +29,15 @@ jobs:
       - name: Instalar dependências
         run: npm install --legacy-peer-deps --no-audit --no-fund
 
+      # NOTA DE ARQUITETURA:
+      # O GitHub Pages aloja apenas a SPA estática (motor criativo offline + Firebase client).
+      # Para ativar Google Gemini em direto, validação de ateliê e pagamentos Stripe em produção,
+      # aloja o servidor full-stack (server.ts) no Google Cloud Run e define a variável de repositório
+      # VITE_API_BASE_URL (e ALLOWED_ORIGINS no Cloud Run).
       - name: Compilar site para GitHub Pages
         env:
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
         run: |
           npm run build
           cp dist/index.html dist/404.html

@@ -64,10 +64,16 @@ export type StretchLevel = 'none' | 'low' | 'medium' | 'high';
 export type FabricThickness = 'light' | 'medium' | 'heavy';
 
 export type DataProvenance =
+  | 'standard_size_estimate'
   | 'visually_detected'
   | 'ai_estimated'
+  | 'user_reported_garment'
   | 'user_confirmed'
   | 'physically_measured';
+
+export type CommercialSize = 'XS' | 'S' | 'M' | 'L' | 'XL' | 'XXL' | 'XXXL' | 'Other' | 'Unknown';
+export type SizingProfile = 'womenswear' | 'menswear' | 'unisex';
+export type TargetFit = 'fitted' | 'regular' | 'relaxed' | 'oversized';
 
 export type PhotoAngle =
   | 'front'
@@ -159,6 +165,23 @@ export interface FinalGarmentMeasurements {
   fitNotes?: string;
 }
 
+export interface RecoveryRangeSummary {
+  grossAreaCm2: number;
+  expectedUsableCm2: number;
+  usableMinCm2: number;
+  usableMaxCm2: number;
+  damagedAreaCm2: number;
+  seamAndCuttingLossCm2: number;
+  confidence: 'low' | 'medium' | 'higher';
+  confidenceReasonPt: string;
+  confidenceReasonEn: string;
+  profileId: SizingProfile;
+  profileVersion: string;
+  euNumericRef: string;
+  summaryPt?: string;
+  summaryEn?: string;
+}
+
 /**
  * TEMPORARY SOURCE GARMENT inside an active CreationSession.
  * Original photos remain strictly in React memory and are stripped prior to saving any project.
@@ -168,7 +191,8 @@ export interface SessionSourceGarment {
   name: string;
   category: GarmentCategory;
   brand?: string;
-  commercialSize: 'XS' | 'S' | 'M' | 'L' | 'XL' | 'XXL' | 'Other' | 'Unknown';
+  commercialSize: CommercialSize;
+  sizingProfile?: SizingProfile;
   mainColor: string;
   mainColorHex: string;
   secondaryColors: string[];
@@ -189,14 +213,19 @@ export interface SessionSourceGarment {
   measurements: SourceGarmentMeasurements;
   aiAnalysis?: {
     silhouette: string;
+    fabricAppearance?: string;
+    patternsAndPrints?: string;
+    drapeClues?: string;
     visibleConstruction: string[];
     detectedFastenings: string[];
     reusableSections: string[];
+    detailsWorthPreserving?: string[];
     missingMeasurements: string[];
     confidenceNote: string;
     analyzedAt: string;
   };
   recoveredPanels: RecoveredPanel[];
+  recoveryRange?: RecoveryRangeSummary;
   originalAreaCm2: number;
   estimatedRecoverableAreaCm2: number;
   confirmedRecoveredAreaCm2: number;
@@ -214,7 +243,8 @@ export interface SourceMaterialSummary {
   id: string;
   name: string;
   category: GarmentCategory;
-  commercialSize: SessionSourceGarment['commercialSize'];
+  commercialSize: CommercialSize;
+  sizingProfile?: SizingProfile;
   mainColor: string;
   mainColorHex: string;
   fabricType: FabricType;
@@ -227,6 +257,7 @@ export interface SourceMaterialSummary {
   visibleDamage: string;
   measurements: SourceGarmentMeasurements;
   recoveredPanels: RecoveredPanel[];
+  recoveryRange?: RecoveryRangeSummary;
   originalAreaCm2: number;
   estimatedRecoverableAreaCm2: number;
   confirmedRecoveredAreaCm2: number;
@@ -248,6 +279,10 @@ export interface TargetCutOption {
 export interface DesignBrief {
   selectedGarmentIds: string[];
   targetCategory: TargetGarmentCategory;
+  /** Independent commercial size for the NEW target garment (not coupled to source garment sizes) */
+  targetSize: CommercialSize;
+  targetSizingProfile: SizingProfile;
+  targetFit: TargetFit;
   /** Dynamic category-specific cut ID or 'ai_recommend' */
   targetCutId: string;
   targetCutLabel: string;
@@ -273,6 +308,7 @@ export interface DesignBrief {
  */
 export type ValidationStage =
   | 'creative_concept'
+  | 'standard_size_estimate'
   | 'preliminary_technical'
   | 'measurements_required'
   | 'technically_evaluated'
@@ -292,9 +328,10 @@ export interface PatternPiece {
   id: string;
   name: string;
   quantity: number;
-  widthCm: number;
-  heightCm: number;
-  seamAllowanceCm: number;
+  /** Null when AI or specification omits a concrete dimension — never replaced with a fabricated number */
+  widthCm: number | null;
+  heightCm: number | null;
+  seamAllowanceCm: number | null;
   requiredMaterial: FabricType;
   sourceGarmentId: string;
   sourceGarmentName: string;
@@ -310,7 +347,24 @@ export interface FabricAllocation {
   colorHex: string;
   sectionsUsed: string[];
   roleInDesign: string;
-  estimatedAreaCm2: number;
+  /** Null when omitted by AI — never fabricated */
+  estimatedAreaCm2: number | null;
+}
+
+/**
+ * Auditable professional atelier approval record.
+ * Customers can NEVER self-issue this record; only verified partners or admins via server endpoint.
+ */
+export interface AtelierApprovalRecord {
+  id: string;
+  projectId: string;
+  approvedByUid: string;
+  approvedByEmail: string;
+  approvedByRole: 'partner' | 'admin';
+  approvedAt: string;
+  projectVersion: number;
+  checksCompleted: string[];
+  conditions: string;
 }
 
 export interface CuttingPlacement {
@@ -403,8 +457,11 @@ export interface FashionConcept {
   sewingSequence: string[];
   cuttingInstructions: string[];
   assemblyNotes: string;
-  estimatedLaborHours: number;
+  /** Null when omitted by AI; cost estimator derives dynamic labor hours transparently */
+  estimatedLaborHours: number | null;
   complexity: 'simple' | 'intermediate' | 'couture';
+  technicalLimitations?: string[];
+  missingInformation?: string[];
   /** Transient generated visual or demo visual; only saved if user explicitly consents upon acceptance */
   previewImageUrl?: string;
   visualKind: ProposalVisualKind;
@@ -415,7 +472,7 @@ export interface FashionConcept {
   isDemoConcept?: boolean;
 }
 
-export type CreationStep = 'sources' | 'measurements' | 'design_brief' | 'proposals';
+export type CreationStep = 'sources' | 'design_brief' | 'proposals';
 
 /**
  * TEMPORARY IN-MEMORY CREATION SESSION.
@@ -458,12 +515,17 @@ export interface CostBreakdown {
   accessoriesAndFindingsEur: number;
   laborHours: number;
   laborEur: number;
+  dismantlingPrepHours?: number;
+  dismantlingPrepEur?: number;
   productionServiceEur: number;
   deliveryEur: number;
   platformFeeEur: number;
   subtotalEur: number;
   taxesEur: number;
   finalPriceEur: number;
+  estimatedMinEur?: number;
+  estimatedMaxEur?: number;
+  isEstimatedRange?: boolean;
   currency: 'EUR';
   notes: string;
 }
@@ -473,9 +535,11 @@ export interface SustainabilityMetrics {
   recoveredFabricM2: number;
   fabricUsedM2: number;
   remainingUsableM2: number;
+  estimatedCuttingWasteM2?: number;
   estimatedTextileWasteAvoidedKg: number;
   additionalMaterialsCount: number;
   isConfirmedMeasurement: boolean;
+  methodologyNote?: string;
 }
 
 /**
@@ -505,6 +569,8 @@ export interface DesignProject {
   bodyMeasurements?: BodyMeasurements;
   finalGarmentMeasurements?: FinalGarmentMeasurements;
   atelierValidated: boolean;
+  atelierApproval?: AtelierApprovalRecord;
+  projectVersion?: number;
   isFavorite: boolean;
   isDemoProject?: boolean;
   status: 'accepted' | 'evaluated' | 'quotation_requested' | 'in_production' | 'completed';
@@ -514,9 +580,13 @@ export interface DesignProject {
 
 export interface PartnerAtelier {
   id: string;
+  ownerUid?: string;
+  email?: string;
   name: string;
   city: string;
   specialties: string[];
+  supportedCategories?: TargetGarmentCategory[];
+  services?: string[];
   hourlyRateEur: number;
   leadTimeDays: number;
   bioPt: string;
@@ -524,6 +594,9 @@ export interface PartnerAtelier {
   /** Explicitly separates demonstration placeholder entries from real onboarded partners */
   isDemoExample: boolean;
   verified: boolean;
+  active?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Quotation {
@@ -616,7 +689,8 @@ export interface UserProfile {
   displayName: string;
   photoURL?: string;
   preferredLanguage: Language;
-  role: 'customer' | 'admin';
+  role: 'customer' | 'partner' | 'admin';
+  partnerAtelierId?: string;
   aiCredits: number;
   planId: string;
   gdprConsent: boolean;
@@ -630,16 +704,20 @@ export interface UserProfile {
 }
 
 /**
- * Streamlined session-based creation studio navigation.
- * Removes permanent digital wardrobe & material inventory sections.
+ * Consolidated 4-destination customer navigation + restricted partner & admin portals.
+ * Patterns, materials, costs, and quotations live contextually inside the Unified Project Workspace.
  */
 export type StudioSection =
   | 'dashboard'
   | 'create'
   | 'creations'
-  | 'patterns'
-  | 'cost_estimator'
-  | 'orders_quotes'
   | 'account'
-  | 'settings'
+  | 'partner'
   | 'admin';
+
+export type ProjectWorkspaceTab =
+  | 'design'
+  | 'patterns'
+  | 'materials'
+  | 'cost'
+  | 'quotations';

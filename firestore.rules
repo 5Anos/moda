@@ -3,19 +3,48 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ==================== DEFAULT DENY SAFETY NET ====================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVE HELPERS ====================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
     }
 
     function isOwner(uid) {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isVerifiedOwner(uid) {
+      return isVerifiedSignedIn() && request.auth.uid == uid;
+    }
+
     function isAdmin() {
-      return isSignedIn() && (
+      return isVerifiedSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email_verified == true &&
-         request.auth.token.email == 'imaginebycarla2023@gmail.com')
+        request.auth.token.email == 'imaginebycarla2023@gmail.com'
+      );
+    }
+
+    function isPartner() {
+      return isVerifiedSignedIn() && (
+        exists(/databases/$(database)/documents/partners/$(request.auth.uid)) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'partner')
       );
     }
 
@@ -34,6 +63,7 @@ service cloud.firestore {
     function validValidationStage(stage) {
       return stage in [
         'creative_concept',
+        'standard_size_estimate',
         'preliminary_technical',
         'measurements_required',
         'technically_evaluated',
@@ -44,160 +74,428 @@ service cloud.firestore {
       ];
     }
 
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidUserProfile(data, userId) {
+      return data.uid == userId
+        && isValidShortString(data.email, 254)
+        && isNonEmptyString(data.displayName, 120)
+        && data.preferredLanguage in ['pt-PT', 'en']
+        && data.role in ['customer', 'partner', 'admin']
+        && data.aiCredits is number
+        && data.aiCredits >= 0
+        && data.aiCredits <= 10000
+        && isNonEmptyString(data.planId, 64)
+        && data.gdprConsent is bool
+        && data.aiProcessingConsent is bool
+        && (!('photoURL' in data) || isValidShortString(data.photoURL, 600))
+        && (!('gdprConsentAt' in data) || isValidShortString(data.gdprConsentAt, 64))
+        && (!('aiProcessingConsentAt' in data) || isValidShortString(data.aiProcessingConsentAt, 64))
+        && (!('partnerAtelierId' in data) || isValidId(data.partnerAtelierId));
+    }
+
+    function isValidProject(data, projectId) {
+      return data.id == projectId
+        && isValidId(data.ownerId)
+        && isNonEmptyString(data.title, 180)
+        && isNonEmptyString(data.selectedConceptId, 128)
+        && validValidationStage(data.validationStage)
+        && data.status in ['accepted', 'evaluated', 'quotation_requested', 'in_production', 'completed']
+        && data.atelierValidated is bool
+        && data.isFavorite is bool
+        && data.isDemoProject is bool
+        && data.acceptedVisualSavedWithConsent is bool
+        && (!('projectVersion' in data) || (data.projectVersion is number && data.projectVersion >= 1))
+        && (!('acceptedVisualUrl' in data) || isValidShortString(data.acceptedVisualUrl, 1200))
+        && data.sourceMaterials is list
+        && data.sourceMaterials.size() <= 12
+        && data.concepts is list
+        && data.concepts.size() <= 3
+        && !data.keys().hasAny(['tempPhotos', 'sourcePhotos']);
+    }
+
+    function isValidPartner(data, partnerId) {
+      return data.id == partnerId
+        && isValidId(data.ownerUid)
+        && isValidShortString(data.email, 254)
+        && isNonEmptyString(data.name, 140)
+        && isNonEmptyString(data.city, 100)
+        && data.specialties is list && data.specialties.size() <= 12
+        && data.supportedCategories is list && data.supportedCategories.size() <= 12
+        && data.services is list && data.services.size() <= 12
+        && data.hourlyRateEur is number && data.hourlyRateEur >= 5 && data.hourlyRateEur <= 500
+        && data.leadTimeDays is number && data.leadTimeDays >= 1 && data.leadTimeDays <= 180
+        && isValidShortString(data.bioPt, 600)
+        && isValidShortString(data.bioEn, 600)
+        && data.isDemoExample == false
+        && data.verified is bool
+        && data.active is bool;
+    }
+
+    function isValidAtelierApproval(data, approvalId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'projectId', 'approvedByUid', 'approvedByEmail',
+          'approvedByRole', 'projectVersion', 'checksCompleted', 'conditions', 'approvedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'projectId', 'approvedByUid', 'approvedByEmail',
+          'approvedByRole', 'projectVersion', 'checksCompleted', 'conditions', 'approvedAt'
+        ])
+        && data.id == approvalId
+        && isValidId(data.ownerId)
+        && isValidId(data.projectId)
+        && data.approvedByUid == request.auth.uid
+        && isValidShortString(data.approvedByEmail, 254)
+        && data.approvedByRole in ['partner', 'admin']
+        && data.projectVersion is number && data.projectVersion >= 1
+        && data.checksCompleted is list && data.checksCompleted.size() >= 1 && data.checksCompleted.size() <= 12
+        && data.checksCompleted[0] is string
+        && isValidShortString(data.conditions, 600);
+    }
+
+    function isValidQuotation(data, quotationId) {
+      return data.id == quotationId
+        && isValidId(data.ownerId)
+        && isValidId(data.projectId)
+        && isNonEmptyString(data.projectTitle, 180)
+        && isValidId(data.atelierId)
+        && isNonEmptyString(data.atelierName, 160)
+        && data.estimatedTotalEur is number && data.estimatedTotalEur >= 0
+        && (data.quotedTotalEur == null || (data.quotedTotalEur is number && data.quotedTotalEur >= 0))
+        && data.leadTimeDays is number && data.leadTimeDays >= 1 && data.leadTimeDays <= 180
+        && data.status in ['requested', 'awaiting_atelier_response', 'quoted', 'approved', 'declined']
+        && data.isDemoSimulation is bool
+        && isValidShortString(data.notes, 1000);
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.id == orderId
+        && isValidId(data.ownerId)
+        && isValidId(data.projectId)
+        && isNonEmptyString(data.projectTitle, 180)
+        && isValidId(data.quotationId)
+        && isValidId(data.atelierId)
+        && isNonEmptyString(data.atelierName, 160)
+        && data.totalPriceEur is number && data.totalPriceEur >= 0
+        && data.paymentStatus in ['pending_gateway_config', 'awaiting_payment', 'paid']
+        && data.productionStatus in [
+          'confirmed', 'awaiting_garments', 'disassembly', 'cutting',
+          'sewing', 'quality_check', 'shipped', 'delivered'
+        ]
+        && data.isDemoSimulation is bool;
+    }
+
+    function isValidNotification(data, notificationId) {
+      return data.keys().hasAll(['id', 'ownerId', 'type', 'title', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'type', 'title', 'message', 'read', 'createdAt'])
+        && data.id == notificationId
+        && isValidId(data.ownerId)
+        && data.type in ['info', 'success', 'warning']
+        && isNonEmptyString(data.title, 140)
+        && isNonEmptyString(data.message, 500)
+        && data.read is bool;
+    }
+
+    function isValidPlatformConfig(data, configId) {
+      return data.id == configId
+        && isNonEmptyString(data.brandName, 100)
+        && data.defaultHourlyRateEur is number && data.defaultHourlyRateEur >= 5 && data.defaultHourlyRateEur <= 500
+        && data.defaultVatPercent is number && data.defaultVatPercent >= 0 && data.defaultVatPercent <= 50
+        && data.defaultPlatformFeePercent is number && data.defaultPlatformFeePercent >= 0 && data.defaultPlatformFeePercent <= 40
+        && data.defaultDeliveryEur is number && data.defaultDeliveryEur >= 0 && data.defaultDeliveryEur <= 250
+        && data.paymentGatewayConfigured is bool
+        && isValidShortString(data.paymentProviderName, 100)
+        && data.partnerNetworkConfigured is bool;
+    }
+
     // ==================== ADMINS REGISTRY ====================
     match /admins/{adminUid} {
-      allow read: if isOwner(adminUid) || isAdmin();
-      allow write: if isAdmin();
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if isValidId(adminUid) && isAdmin();
     }
 
-    // ==================== USERS (PRIVATE PII + PROTECTED CREDITS/ROLE/PLAN) ====================
+    // ==================== USERS (PRIVATE PII + PROTECTED ROLE/CREDITS/PLAN) ====================
     match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
 
-      allow create: if isOwner(userId)
+      allow create: if isVerifiedOwner(userId)
         && isValidId(userId)
-        && request.resource.data.uid == userId
-        && isValidShortString(request.resource.data.email, 254)
-        && isNonEmptyString(request.resource.data.displayName, 120)
-        && request.resource.data.preferredLanguage in ['pt-PT', 'en']
-        && request.resource.data.gdprConsent is bool
-        && request.resource.data.aiProcessingConsent is bool
-        && request.resource.data.aiCredits is number
-        && request.resource.data.aiCredits >= 0
-        && request.resource.data.aiCredits <= 25
-        && request.resource.data.planId == 'free'
-        && (request.resource.data.role == 'customer' || isAdmin())
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedAt == request.time;
+        && isValidUserProfile(incoming(), userId)
+        && incoming().keys().hasAll([
+          'uid', 'email', 'displayName', 'preferredLanguage', 'role',
+          'aiCredits', 'planId', 'gdprConsent', 'aiProcessingConsent', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'preferredLanguage', 'role',
+          'aiCredits', 'planId', 'gdprConsent', 'gdprConsentAt',
+          'aiProcessingConsent', 'aiProcessingConsentAt', 'bodyMeasurements', 'createdAt', 'updatedAt'
+        ])
+        && incoming().aiCredits <= 25
+        && incoming().planId == 'free'
+        && (incoming().role == 'customer' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
 
-      // Non-admin users CANNOT tamper with their own role, aiCredits, planId, uid, or createdAt
-      allow update: if (isOwner(userId) || isAdmin())
-        && request.resource.data.uid == resource.data.uid
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.updatedAt == request.time
-        && isNonEmptyString(request.resource.data.displayName, 120)
-        && request.resource.data.preferredLanguage in ['pt-PT', 'en']
-        && request.resource.data.gdprConsent is bool
-        && request.resource.data.aiProcessingConsent is bool
-        && (isAdmin() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'aiCredits', 'planId']));
+      // Non-admin users CANNOT tamper with role, aiCredits, planId, partnerAtelierId, uid, or createdAt
+      allow update: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isVerifiedOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'preferredLanguage',
+              'gdprConsent', 'gdprConsentAt', 'aiProcessingConsent',
+              'aiProcessingConsentAt', 'bodyMeasurements', 'updatedAt'
+            ]))
+        );
 
-      allow delete: if isOwner(userId) || isAdmin();
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
-    // ==================== LEGACY COLLECTIONS (READ/DELETE ONLY FOR GDPR CLEANUP; NO NEW WRITES) ====================
-    match /garments/{garmentId} {
-      allow read, delete: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
-      allow create, update: if false;
+    // ==================== REAL PARTNER ATELIERS ====================
+    match /partners/{partnerId} {
+      allow get: if isValidId(partnerId) && isSignedIn() && (existing().active == true || existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().active == true || existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedSignedIn()
+        && isValidId(partnerId)
+        && isValidPartner(incoming(), partnerId)
+        && incoming().ownerUid == request.auth.uid
+        && (incoming().verified == false || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedSignedIn()
+        && isValidId(partnerId)
+        && isValidPartner(incoming(), partnerId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerUid == request.auth.uid &&
+            incoming().verified == existing().verified &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'email', 'name', 'city', 'specialties', 'supportedCategories',
+              'services', 'hourlyRateEur', 'leadTimeDays', 'bioPt', 'bioEn',
+              'active', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isValidId(partnerId) && isAdmin();
     }
 
-    match /materialInventory/{itemId} {
-      allow read, delete: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
-      allow create, update: if false;
-    }
-
-    // ==================== ACCEPTED DESIGN PROJECTS (ZERO SOURCE PHOTOS) ====================
+    // ==================== ACCEPTED DESIGN PROJECTS (ZERO SOURCE PHOTOS, NO SELF-CERTIFICATION) ====================
     match /projects/{projectId} {
-      allow read: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(projectId) && isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
 
-      allow create: if isSignedIn()
+      allow create: if isVerifiedSignedIn()
         && isValidId(projectId)
-        && request.resource.data.id == projectId
-        && request.resource.data.ownerId == request.auth.uid
-        && isNonEmptyString(request.resource.data.title, 180)
-        && validValidationStage(request.resource.data.validationStage)
-        && request.resource.data.status in ['accepted', 'evaluated', 'quotation_requested', 'in_production', 'completed']
-        && !request.resource.data.keys().hasAny(['tempPhotos', 'sourcePhotos'])
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedAt == request.time;
+        && isValidProject(incoming(), projectId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().validationStage != 'production_ready' &&
+           incoming().atelierValidated == false &&
+           !('atelierApproval' in incoming()))
+        );
 
-      allow update: if isSignedIn()
-        && (resource.data.ownerId == request.auth.uid || isAdmin())
-        && request.resource.data.ownerId == resource.data.ownerId
-        && request.resource.data.id == resource.data.id
-        && request.resource.data.createdAt == resource.data.createdAt
-        && validValidationStage(request.resource.data.validationStage)
-        && !request.resource.data.keys().hasAny(['tempPhotos', 'sourcePhotos'])
-        && request.resource.data.updatedAt == request.time;
+      allow update: if isVerifiedSignedIn()
+        && isValidId(projectId)
+        && isValidProject(incoming(), projectId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          // Partner atelier may perform technical review & issue verified approval
+          (isPartner() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'atelierValidated', 'atelierApproval', 'validationStage',
+              'feasibilityReport', 'projectVersion', 'status', 'updatedAt'
+            ])) ||
+          // Project owner may edit design/panels/measurements, NEVER self-approve production_ready
+          (existing().ownerId == request.auth.uid &&
+            existing().status != 'completed' &&
+            incoming().validationStage != 'production_ready' &&
+            incoming().atelierValidated == false &&
+            !incoming().diff(existing()).affectedKeys().hasAny(['atelierApproval']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'brief', 'sourceMaterials', 'concepts', 'selectedConceptId',
+              'acceptedVisualUrl', 'acceptedVisualSavedWithConsent', 'validationStage',
+              'feasibilityReport', 'costAssumptions', 'costEstimateDiy',
+              'costEstimateAtelier', 'sustainability', 'bodyMeasurements',
+              'finalGarmentMeasurements', 'atelierValidated', 'projectVersion',
+              'isFavorite', 'status', 'updatedAt'
+            ]))
+        );
 
-      allow delete: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(projectId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
-    // ==================== QUOTATIONS ====================
+    // ==================== IMMUTABLE ATELIER APPROVAL AUDIT TRAIL ====================
+    match /atelierApprovals/{approvalId} {
+      allow get: if isValidId(approvalId) && isSignedIn() && (existing().ownerId == request.auth.uid || existing().approvedByUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || existing().approvedByUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedSignedIn()
+        && isValidId(approvalId)
+        && isValidAtelierApproval(incoming(), approvalId)
+        && (isPartner() || isAdmin())
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+
+      allow update: if false;
+      allow delete: if isValidId(approvalId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ==================== QUOTATIONS (CUSTOMER CANNOT FORGE PARTNER PRICING) ====================
     match /quotations/{quotationId} {
-      allow read: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(quotationId) && isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
 
-      allow create: if isSignedIn()
+      allow create: if isVerifiedSignedIn()
         && isValidId(quotationId)
-        && request.resource.data.id == quotationId
-        && request.resource.data.ownerId == request.auth.uid
-        && isValidId(request.resource.data.projectId)
-        && exists(/databases/$(database)/documents/projects/$(request.resource.data.projectId))
-        && request.resource.data.status in ['requested', 'awaiting_atelier_response', 'quoted', 'approved', 'declined']
-        && request.resource.data.estimatedTotalEur is number
-        && request.resource.data.estimatedTotalEur >= 0
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedAt == request.time;
+        && isValidQuotation(incoming(), quotationId)
+        && incoming().ownerId == request.auth.uid
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().status in ['requested', 'awaiting_atelier_response'] &&
+           incoming().quotedTotalEur == null)
+        );
 
-      allow update: if isSignedIn()
-        && (resource.data.ownerId == request.auth.uid || isAdmin())
-        && request.resource.data.ownerId == resource.data.ownerId
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.updatedAt == request.time;
+      allow update: if isVerifiedSignedIn()
+        && isValidId(quotationId)
+        && isValidQuotation(incoming(), quotationId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          // Partner responds with real quote
+          (isPartner() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'quotedTotalEur', 'leadTimeDays', 'status', 'notes', 'updatedAt'
+            ])) ||
+          // Customer approves/declines existing quote without altering quotedTotalEur
+          (existing().ownerId == request.auth.uid &&
+            existing().status != 'declined' &&
+            incoming().quotedTotalEur == existing().quotedTotalEur &&
+            incoming().status in ['requested', 'awaiting_atelier_response', 'approved', 'declined'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+        );
 
-      allow delete: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(quotationId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
-    // ==================== ORDERS ====================
+    // ==================== ORDERS (CUSTOMER CANNOT FORGE PAID STATUS OR PRODUCTION MILESTONES) ====================
     match /orders/{orderId} {
-      allow read: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
 
-      allow create: if isSignedIn()
+      allow create: if isVerifiedSignedIn()
         && isValidId(orderId)
-        && request.resource.data.id == orderId
-        && request.resource.data.ownerId == request.auth.uid
-        && isValidId(request.resource.data.projectId)
-        && isValidId(request.resource.data.quotationId)
-        && request.resource.data.totalPriceEur is number
-        && request.resource.data.totalPriceEur >= 0
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedAt == request.time;
+        && isValidOrder(incoming(), orderId)
+        && incoming().ownerId == request.auth.uid
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId))
+        && exists(/databases/$(database)/documents/quotations/$(incoming().quotationId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().paymentStatus in ['pending_gateway_config', 'awaiting_payment'] &&
+           incoming().productionStatus == 'confirmed')
+        );
 
-      allow update: if isSignedIn()
-        && (resource.data.ownerId == request.auth.uid || isAdmin())
-        && request.resource.data.ownerId == resource.data.ownerId
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.updatedAt == request.time;
+      allow update: if isVerifiedSignedIn()
+        && isValidId(orderId)
+        && isValidOrder(incoming(), orderId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().projectId == existing().projectId
+        && incoming().quotationId == existing().quotationId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          // Partner updates production milestone only (never paymentStatus)
+          (isPartner() &&
+            existing().productionStatus != 'delivered' &&
+            incoming().paymentStatus == existing().paymentStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['productionStatus', 'updatedAt']))
+        );
 
-      allow delete: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(orderId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ==================== CREDIT TRANSACTIONS (ADMIN/SERVER LEDGER) ====================
+    match /creditTransactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create, update: if isValidId(txId) && isAdmin();
+      allow delete: if isValidId(txId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
     // ==================== NOTIFICATIONS ====================
     match /notifications/{notificationId} {
-      allow read: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(notificationId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
 
-      allow create: if isSignedIn()
+      allow create: if isVerifiedSignedIn()
         && isValidId(notificationId)
-        && request.resource.data.ownerId == request.auth.uid
-        && isNonEmptyString(request.resource.data.title, 140)
-        && isNonEmptyString(request.resource.data.message, 500)
-        && request.resource.data.createdAt == request.time;
+        && isValidNotification(incoming(), notificationId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
 
-      allow update: if isSignedIn()
-        && (resource.data.ownerId == request.auth.uid || isAdmin())
-        && request.resource.data.ownerId == resource.data.ownerId;
+      allow update: if isVerifiedSignedIn()
+        && isValidId(notificationId)
+        && isValidNotification(incoming(), notificationId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+        );
 
-      allow delete: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(notificationId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ==================== LEGACY COLLECTIONS (GDPR ERASURE ONLY; NO NEW WRITES) ====================
+    match /garments/{garmentId} {
+      allow get: if isValidId(garmentId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(garmentId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create, update: if false;
+    }
+
+    match /materialInventory/{itemId} {
+      allow get: if isValidId(itemId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(itemId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create, update: if false;
     }
 
     // ==================== PLATFORM CONFIG (ADMIN ONLY WRITES) ====================
     match /platformConfig/{configId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin() && request.resource.data.updatedAt == request.time;
-    }
-
-    // ==================== DEFAULT DENY ====================
-    match /{document=**} {
-      allow read, write: if false;
+      allow get: if isValidId(configId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(configId)
+        && isAdmin()
+        && isValidPlatformConfig(incoming(), configId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(configId) && isAdmin();
     }
   }
 }

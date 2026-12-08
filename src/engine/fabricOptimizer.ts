@@ -1,4 +1,5 @@
 import type {
+  AtelierApprovalRecord,
   CuttingPlacement,
   FabricType,
   FeasibilityReport,
@@ -204,14 +205,17 @@ function packPiecesIntoPanel(
  * Smart Fabric Optimizer + Honest Technical Feasibility Engine.
  * - Uses 2D bounding-box rectangular approximation and explicitly labels it as 'rectangular_preliminary'.
  * - Validates zero overlap, panel boundary containment, grain locks, stretch, and material compatibility.
+ * - NEVER fabricates dimensions for pattern pieces with `null` widthCm/heightCm — flags MEASUREMENTS_REQUIRED.
  * - NEVER declares 'production_ready' without physically measured panels + zero unplaced pieces +
- *   zero compatibility issues + explicit atelier validation.
- * - Returns 'MEASUREMENTS_REQUIRED' / 'measurements_required' when active panels lack physical measurements.
+ *   zero compatibility issues + a verified professional AtelierApprovalRecord (partner or admin).
  */
 export function runSmartFabricOptimization(params: {
   patternPieces: PatternPiece[];
   availablePanels: RecoveredPanel[];
   additionalMaterials?: string[];
+  /** Verified server-issued professional atelier approval record (partner or admin ONLY) */
+  atelierApproval?: AtelierApprovalRecord;
+  /** @deprecated Ignored for production_ready unless backed by a verified AtelierApprovalRecord */
   atelierValidated?: boolean;
   language?: Language;
 }): FeasibilityReport {
@@ -220,6 +224,7 @@ export function runSmartFabricOptimization(params: {
     (p) => p.usability !== 'unusable' && p.usableAreaCm2 > 0,
   );
 
+  const missingPatternDimensionWarnings: string[] = [];
   const expandedPieces: Array<{
     piece: PatternPiece;
     instanceIndex: number;
@@ -228,7 +233,26 @@ export function runSmartFabricOptimization(params: {
   }> = [];
 
   for (const piece of params.patternPieces) {
-    const sa = piece.seamAllowanceCm ?? STANDARD_SEAM_ALLOWANCE_CM;
+    if (
+      piece.widthCm === null ||
+      piece.heightCm === null ||
+      !Number.isFinite(piece.widthCm) ||
+      !Number.isFinite(piece.heightCm) ||
+      piece.widthCm <= 0 ||
+      piece.heightCm <= 0
+    ) {
+      missingPatternDimensionWarnings.push(
+        isEn
+          ? `Pattern piece "${piece.name}" has missing width/height dimensions (cm) and cannot be nested automatically.`
+          : `A peça de molde "${piece.name}" não tem dimensões (largura/altura em cm) e não pode ser aninhada automaticamente.`,
+      );
+      continue;
+    }
+
+    const sa =
+      piece.seamAllowanceCm !== null && Number.isFinite(piece.seamAllowanceCm) && piece.seamAllowanceCm >= 0
+        ? piece.seamAllowanceCm
+        : STANDARD_SEAM_ALLOWANCE_CM;
     const effectiveW = Number((piece.widthCm + sa * 2).toFixed(1));
     const effectiveH = Number((piece.heightCm + sa * 2).toFixed(1));
     const qty = Math.max(1, Math.round(piece.quantity));
@@ -381,28 +405,53 @@ export function runSmartFabricOptimization(params: {
   const unmeasuredPanels = relevantPanels.filter((p) => p.provenance !== 'physically_measured');
   const allPanelsPhysicallyMeasured =
     relevantPanels.length > 0 && unmeasuredPanels.length === 0;
+  const allStandardSizeEstimates =
+    relevantPanels.length > 0 &&
+    relevantPanels.every((p) => p.provenance === 'standard_size_estimate');
 
-  const missingMeasurements = unmeasuredPanels.map((p) =>
-    isEn
-      ? `Physical panel dimensions (L × W cm) for "${p.name}" (${p.garmentName})`
-      : `Dimensões físicas (C × L cm) do painel "${p.name}" (${p.garmentName})`,
+  const missingMeasurements = [
+    ...missingPatternDimensionWarnings,
+    ...unmeasuredPanels.map((p) =>
+      isEn
+        ? `Physical panel dimensions (L × W cm) for "${p.name}" (${p.garmentName})`
+        : `Dimensões físicas (C × L cm) do painel "${p.name}" (${p.garmentName})`,
+    ),
+  ];
+
+  // SECURITY & HONESTY RULE: production_ready requires an auditable professional AtelierApprovalRecord
+  // issued by an authorized partner or admin — NEVER a plain customer-toggled boolean.
+  const hasVerifiedAtelierApproval = Boolean(
+    params.atelierApproval &&
+      params.atelierApproval.approvedByUid &&
+      params.atelierApproval.approvedAt &&
+      (params.atelierApproval.approvedByRole === 'partner' ||
+        params.atelierApproval.approvedByRole === 'admin'),
   );
-
-  const atelierValidated = Boolean(params.atelierValidated);
+  const atelierValidated = hasVerifiedAtelierApproval;
 
   // Strict, honest feasibility & validation stage classification
   let status: FeasibilityStatus;
   let validationStage: ValidationStage;
 
-  if (expandedPieces.length === 0 || usablePanels.length === 0 || !geometryChecksPassed) {
+  if (
+    params.patternPieces.length === 0 ||
+    usablePanels.length === 0 ||
+    !geometryChecksPassed
+  ) {
     status = 'NOT_FEASIBLE';
     validationStage = 'not_feasible';
-  } else if (unplacedRatio > 0.35 || materialCompatibilityIssues.length > 0 && unplacedPieces.length > 0) {
+  } else if (missingPatternDimensionWarnings.length > 0) {
+    status = 'MEASUREMENTS_REQUIRED';
+    validationStage = 'measurements_required';
+  } else if (
+    unplacedRatio > 0.35 ||
+    (materialCompatibilityIssues.length > 0 && unplacedPieces.length > 0)
+  ) {
     status = 'NOT_FEASIBLE';
     validationStage = 'not_feasible';
   } else if (!allPanelsPhysicallyMeasured) {
     status = 'MEASUREMENTS_REQUIRED';
-    validationStage = 'measurements_required';
+    validationStage = allStandardSizeEstimates ? 'standard_size_estimate' : 'measurements_required';
   } else if (unplacedPieces.length > 0) {
     status = 'FEASIBLE_WITH_ADDITIONAL_MATERIALS';
     validationStage = 'feasible_with_additional_materials';
@@ -434,11 +483,18 @@ export function runSmartFabricOptimization(params: {
     ...geometryViolations,
   ];
 
+  if (missingPatternDimensionWarnings.length > 0) {
+    technicalLimitations.push(
+      isEn
+        ? `${missingPatternDimensionWarnings.length} pattern piece(s) have omitted dimensions and were not fabricated.`
+        : `${missingPatternDimensionWarnings.length} peça(s) de molde não têm dimensões definidas e não foram inventadas.`,
+    );
+  }
   if (!allPanelsPhysicallyMeasured) {
     technicalLimitations.push(
       isEn
-        ? `${unmeasuredPanels.length} panel(s) rely on commercial size or AI estimates. Physically measure each recovered panel in centimeters before declaring technical feasibility.`
-        : `${unmeasuredPanels.length} painel(éis) dependem de tamanho comercial ou estimativa IA. Meça fisicamente cada painel recuperado em centímetros antes de validar a confeção.`,
+        ? `${unmeasuredPanels.length} panel(s) rely on commercial size or garment estimates. Physically measure each recovered panel in centimeters before declaring technical feasibility.`
+        : `${unmeasuredPanels.length} painel(éis) dependem de estimativa por tamanho comercial ou peça fechada. Meça fisicamente cada painel recuperado em centímetros antes de validar a confeção.`,
     );
   }
   if (unplacedPieces.length > 0) {
@@ -450,7 +506,7 @@ export function runSmartFabricOptimization(params: {
   }
 
   const recommendedModifications: string[] = [];
-  if (!allPanelsPhysicallyMeasured) {
+  if (missingPatternDimensionWarnings.length > 0 || !allPanelsPhysicallyMeasured) {
     recommendedModifications.push(
       isEn
         ? 'Measure the actual length and width of each usable panel after unpicking seams and update the panel table.'
@@ -504,15 +560,19 @@ export function runSmartFabricOptimization(params: {
     status === 'FEASIBLE'
       ? atelierValidated
         ? isEn
-          ? `All ${expandedPieces.length} pattern pieces fit physically measured panels (${utilizationPercent}% efficiency) and have atelier validation.`
-          : `Todas as ${expandedPieces.length} peças do molde encaixam nos painéis medidos fisicamente (${utilizationPercent}% de aproveitamento) e têm validação de ateliê.`
+          ? `All ${expandedPieces.length} pattern pieces fit physically measured panels (${utilizationPercent}% efficiency) and have verified atelier approval.`
+          : `Todas as ${expandedPieces.length} peças do molde encaixam nos painéis medidos fisicamente (${utilizationPercent}% de aproveitamento) e possuem validação verificada de ateliê.`
         : isEn
-          ? `Preliminary 2D check passed: all ${expandedPieces.length} pieces fit physically measured panels (${utilizationPercent}% efficiency). Ready for atelier pattern sign-off.`
-          : `Avaliação técnica 2D concluída: as ${expandedPieces.length} peças encaixam nos painéis medidos fisicamente (${utilizationPercent}% de aproveitamento). Aguarda validação final de ateliê.`
+          ? `Preliminary 2D check passed: all ${expandedPieces.length} pieces fit physically measured panels (${utilizationPercent}% efficiency). Awaiting verified partner atelier sign-off.`
+          : `Avaliação técnica 2D concluída: as ${expandedPieces.length} peças encaixam nos painéis medidos fisicamente (${utilizationPercent}% de aproveitamento). Aguarda validação verificada de ateliê parceiro.`
       : status === 'MEASUREMENTS_REQUIRED'
-        ? isEn
-          ? `Preliminary concept only: ${unmeasuredPanels.length} source panel(s) lack physical centimeter measurements. Measure recovered panels before final cutting.`
-          : `Apenas avaliação preliminar: faltam medições físicas em centímetros em ${unmeasuredPanels.length} painel(éis). Meça os painéis recuperados antes do corte.`
+        ? missingPatternDimensionWarnings.length > 0
+          ? isEn
+            ? `Measurements required: ${missingPatternDimensionWarnings.length} pattern piece(s) have unspecified cm dimensions and require manual or atelier drafting.`
+            : `Medições em falta: ${missingPatternDimensionWarnings.length} peça(s) de molde não têm dimensões em cm definidas e requerem validação manual ou de ateliê.`
+          : isEn
+            ? `Preliminary estimate only: ${unmeasuredPanels.length} source panel(s) rely on standard size or garment estimates. Measure recovered panels before final cutting.`
+            : `Apenas estimativa preliminar: ${unmeasuredPanels.length} painel(éis) dependem de estimativa por tamanho comercial ou peça fechada. Meça os painéis recuperados antes do corte.`
         : status === 'FEASIBLE_WITH_ADDITIONAL_MATERIALS'
           ? isEn
             ? `${expandedPieces.length - unplacedPieces.length} of ${expandedPieces.length} pieces fit directly; supplementary fabric or panel piecing is needed.`

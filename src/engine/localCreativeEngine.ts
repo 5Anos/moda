@@ -12,6 +12,7 @@ import type {
   TargetGarmentCategory,
 } from '../types/studio';
 import { AI_RECOMMEND_CUT_ID, getCutsForCategory } from '../data/cutCatalog';
+import { estimateTargetGarmentRequirements } from './garmentSizeEstimator';
 
 /**
  * BUILT-IN LOCAL CREATIVE ENGINE (Zero External Models / 100% Browser-Native)
@@ -358,11 +359,31 @@ function buildPatternPiecesForCategory(params: {
   const lenFactor = getLengthFactor(brief.length);
   const ease = getEaseScale(brief.fit);
 
-  // Use real user body/final garment dimensions when provided, safely clamped to garment scale
-  const bustHalf = clampDim(((bodyMeasurements?.bustCm ?? finalGarmentMeasurements?.targetBustOrChestCm ?? 90) / 2) * ease, 38, 62);
-  const hipHalf = clampDim(((bodyMeasurements?.hipsCm ?? finalGarmentMeasurements?.targetHipCm ?? 96) / 2) * ease, 42, 66);
-  const quarterBust = clampDim(bustHalf / 2, 18, 30);
-  const quarterHip = clampDim(hipHalf / 2, 20, 34);
+  // Derive target dimensions independently from target commercial size + targetFit + optional personal body measurements
+  const targetReq = estimateTargetGarmentRequirements({
+    targetCategory: category,
+    targetSize: brief.targetSize ?? 'M',
+    profileId: brief.targetSizingProfile ?? 'womenswear',
+    fit: brief.targetFit ?? 'regular',
+    length: brief.length,
+    bodyMeasurements,
+  });
+
+  const bustHalf = clampDim(
+    ((finalGarmentMeasurements?.targetBustOrChestCm ?? targetReq.finishedBustOrChestCm) / 2) *
+      (brief.fit === 'fitted' ? 0.96 : brief.fit === 'relaxed' ? 1.05 : 1.0),
+    36,
+    68,
+  );
+  const hipHalf = clampDim(
+    ((finalGarmentMeasurements?.targetHipCm ?? targetReq.finishedHipsCm) / 2) *
+      (brief.fit === 'fitted' ? 0.96 : brief.fit === 'relaxed' ? 1.05 : 1.0),
+    40,
+    72,
+  );
+  const quarterBust = clampDim(bustHalf / 2, 17, 34);
+  const quarterHip = clampDim(hipHalf / 2, 19, 36);
+  void ease;
 
   const wantsSleeves =
     Boolean(brief.sleeveType?.trim()) &&
@@ -551,7 +572,10 @@ function buildAllocationsFromPieces(
 
   for (const piece of pieces) {
     const g = garments.find((item) => item.id === piece.sourceGarmentId) ?? garments[0];
-    const area = Math.round((piece.widthCm + piece.seamAllowanceCm * 2) * (piece.heightCm + piece.seamAllowanceCm * 2) * piece.quantity);
+    const w = piece.widthCm ?? 0;
+    const h = piece.heightCm ?? 0;
+    const sa = piece.seamAllowanceCm ?? 1.5;
+    const area = w > 0 && h > 0 ? Math.round((w + sa * 2) * (h + sa * 2) * piece.quantity) : 0;
     const existing = byGarment.get(g.id);
     if (existing) {
       existing.area += area;
@@ -786,7 +810,7 @@ export function refineProposalLocally(params: {
   let nextPieces = concept.patternPieces.map((p) => ({ ...p }));
   let nextAdditional = [...concept.additionalMaterials];
   let nextSewing = [...concept.sewingSequence];
-  let nextLabor = concept.estimatedLaborHours;
+  let nextLabor = concept.estimatedLaborHours ?? 4.5;
   let nextComplexity = concept.complexity;
 
   // 1. Parse explicit cm delta if provided (e.g. "encurta 10 cm", "alongar 8cm")
@@ -795,7 +819,11 @@ export function refineProposalLocally(params: {
 
   if (/encurt|curt|mini|reduz.*bainha|shorten|shorter|crop/i.test(lower)) {
     nextPieces = nextPieces.map((p) => {
-      if (/saia|skirt|perna|leg|frente|front|costas|back|lower|inferior/i.test(p.name) && p.heightCm > 26) {
+      if (
+        p.heightCm !== null &&
+        /saia|skirt|perna|leg|frente|front|costas|back|lower|inferior/i.test(p.name) &&
+        p.heightCm > 26
+      ) {
         return { ...p, heightCm: Math.max(22, p.heightCm - parsedCm) };
       }
       return p;
@@ -803,7 +831,10 @@ export function refineProposalLocally(params: {
     changes.push(isEn ? `shortened main panels by ${parsedCm} cm` : `encurtou painéis principais em ${parsedCm} cm`);
   } else if (/along|comprid|maxi|aument.*bainha|lengthen|longer/i.test(lower)) {
     nextPieces = nextPieces.map((p) => {
-      if (/saia|skirt|perna|leg|frente|front|costas|back|lower|inferior/i.test(p.name)) {
+      if (
+        p.heightCm !== null &&
+        /saia|skirt|perna|leg|frente|front|costas|back|lower|inferior/i.test(p.name)
+      ) {
         return { ...p, heightCm: Math.min(104, p.heightCm + parsedCm) };
       }
       return p;

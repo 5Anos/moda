@@ -82,7 +82,9 @@ export const TechnicalFlatIllustration: React.FC<TechnicalFlatProps> = ({
   const isWrap = /wrap|transpass/i.test(`${concept.cutId} ${concept.cutLabel}`);
 
   const totalHeightCm = (() => {
-    const heights = concept.patternPieces.map((p) => p.heightCm).filter((h) => h > 0);
+    const heights = concept.patternPieces
+      .map((p) => p.heightCm)
+      .filter((h): h is number => typeof h === 'number' && h > 0);
     if (heights.length === 0) return 96;
     const maxH = Math.max(...heights);
     return targetCategory === 'dress' || targetCategory === 'two_piece'

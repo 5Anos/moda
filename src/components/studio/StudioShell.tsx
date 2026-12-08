@@ -1,14 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bookmark,
-  Calculator,
-  FolderKanban,
+  Briefcase,
   LayoutDashboard,
   Layers,
   LogOut,
   Menu,
-  Ruler,
-  Settings,
   Shield,
   Sparkles,
   User,
@@ -18,24 +15,18 @@ import { useStudio } from '../../context/StudioContext';
 import type { StudioSection } from '../../types/studio';
 import { DashboardView } from './DashboardView';
 import { CreationStudioView } from './CreationStudioView';
-import { PatternsView } from './PatternsView';
-import { CostEstimatorView } from './CostEstimatorView';
-import { CreationsView, OrdersQuotesView } from './CreationsAtelierOrdersView';
-import {
-  AccountView,
-  AdminView,
-  SettingsView,
-} from './AccountSettingsAdminView';
+import { CreationsView, PartnerPortalView } from './CreationsAtelierOrdersView';
+import { AccountView, AdminView } from './AccountSettingsAdminView';
 
+/**
+ * Clean 4-item customer navigation.
+ * Patterns, Materials, Cost Estimator, and Quotations/Orders live contextually inside My Projects.
+ */
 const NAV_ITEMS: Array<{ id: StudioSection; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', icon: LayoutDashboard },
   { id: 'create', icon: Sparkles },
   { id: 'creations', icon: Bookmark },
-  { id: 'patterns', icon: Ruler },
-  { id: 'cost_estimator', icon: Calculator },
-  { id: 'orders_quotes', icon: FolderKanban },
   { id: 'account', icon: User },
-  { id: 'settings', icon: Settings },
 ];
 
 export const StudioShell: React.FC = () => {
@@ -44,11 +35,13 @@ export const StudioShell: React.FC = () => {
     language,
     setLanguage,
     firebaseUser,
+    isPartner,
     isAdmin,
     activeSection,
     setActiveSection,
     profile,
     session,
+    projects,
     toast,
     clearToast,
     signInWithGoogle,
@@ -74,16 +67,10 @@ export const StudioShell: React.FC = () => {
         return <CreationStudioView />;
       case 'creations':
         return <CreationsView />;
-      case 'patterns':
-        return <PatternsView />;
-      case 'cost_estimator':
-        return <CostEstimatorView />;
-      case 'orders_quotes':
-        return <OrdersQuotesView />;
       case 'account':
         return <AccountView />;
-      case 'settings':
-        return <SettingsView />;
+      case 'partner':
+        return <PartnerPortalView />;
       case 'admin':
         return <AdminView />;
       default:
@@ -111,7 +98,7 @@ export const StudioShell: React.FC = () => {
         </button>
       </div>
 
-      <nav aria-label="Studio navigation" className="flex-1 overflow-y-auto py-4 px-3 space-y-0.5">
+      <nav aria-label="Studio navigation" className="flex-1 overflow-y-auto py-4 px-3 space-y-1">
         {NAV_ITEMS.map(({ id, icon: Icon }) => {
           const active = activeSection === id;
           return (
@@ -138,24 +125,52 @@ export const StudioShell: React.FC = () => {
                   {session.sourceGarments.length}
                 </span>
               )}
+              {id === 'creations' && projects.length > 0 && (
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 shrink-0 ${
+                    active ? 'bg-[#8C7355] text-white' : 'bg-[#F2EDE6] text-[#5C564F]'
+                  }`}
+                >
+                  {projects.length}
+                </span>
+              )}
             </button>
           );
         })}
 
-        {isAdmin && (
-          <div className="pt-3 mt-3 border-t border-[#E5DFD5]">
-            <button
-              type="button"
-              onClick={() => handleNav('admin')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs transition-colors text-left cursor-pointer ${
-                activeSection === 'admin'
-                  ? 'bg-[#141413] text-[#FAF8F5] font-medium'
-                  : 'text-[#8C7355] hover:bg-[#FAF8F5] hover:text-[#141413]'
-              }`}
-            >
-              <Shield className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t.nav.admin}</span>
-            </button>
+        {(isPartner || isAdmin) && (
+          <div className="pt-3 mt-3 border-t border-[#E5DFD5] space-y-1">
+            <p className="px-3 pb-1 text-[10px] uppercase tracking-wider text-[#8C7355]">
+              {language === 'en' ? 'Professional' : 'Profissional'}
+            </p>
+            {isPartner && (
+              <button
+                type="button"
+                onClick={() => handleNav('partner')}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs transition-colors text-left cursor-pointer ${
+                  activeSection === 'partner'
+                    ? 'bg-[#141413] text-[#FAF8F5] font-medium'
+                    : 'text-[#5C564F] hover:bg-[#FAF8F5] hover:text-[#141413]'
+                }`}
+              >
+                <Briefcase className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.nav.partner}</span>
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => handleNav('admin')}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs transition-colors text-left cursor-pointer ${
+                  activeSection === 'admin'
+                    ? 'bg-[#141413] text-[#FAF8F5] font-medium'
+                    : 'text-[#8C7355] hover:bg-[#FAF8F5] hover:text-[#141413]'
+                }`}
+              >
+                <Shield className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.nav.admin}</span>
+              </button>
+            )}
           </div>
         )}
       </nav>
@@ -220,7 +235,6 @@ export const StudioShell: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {/* Language Switch */}
             <div
               role="group"
               aria-label={language === 'en' ? 'Language' : 'Idioma'}
@@ -267,7 +281,7 @@ export const StudioShell: React.FC = () => {
           </div>
         </header>
 
-        {/* Honest Preview Notice (non-sticky so mobile sticky height stays compact) */}
+        {/* Honest Preview Notice */}
         {!firebaseUser && (
           <div className="bg-[#F2EDE6] border-b border-[#E5DFD5] px-4 sm:px-8 py-2.5 text-xs text-[#5C564F] flex flex-wrap items-center justify-between gap-2 no-print">
             <span>{t.auth.previewBanner}</span>

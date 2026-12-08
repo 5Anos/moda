@@ -7,11 +7,13 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { StudioProvider, useStudio } from './context/StudioContext';
 import { LandingPage } from './components/LandingPage';
 import { AuthModal } from './components/AuthModal';
+import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { StudioShell } from './components/studio/StudioShell';
 
 const AppRouter: React.FC = () => {
   const { isAuthenticated, authReady, t } = useStudio();
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
 
   if (!authReady && !isAuthenticated) {
     return (
@@ -30,8 +32,12 @@ const AppRouter: React.FC = () => {
 
   return (
     <>
-      <LandingPage onOpenAuth={() => setAuthModalOpen(true)} />
+      <LandingPage
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenPrivacy={() => setPrivacyModalOpen(true)}
+      />
       <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      <PrivacyPolicyModal open={privacyModalOpen} onClose={() => setPrivacyModalOpen(false)} />
     </>
   );
 };

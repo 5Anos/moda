@@ -1,41 +1,37 @@
-# Atelier Reverie — AI Fashion Upcycling Studio
+# Atelier Reverie — Estúdio de Moda Circular & Upcycling
 
-Plataforma comercial de moda circular assistida por Inteligência Artificial que transforma peças de vestuário existentes em novas criações tecnicamente validadas, com decomposição têxtil por painel, otimização geométrica de corte 2D, moldes técnicos, estimativa de custos (DIY vs. Ateliê) e acompanhamento de produção em ateliês parceiros.
+Plataforma comercial de moda circular assistida por Inteligência Artificial que transforma peças de vestuário existentes em novas criações tecnicamente avaliadas, com tabelas europeias de referência (`XS`–`XXXL`), decomposição têxtil por painel, otimização geométrica de corte 2D, estimativa de custos (DIY vs. Ateliê) e fluxo de produção com ateliês parceiros.
 
-- **Idioma principal**: Português de Portugal (`pt-PT`) com suporte integral a Inglês (`en`).
+- **Idioma principal**: Português de Portugal (`pt-PT`) com suporte completo a Inglês (`en`).
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4.
-- **Backend**: Express (`server.ts`) com rotas server-side para a API Gemini (`@google/genai`).
-- **Base de Dados e Autenticação**: Firebase Authentication (Google), Cloud Firestore e Firebase Storage.
+- **Backend**: Express (`server.ts`) com rotas JSON server-side para Google Gemini (`@google/genai`), verificação de tokens Firebase Admin, aprovação técnica de ateliê (`/api/atelier/approve-project`), diagnóstico de configuração (`/api/admin/config-health`) e Stripe Checkout/Webhook (`/api/payments/checkout`, `/api/payments/webhook`).
+- **Base de Dados, Autenticação e Armazenamento**: Firebase Authentication (Google), Cloud Firestore e Firebase Storage (com remoção rigorosa de fotografias de origem antes de guardar projetos).
 
 ---
 
-## 1. Publicar no GitHub
+## 1. Arquitetura de Publicação: Full-Stack vs. GitHub Pages
 
-Podes publicar o projeto no GitHub diretamente através do botão **Save to GitHub / Export** do Google AI Studio ou via linha de comandos num repositório novo:
-
-```bash
-git init
-git add .
-git commit -m "Initial release: Atelier Reverie AI Fashion Upcycling Studio"
-git branch -M main
-git remote add origin https://github.com/<O-TEU-UTILIZADOR>/<NOME-DO-REPOSITORIO>.git
-git push -u origin main
-```
-
-> **Segurança**: O ficheiro `.gitignore` já exclui `.env*`, `node_modules/`, `dist/` e pastas temporárias para garantir que nenhuma chave secreta (`GEMINI_API_KEY`) seja enviada para o GitHub.
+| Modo de Publicação | O que funciona | O que requer backend |
+| --- | --- | --- |
+| **Google Cloud Run / Render / Railway (Recomendado — Full-Stack `server.ts`)** | Tudo: SPA, Motor Criativo Offline, Google Gemini em direto, geração de imagem IA (quando `GEMINI_IMAGE_MODEL` configurado), aprovação server-side de ateliê e Stripe | Servidor Node.js (`NODE_ENV=production npm start`) |
+| **GitHub Pages (Apenas SPA estática)** | Interface, Motor Criativo Offline (3 propostas realistas com tecidos reais), motores de tamanho/corte/custo e Firebase client | Para IA em direto / Stripe a partir do GitHub Pages, configure `VITE_API_BASE_URL` no repositório GitHub e `ALLOWED_ORIGINS` no servidor Cloud Run |
 
 ---
 
 ## 2. Variáveis de Ambiente
 
-Copia `.env.example` para `.env` em ambiente local e configura as variáveis no teu fornecedor de alojamento (Cloud Run, Render, Railway ou Fly.io):
+Copia `.env.example` para `.env` em ambiente local e configura as variáveis secretas apenas no servidor (nunca no frontend):
 
 | Variável | Descrição | Obrigatória |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | Chave server-side da API Gemini para reconhecimento de peças e geração/refinamento de conceitos | Sim (para funções IA) |
-| `APP_URL` | URL público onde a aplicação está alojada | Recomendada |
-| `PORT` | Porta HTTP do servidor (por omissão `3000`) | Opcional |
-| `NODE_ENV` | `production` em ambiente publicado | Sim em produção |
+| `GEMINI_API_KEY` | Chave server-side da API Google Gemini para análise visual e geração de 3 propostas | Sim (para IA em direto) |
+| `GEMINI_TEXT_MODEL` | Modelo Gemini de texto/visão estruturada (por omissão `gemini-3.1-flash-lite`) | Opcional |
+| `GEMINI_IMAGE_MODEL` | Modelo Gemini de geração de imagem (opcional; sem ele o estúdio usa composição local realista) | Opcional |
+| `STRIPE_SECRET_KEY` | Chave secreta Stripe para sessões Checkout reais | Opcional (sem ela devolve `503` honesto) |
+| `STRIPE_WEBHOOK_SECRET` | Segredo HMAC-SHA256 de assinatura do webhook Stripe (`/api/payments/webhook`) | Opcional (obrigatório com Stripe) |
+| `PARTNER_EMAILS` | Lista separada por vírgulas de emails verificados autorizados como ateliês parceiros | Opcional |
+| `APP_URL` | URL público da aplicação (usado nos retornos do Stripe Checkout) | Recomendada |
+| `ALLOWED_ORIGINS` | Origens CORS autorizadas se o frontend estiver separado do backend | Apenas em alojamento separado |
 
 ---
 
@@ -48,7 +44,7 @@ npm install
 # Executar em desenvolvimento (Express + Vite na porta 3000)
 npm run dev
 
-# Executar testes unitários dos motores têxteis, corte 2D e custos
+# Executar testes unitários dos motores de tamanhos, recuperação têxtil, corte 2D, custos e API
 npm test
 
 # Verificação de tipos TypeScript
@@ -64,16 +60,8 @@ NODE_ENV=production npm start
 
 ---
 
-## 4. Deploy Automático a partir do GitHub
+## 4. Configuração Externa Necessária para Produção
 
-Este repositório inclui:
-
-1. **GitHub Actions (`deploy/ci-deploy.yml`)**:
-   - Depois de publicares o repositório no GitHub, copia ou move `deploy/ci-deploy.yml` para `.github/workflows/ci-deploy.yml` para ativar a verificação automática em cada `push` para `main` (`npm test`, `npm run lint`, auditoria de `firestore.rules` e `npm run build`).
-   - Para ativar o deploy automático para o **Google Cloud Run**, configura no repositório GitHub (*Settings → Secrets and variables → Actions*):
-     - **Secret**: `GCP_SA_KEY` (JSON da conta de serviço com permissões Cloud Run Admin + Storage/Artifact Registry).
-     - **Variables**: `GCP_PROJECT_ID`, `GCP_REGION` (ex.: `europe-west1`) e `APP_URL`.
-2. **Container de Produção (`Dockerfile`)**:
-   - Pronto para deploy direto a partir do GitHub no **Google Cloud Run**, **Render**, **Railway** ou **Fly.io** (basta ligar o repositório e definir `GEMINI_API_KEY`).
-3. **Firebase (`firestore.rules`)**:
-   - Antes de abrir a plataforma ao público, revê e reforça as regras em `firestore.rules` e autoriza o domínio final em *Firebase Console → Authentication → Settings → Authorized domains*.
+1. **Firebase Authorized Domains**: Em *Firebase Console → Authentication → Settings → Authorized domains*, adiciona o domínio final (ex.: `*.run.app` ou domínio próprio) para o início de sessão Google funcionar.
+2. **Regras de Segurança**: Mantém `firestore.rules` e `storage.rules` sincronizadas e implementadas via Firebase CLI / AI Studio.
+3. **Google Cloud Run**: Usa o `Dockerfile` incluído e define as variáveis de ambiente (`GEMINI_API_KEY`, opcionalmente `GEMINI_IMAGE_MODEL`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `APP_URL`).

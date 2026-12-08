@@ -11,9 +11,15 @@ import {
 } from 'lucide-react';
 import { useStudio } from '../../context/StudioContext';
 import { runSmartFabricOptimization } from '../../engine/fabricOptimizer';
-import { calculatePanelUsableArea, cm2ToM2, summarizeGarmentRecovery } from '../../engine/textileRecovery';
+import {
+  calculatePanelUsableArea,
+  cm2ToM2,
+  isPanelMeasurementChanged,
+  summarizeGarmentRecovery,
+} from '../../engine/textileRecovery';
+import { requestAtelierProjectApproval } from '../../lib/aiClient';
 import { TechnicalFlatIllustration } from '../GarmentIllustration';
-import type { BodyMeasurements, PanelCuttingLayout } from '../../types/studio';
+import type { AtelierApprovalRecord, BodyMeasurements, PanelCuttingLayout } from '../../types/studio';
 import { EMPTY_BODY_MEASUREMENTS } from '../../data/seedStudio';
 
 function buildCuttingPlanSvg(projectTitle: string, layouts: PanelCuttingLayout[]): string {
@@ -70,22 +76,29 @@ function buildCuttingPlanSvg(projectTitle: string, layouts: PanelCuttingLayout[]
 </svg>`;
 }
 
-export const PatternsView: React.FC = () => {
+export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const {
     t,
     language,
+    firebaseUser,
+    isPartner,
+    isAdmin,
     activeProject,
     profile,
     saveProject,
+    applyAtelierApproval,
     startNewCreationSession,
   } = useStudio();
 
   const isEn = language === 'en';
+  const canIssueAtelierApproval = isPartner || isAdmin;
 
   const [bodyDraft, setBodyDraft] = useState<BodyMeasurements>(
     activeProject?.bodyMeasurements ?? profile.bodyMeasurements ?? EMPTY_BODY_MEASUREMENTS,
   );
   const [savingBody, setSavingBody] = useState(false);
+  const [approvingAtelier, setApprovingAtelier] = useState(false);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
   const [editingPanel, setEditingPanel] = useState<{
     materialId: string;
     panelId: string;
@@ -116,31 +129,27 @@ export const PatternsView: React.FC = () => {
         patternPieces: selectedConcept.patternPieces,
         availablePanels: sourceMaterials.flatMap((m) => m.recoveredPanels),
         additionalMaterials: selectedConcept.additionalMaterials,
-        atelierValidated: Boolean(activeProject?.atelierValidated),
+        atelierApproval: activeProject?.atelierApproval,
         language,
       })
     );
   }, [activeProject, language, selectedConcept, sourceMaterials]);
 
-  const handleRecalculate = async (atelierValidatedOverride?: boolean) => {
+  const handleRecalculate = async () => {
     if (!activeProject || !selectedConcept) return;
     const allPanels = sourceMaterials.flatMap((m) => m.recoveredPanels);
-    const atelierValidated =
-      atelierValidatedOverride !== undefined
-        ? atelierValidatedOverride
-        : Boolean(activeProject.atelierValidated);
 
     const freshReport = runSmartFabricOptimization({
       patternPieces: selectedConcept.patternPieces,
       availablePanels: allPanels,
       additionalMaterials: selectedConcept.additionalMaterials,
-      atelierValidated,
+      atelierApproval: activeProject.atelierApproval,
       language,
     });
 
     await saveProject({
       ...activeProject,
-      atelierValidated,
+      atelierValidated: freshReport.atelierValidated,
       validationStage: freshReport.validationStage,
       feasibilityReport: freshReport,
       concepts: activeProject.concepts.map((c) =>
@@ -155,6 +164,56 @@ export const PatternsView: React.FC = () => {
       status:
         freshReport.status === 'FEASIBLE' ? 'evaluated' : activeProject.status,
     });
+  };
+
+  const handleIssueAtelierApproval = async () => {
+    if (!activeProject || !canIssueAtelierApproval) return;
+    setApprovalError(null);
+    setApprovingAtelier(true);
+    try {
+      const checks = [
+        isEn ? 'Physical fabric panels verified' : 'Painéis físicos de tecido verificados',
+        isEn ? 'Curved seams & grainlines reviewed' : 'Costuras curvas e fio direito revistos',
+        isEn ? 'Seam allowances & trims confirmed' : 'Margens de costura e aviamentos confirmados',
+      ];
+      let approval: AtelierApprovalRecord;
+      if (firebaseUser) {
+        approval = await requestAtelierProjectApproval({
+          projectId: activeProject.id,
+          projectVersion: activeProject.projectVersion ?? 1,
+          checksCompleted: checks,
+          conditions: isEn
+            ? 'Approved by verified atelier professional after technical review.'
+            : 'Validado por profissional de ateliê após revisão técnica.',
+          language,
+        });
+      } else {
+        approval = {
+          id: `appr_demo_${Date.now()}`,
+          projectId: activeProject.id,
+          approvedByUid: profile.uid,
+          approvedByEmail: profile.email,
+          approvedByRole: isAdmin ? 'admin' : 'partner',
+          approvedAt: new Date().toISOString(),
+          projectVersion: activeProject.projectVersion ?? 1,
+          checksCompleted: checks,
+          conditions: isEn
+            ? 'Demo preview atelier sign-off (sign in with verified partner/admin role in production).'
+            : 'Validação de demonstração (em produção requer conta de parceiro/administrador verificada).',
+        };
+      }
+      await applyAtelierApproval(activeProject.id, approval);
+    } catch (err) {
+      setApprovalError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not issue professional atelier approval.'
+            : 'Não foi possível emitir a validação profissional de ateliê.',
+      );
+    } finally {
+      setApprovingAtelier(false);
+    }
   };
 
   const handleSaveMeasuredPanel = async () => {
@@ -172,14 +231,16 @@ export const PatternsView: React.FC = () => {
           p.shape,
           p.damagePercent,
         );
+        // HONESTY RULE: Saving unchanged prefilled dimensions must NEVER falsely promote to physically_measured
+        const changed = isPanelMeasurementChanged(p, { lengthCm, widthCm });
         return {
           ...p,
           lengthCm,
           widthCm,
           grossAreaCm2,
           usableAreaCm2,
-          provenance: 'physically_measured' as const,
-          confirmedDisassembled: true,
+          provenance: changed ? ('physically_measured' as const) : p.provenance,
+          confirmedDisassembled: changed ? true : p.confirmedDisassembled,
         };
       });
       const summary = summarizeGarmentRecovery(nextPanels);
@@ -190,7 +251,7 @@ export const PatternsView: React.FC = () => {
       patternPieces: selectedConcept.patternPieces,
       availablePanels: nextMaterials.flatMap((m) => m.recoveredPanels),
       additionalMaterials: selectedConcept.additionalMaterials,
-      atelierValidated: activeProject.atelierValidated,
+      atelierApproval: activeProject.atelierApproval,
       language,
     });
 
@@ -240,9 +301,9 @@ export const PatternsView: React.FC = () => {
     return (
       <div className="bg-white border border-[#E5DFD5] p-10 text-center space-y-4">
         <Ruler className="w-6 h-6 text-[#8C7355] mx-auto" />
-        <h1 className="font-editorial text-3xl text-[#141413] font-normal">
+        <h2 className="font-editorial text-3xl text-[#141413] font-normal">
           {t.patterns.title}
-        </h1>
+        </h2>
         <p className="text-sm text-[#5C564F] max-w-xl mx-auto">
           {t.patterns.noProjectSelected}
         </p>
@@ -263,16 +324,24 @@ export const PatternsView: React.FC = () => {
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 pb-6 border-b border-[#E5DFD5]">
-        <div className="space-y-1.5">
-          <p className="text-xs text-[#8C7355]">
-            {activeProject.title} · {t.validationStages[activeProject.validationStage]}
-          </p>
-          <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
-            {t.patterns.title}
-          </h1>
-          <p className="text-sm text-[#5C564F] max-w-2xl">{t.patterns.subtitle}</p>
-        </div>
+      <div
+        className={`flex flex-col md:flex-row md:items-end md:justify-between gap-4 ${
+          embedded ? '' : 'pb-6 border-b border-[#E5DFD5]'
+        }`}
+      >
+        {!embedded ? (
+          <div className="space-y-1.5">
+            <p className="text-xs text-[#8C7355]">
+              {activeProject.title} · {t.validationStages[activeProject.validationStage]}
+            </p>
+            <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
+              {t.patterns.title}
+            </h1>
+            <p className="text-sm text-[#5C564F] max-w-2xl">{t.patterns.subtitle}</p>
+          </div>
+        ) : (
+          <p className="text-xs text-[#5C564F] max-w-xl">{t.patterns.subtitle}</p>
+        )}
 
         <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
           <button
@@ -335,24 +404,60 @@ export const PatternsView: React.FC = () => {
             </div>
           </div>
 
+          {/* Verified Professional Atelier Validation Status (ZERO customer self-certification checkbox) */}
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs text-[#5C564F] font-mono">
               {t.validationStages[activeProject.validationStage]}
             </span>
-            <label className="inline-flex items-center gap-2 text-xs text-[#141413] border border-[#E5DFD5] px-3 py-1.5 bg-[#FAF8F5] cursor-pointer no-print">
-              <input
-                type="checkbox"
-                checked={activeProject.atelierValidated}
-                onChange={(e) => void handleRecalculate(e.target.checked)}
-                className="accent-[#141413]"
-              />
-              <ShieldCheck className="w-3.5 h-3.5 text-[#8C7355]" />
-              <span>
-                {isEn ? 'Atelier Pattern Sign-Off' : 'Validação de Ateliê Confirmada'}
+            {activeProject.atelierApproval ? (
+              <span className="inline-flex items-center gap-1.5 text-xs text-[#1B6B4A] border border-[#1B6B4A]/35 px-3 py-1.5 bg-[#1B6B4A]/5">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {isEn ? 'Verified by Atelier' : 'Validado por Ateliê'} (
+                  {activeProject.atelierApproval.approvedByEmail})
+                </span>
               </span>
-            </label>
+            ) : canIssueAtelierApproval ? (
+              <button
+                type="button"
+                disabled={approvingAtelier || !report.allPanelsPhysicallyMeasured || !report.geometryChecksPassed}
+                onClick={() => void handleIssueAtelierApproval()}
+                className="inline-flex items-center gap-1.5 text-xs text-[#FAF8F5] bg-[#141413] px-3 py-1.5 hover:bg-[#2B2A27] disabled:opacity-40 cursor-pointer no-print"
+                title={
+                  !report.allPanelsPhysicallyMeasured
+                    ? isEn
+                      ? 'All panels must be physically measured before professional sign-off.'
+                      : 'Todos os painéis têm de ser medidos fisicamente antes da validação profissional.'
+                    : undefined
+                }
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#C7B8A1]" />
+                <span>
+                  {approvingAtelier
+                    ? t.common.loading
+                    : isEn
+                      ? 'Issue Professional Atelier Sign-Off'
+                      : 'Emitir Validação Profissional de Ateliê'}
+                </span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs text-[#8C7355] border border-[#E5DFD5] px-3 py-1.5 bg-[#FAF8F5]">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {isEn
+                    ? 'Awaiting Professional Atelier Review'
+                    : 'Aguarda Revisão Profissional de Ateliê'}
+                </span>
+              </span>
+            )}
           </div>
         </div>
+
+        {approvalError && (
+          <p className="text-xs text-[#A82424] border border-[#A82424]/30 bg-[#FEF2F2] px-3 py-2">
+            {approvalError}
+          </p>
+        )}
 
         <p className="text-sm text-[#141413] leading-relaxed">{report.summary}</p>
 
@@ -852,10 +957,12 @@ export const PatternsView: React.FC = () => {
                   <td className="py-3 px-3 text-[#5C564F]">{pp.sourceGarmentName}</td>
                   <td className="py-3 px-3 font-mono tabular-nums text-right">×{pp.quantity}</td>
                   <td className="py-3 px-3 font-mono tabular-nums text-right">
-                    {pp.widthCm} × {pp.heightCm}
+                    {pp.widthCm !== null && pp.heightCm !== null
+                      ? `${pp.widthCm} × ${pp.heightCm}`
+                      : '—'}
                   </td>
                   <td className="py-3 px-4 font-mono tabular-nums text-right">
-                    +{pp.seamAllowanceCm} cm
+                    {pp.seamAllowanceCm !== null ? `+${pp.seamAllowanceCm} cm` : '—'}
                   </td>
                 </tr>
               ))}
