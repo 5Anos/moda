@@ -10,13 +10,15 @@ import type {
 } from '../types/studio';
 import { decomposeGarmentPanels, summarizeGarmentRecovery } from '../engine/textileRecovery';
 
+const BASE = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
+
 export const STUDIO_ASSETS = {
-  heroAtelier: '/src/assets/images/hero_atelier_upcycling_1796751266426.jpg',
-  denimJeans: '/src/assets/images/garment_denim_jeans_1796751268857.jpg',
-  blackSkirt: '/src/assets/images/garment_black_skirt_1796751268090.jpg',
-  whiteShirt: '/src/assets/images/garment_white_shirt_1796751268813.jpg',
-  redSweater: '/src/assets/images/garment_red_sweater_1796751270190.jpg',
-  rockEveningDress: '/src/assets/images/design_rock_evening_dress_1796751271292.jpg',
+  heroAtelier: `${BASE}src/assets/images/hero_atelier_upcycling_1796751266426.jpg`,
+  denimJeans: `${BASE}src/assets/images/garment_denim_jeans_1796751268857.jpg`,
+  blackSkirt: `${BASE}src/assets/images/garment_black_skirt_1796751268090.jpg`,
+  whiteShirt: `${BASE}src/assets/images/garment_white_shirt_1796751268813.jpg`,
+  redSweater: `${BASE}src/assets/images/garment_red_sweater_1796751270190.jpg`,
+  rockEveningDress: `${BASE}src/assets/images/design_rock_evening_dress_1796751271292.jpg`,
 };
 
 export const DEFAULT_BODY_MEASUREMENTS: BodyMeasurements = {
