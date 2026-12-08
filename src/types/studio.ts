@@ -428,7 +428,7 @@ export interface CreationSession {
   brief: DesignBrief;
   proposals: FashionConcept[];
   selectedProposalId: string | null;
-  generationMode: 'live_ai' | 'demo_example' | null;
+  generationMode: 'local_engine' | 'live_ai' | 'demo_example' | null;
   hasUnsavedChanges: boolean;
   startedAt: string;
 }

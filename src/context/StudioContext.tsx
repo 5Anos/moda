@@ -105,7 +105,7 @@ interface StudioContextValue {
   updateSessionBrief: (updates: Partial<DesignBrief>) => void;
   setSessionProposals: (
     proposals: FashionConcept[],
-    mode: 'live_ai' | 'demo_example',
+    mode: 'local_engine' | 'live_ai' | 'demo_example',
   ) => void;
   selectSessionProposal: (proposalId: string) => void;
   updateSessionProposal: (proposal: FashionConcept) => void;
@@ -542,7 +542,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const setSessionProposals = useCallback(
-    (proposals: FashionConcept[], mode: 'live_ai' | 'demo_example') => {
+    (proposals: FashionConcept[], mode: 'local_engine' | 'live_ai' | 'demo_example') => {
       setSession((prev) => {
         const allPanels = prev.sourceGarments.flatMap((g) => g.recoveredPanels);
         const evaluated = proposals.slice(0, 3).map((proposal) => {

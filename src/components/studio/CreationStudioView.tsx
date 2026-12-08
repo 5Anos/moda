@@ -48,6 +48,10 @@ import {
   generateProposalVisualWithAi,
   refineProposalWithAi,
 } from '../../lib/aiClient';
+import {
+  generateLocalCreativeProposals,
+  refineProposalLocally,
+} from '../../engine/localCreativeEngine';
 import { cm2ToM2, decomposeGarmentPanels, summarizeGarmentRecovery } from '../../engine/textileRecovery';
 import { StudioImage, TechnicalFlatIllustration } from '../GarmentIllustration';
 
@@ -249,6 +253,7 @@ export const CreationStudioView: React.FC = () => {
   // Step 3 & 4: Generation, Refinement, Visual & Save States
   const [generating, setGenerating] = useState(false);
   const [generationError, setGenerationError] = useState<string | null>(null);
+  const [localVariationSeed, setLocalVariationSeed] = useState(0);
   const [compareOpen, setCompareOpen] = useState(false);
   const [activePreviewTab, setActivePreviewTab] = useState<'front' | 'back' | 'side' | 'swatches'>('front');
   const [refineText, setRefineText] = useState('');
@@ -663,6 +668,32 @@ export const CreationStudioView: React.FC = () => {
     }
   };
 
+  const handleGenerateLocalEngine = () => {
+    setGenerationError(null);
+    if (session.sourceGarments.length === 0) {
+      setGenerationError(
+        isEn
+          ? 'Add at least one source garment (or load the 4 demo garments in Step 1) first.'
+          : 'Adicione pelo menos uma peça de origem (ou carregue as 4 peças de exemplo no Passo 1) primeiro.',
+      );
+      return;
+    }
+    const nextSeed = localVariationSeed;
+    const localProposals = generateLocalCreativeProposals({
+      garments: session.sourceGarments,
+      brief: session.brief,
+      bodyMeasurements: session.bodyMeasurements,
+      finalGarmentMeasurements: session.finalGarmentMeasurements,
+      language,
+      variationIndex: nextSeed,
+    });
+    setLocalVariationSeed((prev) => prev + 1);
+    setSessionProposals(localProposals, 'local_engine');
+    setCustomTitle(localProposals[0]?.name ?? '');
+    setRefineNotice(null);
+    setVisualNotice(null);
+  };
+
   const handleGenerateDemo = () => {
     setGenerationError(null);
     if (session.sourceGarments.length === 0) {
@@ -688,21 +719,20 @@ export const CreationStudioView: React.FC = () => {
     setRefineNotice(null);
     const instruction = refineText.trim();
 
-    if (!firebaseUser || session.generationMode === 'demo_example') {
-      const updated: FashionConcept = {
-        ...selectedProposal,
-        description: `${selectedProposal.description} ${
-          isEn ? '[Demo refinement note:' : '[Nota de refinamento de demonstração:'
-        } ${instruction}]`,
-        refinementHistory: [...selectedProposal.refinementHistory, instruction],
-      };
+    if (
+      !firebaseUser ||
+      session.generationMode === 'local_engine' ||
+      session.generationMode === 'demo_example'
+    ) {
+      const { updated, changesSummary } = refineProposalLocally({
+        concept: selectedProposal,
+        instruction,
+        garments: session.sourceGarments,
+        language,
+      });
       updateSessionProposal(updated);
       setRefineText('');
-      setRefineNotice(
-        isEn
-          ? 'Applied locally in Demo preview (0 credits). Sign in with Firebase for live Gemini conversational redesign.'
-          : 'Aplicado localmente em modo Demonstração (0 créditos). Inicie sessão no Firebase para redesenho conversacional com Google Gemini.',
-      );
+      setRefineNotice(changesSummary);
       return;
     }
 
@@ -2047,7 +2077,7 @@ export const CreationStudioView: React.FC = () => {
             </div>
           )}
 
-          {/* Action Bar: Live Gemini vs Explicit Demo */}
+          {/* Action Bar: Built-In Creative Engine (Offline) + Optional Server Gemini + Demo */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <button
               type="button"
@@ -2062,19 +2092,28 @@ export const CreationStudioView: React.FC = () => {
               <button
                 type="button"
                 disabled={generating}
-                onClick={handleGenerateDemo}
-                className="px-4 py-2.5 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
+                onClick={handleGenerateLocalEngine}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
               >
-                {t.create.generateDemoBtn}
+                <Wand2 className="w-3.5 h-3.5 text-[#C7B8A1]" />
+                <span>{t.create.generateLocalBtn}</span>
               </button>
               <button
                 type="button"
                 disabled={generating}
                 onClick={() => void handleGenerateLiveAi()}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2.5 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-[#C7B8A1]" />
+                <Sparkles className="w-3.5 h-3.5 text-[#8C7355]" />
                 <span>{generating ? t.create.generating : t.create.generateLiveAiBtn}</span>
+              </button>
+              <button
+                type="button"
+                disabled={generating}
+                onClick={handleGenerateDemo}
+                className="px-3.5 py-2.5 border border-[#E5DFD5] bg-white text-[#5C564F] text-xs hover:text-[#141413] hover:bg-[#FAF8F5] disabled:opacity-50 cursor-pointer"
+              >
+                {t.create.generateDemoBtn}
               </button>
             </div>
           </div>
@@ -2110,25 +2149,39 @@ export const CreationStudioView: React.FC = () => {
                   <ShieldCheck className="w-4 h-4 text-[#8C7355] shrink-0 mt-0.5" />
                   <span className="text-[#5C564F]">
                     <strong className="text-[#141413]">
-                      {session.generationMode === 'demo_example'
+                      {session.generationMode === 'local_engine'
                         ? isEn
-                          ? 'DEMONSTRATION EXAMPLE (0 credits) — '
-                          : 'EXEMPLO DE DEMONSTRAÇÃO (0 créditos) — '
-                        : isEn
-                          ? 'LIVE GEMINI AI PROPOSALS — '
-                          : 'PROPOSTAS IA GOOGLE GEMINI — '}
+                          ? 'BUILT-IN CREATIVE ENGINE (OFFLINE · NO EXTERNAL AI) — '
+                          : 'MOTOR CRIATIVO PRÓPRIO (OFFLINE · SEM MODELOS EXTERNOS) — '
+                        : session.generationMode === 'demo_example'
+                          ? isEn
+                            ? 'DEMONSTRATION EXAMPLE (0 credits) — '
+                            : 'EXEMPLO DE DEMONSTRAÇÃO (0 créditos) — '
+                          : isEn
+                            ? 'LIVE GEMINI AI PROPOSALS — '
+                            : 'PROPOSTAS IA GOOGLE GEMINI — '}
                     </strong>
                     {t.create.separationNotice}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setCompareOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#141413] text-[#141413] font-medium cursor-pointer"
-                >
-                  <Columns className="w-3.5 h-3.5" />
-                  <span>{t.create.compareBtn}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleGenerateLocalEngine}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#141413] text-[#FAF8F5] font-medium hover:bg-[#2B2A27] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{t.create.regenerateVariationsBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompareOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#141413] text-[#141413] font-medium cursor-pointer"
+                  >
+                    <Columns className="w-3.5 h-3.5" />
+                    <span>{t.create.compareBtn}</span>
+                  </button>
+                </div>
               </div>
 
               {/* 3 Distinct Proposal Cards */}

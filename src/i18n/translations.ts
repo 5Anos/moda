@@ -93,6 +93,8 @@ export const TRANSLATIONS: Record<
       stylesLabel: string;
       dreamLabel: string;
       dreamPlaceholder: string;
+      generateLocalBtn: string;
+      regenerateVariationsBtn: string;
       generateLiveAiBtn: string;
       generateDemoBtn: string;
       generating: string;
@@ -353,7 +355,9 @@ export const TRANSLATIONS: Record<
       dreamLabel: 'Descreve a peça que imaginas',
       dreamPlaceholder:
         'Ex.: Quero um vestido de noite sofisticado de estilo rock com corte assimétrico, cintura marcada e contraste de texturas entre a ganga e a lã preta...',
-      generateLiveAiBtn: 'Gerar 3 Propostas com IA',
+      generateLocalBtn: 'Gerar 3 Propostas (Motor Próprio · Offline)',
+      regenerateVariationsBtn: 'Gerar 3 Novas Variações',
+      generateLiveAiBtn: 'Gerar com IA Gemini (Servidor)',
       generateDemoBtn: 'Gerar 3 Propostas de Demonstração (0 créditos)',
       generating: 'A criar 3 propostas distintas...',
       proposalsTitle: '3 Propostas Geradas para Comparação',
@@ -715,7 +719,9 @@ export const TRANSLATIONS: Record<
       dreamLabel: 'Describe your desired garment',
       dreamPlaceholder:
         'E.g. I want a sophisticated rock-style evening dress with an asymmetrical silhouette, sculpted waist, and contrasting denim and black wool textures...',
-      generateLiveAiBtn: 'Generate 3 AI Proposals',
+      generateLocalBtn: 'Generate 3 Proposals (Built-In Engine · Offline)',
+      regenerateVariationsBtn: 'Generate 3 New Variations',
+      generateLiveAiBtn: 'Generate with Gemini AI (Server)',
       generateDemoBtn: 'Generate 3 Demo Proposals (0 credits)',
       generating: 'Creating 3 distinct proposals...',
       proposalsTitle: '3 Generated Proposals to Compare',
