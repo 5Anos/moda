@@ -1,0 +1,66 @@
+name: CI & Deploy — Atelier Reverie
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Testes, Lint, Regras Firebase e Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Instalar dependências
+        run: npm install
+
+      - name: Executar testes unitários (motores têxteis e custos)
+        run: npm test
+
+      - name: Verificar tipos TypeScript
+        run: npm run lint
+
+      - name: Validar regras de segurança Firestore
+        run: npx eslint firestore.rules
+
+      - name: Compilar build de produção
+        run: npm run build
+
+  deploy-cloud-run:
+    name: Deploy Automático (Google Cloud Run)
+    needs: verify
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && vars.GCP_PROJECT_ID != '' && secrets.GCP_SA_KEY != ''
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Autenticar no Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Configurar gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Publicar no Cloud Run
+        run: |
+          gcloud run deploy atelier-reverie \
+            --source . \
+            --region ${{ vars.GCP_REGION || 'europe-west1' }} \
+            --project ${{ vars.GCP_PROJECT_ID }} \
+            --allow-unauthenticated \
+            --port 3000 \
+            --set-env-vars "NODE_ENV=production,APP_URL=${{ vars.APP_URL }}" \
+            --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest"

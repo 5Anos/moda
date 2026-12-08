@@ -1,0 +1,475 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwnerUid(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'imaginebycarla2023@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'preferredLanguage', 'role',
+          'aiCredits', 'planId', 'gdprConsent', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'preferredLanguage', 'role',
+          'aiCredits', 'planId', 'gdprConsent', 'gdprConsentAt', 'bodyMeasurements',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 600))
+        && data.preferredLanguage in ['pt-PT', 'en']
+        && data.role in ['customer', 'admin']
+        && data.aiCredits is number && data.aiCredits >= 0 && data.aiCredits <= 100000
+        && data.planId is string && data.planId.size() <= 64
+        && data.gdprConsent is bool
+        && (!('gdprConsentAt' in data) || (data.gdprConsentAt is string && data.gdprConsentAt.size() <= 64))
+        && (!('bodyMeasurements' in data) || data.bodyMeasurements is map);
+    }
+
+    function isValidGarment(data, garmentId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'category', 'commercialSize', 'mainColor', 'mainColorHex',
+          'condition', 'fabricType', 'composition', 'thickness', 'stretch',
+          'originalAreaCm2', 'estimatedRecoverableAreaCm2', 'confirmedRecoveredAreaCm2',
+          'usableCuttingAreaCm2', 'disassemblyConfirmed', 'provenance', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'category', 'brand', 'commercialSize', 'mainColor', 'mainColorHex',
+          'secondaryColors', 'condition', 'visibleDamage', 'stains', 'existingModifications',
+          'fabricType', 'composition', 'thickness', 'weightGsm', 'texture', 'stretch',
+          'photos', 'measurements', 'aiAnalysis', 'recoveredPanels',
+          'originalAreaCm2', 'estimatedRecoverableAreaCm2', 'confirmedRecoveredAreaCm2',
+          'usableCuttingAreaCm2', 'disassemblyConfirmed', 'provenance', 'createdAt', 'updatedAt'
+        ])
+        && data.id == garmentId
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.category is string && data.category.size() <= 40
+        && (!('brand' in data) || (data.brand is string && data.brand.size() <= 100))
+        && data.commercialSize is string && data.commercialSize.size() <= 16
+        && data.mainColor is string && data.mainColor.size() <= 60
+        && data.mainColorHex is string && data.mainColorHex.size() <= 16
+        && data.condition in ['excellent', 'good', 'fair', 'worn']
+        && data.fabricType is string && data.fabricType.size() <= 40
+        && data.composition is string && data.composition.size() <= 200
+        && data.thickness in ['light', 'medium', 'heavy']
+        && data.stretch in ['none', 'low', 'medium', 'high']
+        && data.originalAreaCm2 is number && data.originalAreaCm2 >= 0
+        && data.estimatedRecoverableAreaCm2 is number && data.estimatedRecoverableAreaCm2 >= 0
+        && data.confirmedRecoveredAreaCm2 is number && data.confirmedRecoveredAreaCm2 >= 0
+        && data.usableCuttingAreaCm2 is number && data.usableCuttingAreaCm2 >= 0
+        && data.disassemblyConfirmed is bool
+        && data.provenance is string && data.provenance.size() <= 40
+        && (!('secondaryColors' in data) || (data.secondaryColors is list && data.secondaryColors.size() <= 10))
+        && (!('photos' in data) || (data.photos is list && data.photos.size() <= 12))
+        && (!('recoveredPanels' in data) || (data.recoveredPanels is list && data.recoveredPanels.size() <= 24));
+    }
+
+    function isValidMaterialItem(data, itemId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'garmentId', 'garmentName', 'panelId', 'panelName',
+          'material', 'color', 'colorHex', 'lengthCm', 'widthCm', 'grainDirection',
+          'stretch', 'totalAreaCm2', 'reservedAreaCm2', 'consumedAreaCm2',
+          'remainingAreaCm2', 'associatedProjectIds', 'provenance', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'garmentId', 'garmentName', 'panelId', 'panelName',
+          'material', 'color', 'colorHex', 'lengthCm', 'widthCm', 'grainDirection',
+          'stretch', 'totalAreaCm2', 'reservedAreaCm2', 'consumedAreaCm2',
+          'remainingAreaCm2', 'associatedProjectIds', 'provenance', 'updatedAt'
+        ])
+        && data.id == itemId
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.garmentId is string && data.garmentId.size() <= 128
+        && data.garmentName is string && data.garmentName.size() <= 160
+        && data.panelId is string && data.panelId.size() <= 128
+        && data.panelName is string && data.panelName.size() <= 160
+        && data.material is string && data.material.size() <= 40
+        && data.color is string && data.color.size() <= 60
+        && data.colorHex is string && data.colorHex.size() <= 16
+        && data.lengthCm is number && data.lengthCm >= 0
+        && data.widthCm is number && data.widthCm >= 0
+        && data.grainDirection is string && data.grainDirection.size() <= 32
+        && data.stretch in ['none', 'low', 'medium', 'high']
+        && data.totalAreaCm2 is number && data.totalAreaCm2 >= 0
+        && data.reservedAreaCm2 is number && data.reservedAreaCm2 >= 0
+        && data.consumedAreaCm2 is number && data.consumedAreaCm2 >= 0
+        && data.remainingAreaCm2 is number && data.remainingAreaCm2 >= 0
+        && data.associatedProjectIds is list && data.associatedProjectIds.size() <= 30
+        && data.provenance is string && data.provenance.size() <= 40;
+    }
+
+    function isValidProject(data, projectId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'brief', 'concepts', 'selectedConceptId',
+          'validationStage', 'costAssumptions', 'sustainability',
+          'materialsReserved', 'materialsConsumed', 'isFavorite', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'brief', 'concepts', 'selectedConceptId',
+          'validationStage', 'feasibilityReport', 'costEstimateDiy', 'costEstimateAtelier',
+          'costAssumptions', 'sustainability', 'bodyMeasurements',
+          'materialsReserved', 'materialsConsumed', 'isFavorite', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == projectId
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.selectedConceptId is string && data.selectedConceptId.size() <= 128
+        && data.validationStage in ['creative_inspiration', 'preliminary_technical', 'technically_evaluated', 'production_ready']
+        && data.status in ['draft', 'evaluated', 'quotation_requested', 'in_production', 'completed']
+        && data.materialsReserved is bool
+        && data.materialsConsumed is bool
+        && data.isFavorite is bool
+        && data.concepts is list && data.concepts.size() <= 10;
+    }
+
+    function isValidQuotation(data, quotationId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'projectId', 'projectTitle', 'atelierId', 'atelierName',
+          'requestedAt', 'estimatedTotalEur', 'quotedTotalEur', 'leadTimeDays',
+          'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'projectId', 'projectTitle', 'atelierId', 'atelierName',
+          'requestedAt', 'estimatedTotalEur', 'quotedTotalEur', 'leadTimeDays',
+          'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.id == quotationId
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.projectId is string && data.projectId.size() <= 128
+        && data.projectTitle is string && data.projectTitle.size() <= 180
+        && data.atelierId is string && data.atelierId.size() <= 128
+        && data.atelierName is string && data.atelierName.size() <= 160
+        && data.requestedAt is string && data.requestedAt.size() <= 64
+        && data.estimatedTotalEur is number && data.estimatedTotalEur >= 0
+        && data.quotedTotalEur is number && data.quotedTotalEur >= 0
+        && data.leadTimeDays is number && data.leadTimeDays >= 1
+        && data.status in ['requested', 'quoted', 'approved', 'declined']
+        && data.notes is string && data.notes.size() <= 1000;
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'projectId', 'projectTitle', 'quotationId',
+          'atelierId', 'atelierName', 'totalPriceEur', 'paymentStatus',
+          'productionStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'projectId', 'projectTitle', 'quotationId',
+          'atelierId', 'atelierName', 'totalPriceEur', 'paymentStatus',
+          'productionStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.id == orderId
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.projectId is string && data.projectId.size() <= 128
+        && data.projectTitle is string && data.projectTitle.size() <= 180
+        && data.quotationId is string && data.quotationId.size() <= 128
+        && data.atelierId is string && data.atelierId.size() <= 128
+        && data.atelierName is string && data.atelierName.size() <= 160
+        && data.totalPriceEur is number && data.totalPriceEur >= 0
+        && data.paymentStatus in ['pending_gateway_config', 'awaiting_payment', 'paid']
+        && data.productionStatus in ['confirmed', 'awaiting_garments', 'disassembly', 'cutting', 'sewing', 'quality_check', 'shipped', 'delivered'];
+    }
+
+    function isValidNotification(data, notifId) {
+      return data.keys().hasAll(['id', 'ownerId', 'type', 'title', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'type', 'title', 'message', 'read', 'createdAt'])
+        && data.id == notifId
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.type in ['info', 'success', 'warning']
+        && data.title is string && data.title.size() <= 140
+        && data.message is string && data.message.size() <= 500
+        && data.read is bool;
+    }
+
+    function isValidPlatformConfig(data, configId) {
+      return data.keys().hasAll([
+          'id', 'brandName', 'defaultHourlyRateEur', 'defaultVatPercent',
+          'defaultPlatformFeePercent', 'defaultDeliveryEur',
+          'paymentGatewayConfigured', 'paymentProviderName', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'brandName', 'defaultHourlyRateEur', 'defaultVatPercent',
+          'defaultPlatformFeePercent', 'defaultDeliveryEur',
+          'paymentGatewayConfigured', 'paymentProviderName', 'updatedAt'
+        ])
+        && data.id == configId
+        && data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 100
+        && data.defaultHourlyRateEur is number && data.defaultHourlyRateEur >= 0 && data.defaultHourlyRateEur <= 500
+        && data.defaultVatPercent is number && data.defaultVatPercent >= 0 && data.defaultVatPercent <= 50
+        && data.defaultPlatformFeePercent is number && data.defaultPlatformFeePercent >= 0 && data.defaultPlatformFeePercent <= 50
+        && data.defaultDeliveryEur is number && data.defaultDeliveryEur >= 0 && data.defaultDeliveryEur <= 200
+        && data.paymentGatewayConfigured is bool
+        && data.paymentProviderName is string && data.paymentProviderName.size() <= 100;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // Startup connectivity check probe (read-only)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Trusted Admin Registry
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwnerUid(adminUid) || isAdmin());
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    // Private User Profiles (PII strictly isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwnerUid(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwnerUid(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (incoming().role == 'customer' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwnerUid(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'preferredLanguage', 'gdprConsent',
+              'gdprConsentAt', 'bodyMeasurements', 'aiCredits', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && (isOwnerUid(userId) || isAdmin());
+    }
+
+    // Digital Wardrobe Garments
+    match /garments/{garmentId} {
+      allow get: if isValidId(garmentId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(garmentId)
+        && isValidGarment(incoming(), garmentId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(garmentId)
+        && isValidGarment(incoming(), garmentId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'brand', 'commercialSize', 'mainColor', 'mainColorHex',
+              'secondaryColors', 'condition', 'visibleDamage', 'stains', 'existingModifications',
+              'fabricType', 'composition', 'thickness', 'weightGsm', 'texture', 'stretch',
+              'photos', 'measurements', 'aiAnalysis', 'recoveredPanels',
+              'originalAreaCm2', 'estimatedRecoverableAreaCm2', 'confirmedRecoveredAreaCm2',
+              'usableCuttingAreaCm2', 'disassemblyConfirmed', 'provenance', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(garmentId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Confirmed Material Inventory Library
+    match /materialInventory/{itemId} {
+      allow get: if isValidId(itemId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidMaterialItem(incoming(), itemId)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidMaterialItem(incoming(), itemId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lengthCm', 'widthCm', 'totalAreaCm2', 'reservedAreaCm2',
+              'consumedAreaCm2', 'remainingAreaCm2', 'associatedProjectIds',
+              'provenance', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(itemId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Upcycling Design Projects
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming(), projectId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming(), projectId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status != 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'brief', 'concepts', 'selectedConceptId', 'validationStage',
+              'feasibilityReport', 'costEstimateDiy', 'costEstimateAtelier',
+              'costAssumptions', 'sustainability', 'bodyMeasurements',
+              'materialsReserved', 'materialsConsumed', 'isFavorite', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Professional Atelier Quotations
+    match /quotations/{quotationId} {
+      allow get: if isValidId(quotationId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(quotationId)
+        && isValidQuotation(incoming(), quotationId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+      allow update: if isVerifiedUser()
+        && isValidId(quotationId)
+        && isValidQuotation(incoming(), quotationId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && !(existing().status in ['approved', 'declined'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(quotationId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Tailoring Production Orders
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidOrder(incoming(), orderId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/quotations/$(incoming().quotationId));
+      allow update: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidOrder(incoming(), orderId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().productionStatus != 'delivered'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['productionStatus', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Notifications
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming(), notificationId)
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming(), notificationId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          )
+        );
+      allow delete: if isValidId(notificationId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Platform Commercial Configuration
+    match /platformConfig/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(configId)
+        && isValidPlatformConfig(incoming(), configId)
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}
