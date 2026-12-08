@@ -193,7 +193,7 @@ export const StudioShell: React.FC = () => {
   );
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#141413] flex">
+    <div className="min-h-screen bg-[#FAF8F5] text-[#141413] flex overflow-x-clip">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen no-print">
         {SidebarNav}
@@ -299,7 +299,7 @@ export const StudioShell: React.FC = () => {
         {toast && (
           <div
             role="status"
-            className="fixed bottom-5 right-5 z-50 max-w-md bg-[#141413] text-[#FAF8F5] px-4 py-3 text-xs flex items-center justify-between gap-4 border border-[#2B2A27] shadow-lg no-print"
+            className="fixed bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 sm:max-w-md bg-[#141413] text-[#FAF8F5] px-4 py-3 text-xs flex items-center justify-between gap-4 border border-[#2B2A27] shadow-lg no-print"
           >
             <span>{toast.text}</span>
             <button

@@ -439,6 +439,69 @@ export type ProposalVisualKind =
   | 'schematic_flat'
   | 'local_realistic';
 
+export type VisualViewAngle = 'front' | 'back' | 'side' | 'detail';
+
+export type VisualEngineKind =
+  | 'google_ai_image_conditioned'
+  | 'google_ai_text_guided'
+  | 'atelier_internal_compositor'
+  | 'technical_flat';
+
+export interface MaterialCompatibilityIssue {
+  severity: 'info' | 'warning' | 'critical';
+  code: string;
+  messagePt: string;
+  messageEn: string;
+  mitigationPt: string;
+  mitigationEn: string;
+}
+
+export interface MaterialCompatibilityReport {
+  overallScore: number;
+  grade: 'excellent' | 'good' | 'caution' | 'challenging';
+  summaryPt: string;
+  summaryEn: string;
+  roleAssignments: Array<{
+    slot: 'primary' | 'secondary' | 'accent' | 'trim';
+    garmentId: string;
+    garmentName: string;
+    fabricType: FabricType;
+    rationalePt: string;
+    rationaleEn: string;
+  }>;
+  issues: MaterialCompatibilityIssue[];
+  preservedSourceDetails: string[];
+}
+
+/**
+ * Proprietary Atelier Reverie Creative Engine metadata attached to each generated proposal.
+ * Clearly distinguishes Atelier Reverie's internal fashion-design orchestration, libraries,
+ * and rules from any underlying Google AI model assisting reasoning or visual synthesis.
+ */
+export interface CreativeEngineMetadata {
+  engineVersion: string;
+  blueprintId: string;
+  constructionTemplateId: string;
+  constructionTemplateName: string;
+  seamArchitecture: string;
+  closureSpec: string;
+  preservedSourceDetails: string[];
+  compatibilityScore: number;
+  compatibilityGrade: 'excellent' | 'good' | 'caution' | 'challenging';
+  compatibilitySummary: string;
+  compatibilityMitigations: string[];
+  differentiationScore?: number;
+  differentiationSummary?: string;
+  reasoningBackend: 'atelier_engine_with_google_gemini' | 'atelier_engine_offline';
+  underlyingReasoningModel?: string;
+  visualEngineKind: VisualEngineKind;
+  underlyingVisualModel?: string;
+  usedSourceReferencePhotos: number;
+  visualDisclosure: string;
+  /** Strictly in-memory multi-view cache (stripped of data:/blob: URLs before Firestore persistence) */
+  generatedViews?: Partial<Record<VisualViewAngle, string>>;
+}
+
 export interface FashionConcept {
   id: string;
   name: string;
@@ -469,6 +532,7 @@ export interface FashionConcept {
   paletteHexes: string[];
   refinementHistory: string[];
   feasibilityReport?: FeasibilityReport;
+  creativeEngine?: CreativeEngineMetadata;
   isDemoConcept?: boolean;
 }
 

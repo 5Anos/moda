@@ -107,11 +107,18 @@ export async function generateDesignProposalsWithAi(params: {
   bodyMeasurements?: BodyMeasurements;
   finalGarmentMeasurements?: FinalGarmentMeasurements;
   language: Language;
-}): Promise<FashionConcept[]> {
+  atelierBlueprints?: Array<Record<string, unknown>>;
+  referencePhotos?: Array<{ dataUrl: string; angle?: string; label?: string }>;
+  aiProcessingConsent?: boolean;
+}): Promise<{ concepts: FashionConcept[]; model?: string; usedReferencePhotos: number }> {
   const endpoint = '/api/ai/generate-designs';
   const headers = await getAuthHeaders();
-  // Privacy: NEVER send source photos to text design generation — sanitized metadata summaries only
+  // Privacy: always sanitize garment records; attach transient source photos ONLY when explicitly consented
   const sanitizedGarments = params.garments.map(sanitizeSourceGarmentForPersistence);
+  const consentedPhotos =
+    params.aiProcessingConsent && Array.isArray(params.referencePhotos)
+      ? params.referencePhotos.slice(0, 4)
+      : [];
 
   const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
     method: 'POST',
@@ -121,15 +128,18 @@ export async function generateDesignProposalsWithAi(params: {
       brief: params.brief,
       bodyMeasurements: params.bodyMeasurements,
       finalGarmentMeasurements: params.finalGarmentMeasurements,
+      atelierBlueprints: params.atelierBlueprints ?? [],
+      referencePhotos: consentedPhotos,
+      aiProcessingConsent: Boolean(params.aiProcessingConsent),
       language: params.language,
     }),
   });
 
-  const data = await parseApiJsonResponse<{ concepts?: unknown[]; model?: string }>(
-    res,
-    params.language,
-    endpoint,
-  );
+  const data = await parseApiJsonResponse<{
+    concepts?: unknown[];
+    model?: string;
+    usedReferencePhotos?: number;
+  }>(res, params.language, endpoint);
 
   const concepts = normalizeAiConcepts(
     data.concepts ?? [],
@@ -147,31 +157,57 @@ export async function generateDesignProposalsWithAi(params: {
     );
   }
 
-  return concepts.slice(0, 3);
+  return {
+    concepts: concepts.slice(0, 3),
+    model: typeof data.model === 'string' ? data.model : undefined,
+    usedReferencePhotos: Number(data.usedReferencePhotos) || 0,
+  };
 }
 
 export async function refineProposalWithAi(params: {
   concept: FashionConcept;
   instruction: string;
   garments: SessionSourceGarment[];
+  brief?: DesignBrief;
+  referencePhotos?: Array<{ dataUrl: string; angle?: string; label?: string }>;
+  aiProcessingConsent?: boolean;
   language: Language;
-}): Promise<FashionConcept> {
+}): Promise<{ concept: FashionConcept; model?: string }> {
   const endpoint = '/api/ai/refine-design';
   const headers = await getAuthHeaders();
   const sanitizedGarments = params.garments.map(sanitizeSourceGarmentForPersistence);
+  const consentedPhotos =
+    params.aiProcessingConsent && Array.isArray(params.referencePhotos)
+      ? params.referencePhotos.slice(0, 4)
+      : [];
+
+  // Strip in-memory base64 visual data from concept payload before sending JSON to text refinement route
+  const conceptContext = {
+    ...params.concept,
+    previewImageUrl: undefined,
+    creativeEngine: params.concept.creativeEngine
+      ? {
+          ...params.concept.creativeEngine,
+          generatedViews: undefined,
+        }
+      : undefined,
+  };
 
   const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
     method: 'POST',
     headers,
     body: JSON.stringify({
-      concept: params.concept,
+      concept: conceptContext,
       instruction: params.instruction,
       garments: sanitizedGarments,
+      brief: params.brief,
+      referencePhotos: consentedPhotos,
+      aiProcessingConsent: Boolean(params.aiProcessingConsent),
       language: params.language,
     }),
   });
 
-  const data = await parseApiJsonResponse<{ refined?: Partial<FashionConcept> }>(
+  const data = await parseApiJsonResponse<{ refined?: Partial<FashionConcept>; model?: string }>(
     res,
     params.language,
     endpoint,
@@ -186,10 +222,13 @@ export async function refineProposalWithAi(params: {
   }
 
   return {
-    ...params.concept,
-    ...data.refined,
-    validationStage: 'preliminary_technical',
-    refinementHistory: [...params.concept.refinementHistory, params.instruction],
+    concept: {
+      ...params.concept,
+      ...data.refined,
+      validationStage: 'preliminary_technical',
+      refinementHistory: [...params.concept.refinementHistory, params.instruction],
+    },
+    model: typeof data.model === 'string' ? data.model : undefined,
   };
 }
 
@@ -199,7 +238,13 @@ export async function generateProposalVisualWithAi(params: {
   view?: 'front' | 'back' | 'side' | 'detail';
   aiProcessingConsent?: boolean;
   language: Language;
-}): Promise<{ available: boolean; dataUrl?: string; reason?: string; usedReferencePhotos?: number }> {
+}): Promise<{
+  available: boolean;
+  dataUrl?: string;
+  model?: string;
+  reason?: string;
+  usedReferencePhotos?: number;
+}> {
   const endpoint = '/api/ai/generate-visual';
   const headers = await getAuthHeaders();
   const res = await fetch(resolveApiUrl(endpoint, API_BASE_URL), {
@@ -215,6 +260,10 @@ export async function generateProposalVisualWithAi(params: {
       materialsUsed: params.concept.materialsUsed,
       fabricAllocations: params.concept.fabricAllocations,
       paletteHexes: params.concept.paletteHexes,
+      constructionTemplateName: params.concept.creativeEngine?.constructionTemplateName,
+      seamArchitecture: params.concept.creativeEngine?.seamArchitecture,
+      closureSpec: params.concept.creativeEngine?.closureSpec,
+      preservedSourceDetails: params.concept.creativeEngine?.preservedSourceDetails ?? [],
       view: params.view ?? 'front',
       aiProcessingConsent: Boolean(params.aiProcessingConsent),
       referencePhotos: (params.referencePhotos ?? []).slice(0, 4),
@@ -226,6 +275,7 @@ export async function generateProposalVisualWithAi(params: {
     return await parseApiJsonResponse<{
       available: boolean;
       dataUrl?: string;
+      model?: string;
       reason?: string;
       usedReferencePhotos?: number;
     }>(res, params.language, endpoint);

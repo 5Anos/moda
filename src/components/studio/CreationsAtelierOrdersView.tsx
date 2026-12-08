@@ -232,7 +232,7 @@ export const CreationsView: React.FC = () => {
                 return (
                   <article
                     key={proj.id}
-                    className={`bg-white border p-4 space-y-3 transition-colors ${
+                    className={`min-w-0 overflow-hidden bg-white border p-4 space-y-3 transition-colors ${
                       isSelected ? 'border-[#141413] ring-1 ring-[#141413]' : 'border-[#E5DFD5] hover:border-[#8C7355]'
                     }`}
                   >
@@ -348,7 +348,7 @@ export const CreationsView: React.FC = () => {
               {/* TAB 1: DESIGN OVERVIEW */}
               {activeProjectTab === 'design' && (
                 <div className="grid lg:grid-cols-12 gap-6 items-start">
-                  <div className="lg:col-span-5 bg-white border border-[#E5DFD5] p-5 space-y-4">
+                  <div className="lg:col-span-5 min-w-0 bg-white border border-[#E5DFD5] p-5 space-y-4">
                     <div className="border border-[#E5DFD5] bg-[#FAF8F5] min-h-[320px] flex items-center justify-center overflow-hidden">
                       {activeProject.acceptedVisualUrl ? (
                         <StudioImage
@@ -380,7 +380,7 @@ export const CreationsView: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="lg:col-span-7 bg-white border border-[#E5DFD5] p-6 space-y-5">
+                  <div className="lg:col-span-7 min-w-0 bg-white border border-[#E5DFD5] p-6 space-y-5">
                     <div>
                       <p className="text-xs text-[#8C7355]">
                         {t.styles[selectedConcept.style]} · {selectedConcept.silhouette}
@@ -392,6 +392,48 @@ export const CreationsView: React.FC = () => {
                         {selectedConcept.description}
                       </p>
                     </div>
+
+                    {selectedConcept.creativeEngine && (
+                      <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 text-xs space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-medium text-[#141413]">
+                            {selectedConcept.creativeEngine.constructionTemplateName}
+                          </p>
+                          <span className="font-mono text-[#1B6B4A]">
+                            {isEn ? 'Compatibility' : 'Compatibilidade'}:{' '}
+                            {selectedConcept.creativeEngine.compatibilityScore}/100
+                          </span>
+                        </div>
+                        <p className="text-[#5C564F]">
+                          {selectedConcept.creativeEngine.seamArchitecture} ·{' '}
+                          {selectedConcept.creativeEngine.closureSpec}
+                        </p>
+                        {selectedConcept.creativeEngine.preservedSourceDetails.length > 0 && (
+                          <p className="text-[#5C564F]">
+                            <span className="text-[#141413] font-medium">
+                              {isEn ? 'Preserved details:' : 'Detalhes preservados:'}
+                            </span>{' '}
+                            {selectedConcept.creativeEngine.preservedSourceDetails.join(' · ')}
+                          </p>
+                        )}
+                        <p className="text-[11px] text-[#8C7355]">
+                          {selectedConcept.creativeEngine.visualDisclosure}
+                        </p>
+                      </div>
+                    )}
+
+                    {selectedConcept.refinementHistory.length > 0 && (
+                      <div className="border border-[#E5DFD5] bg-white p-3.5 text-xs space-y-1">
+                        <p className="font-medium text-[#141413]">
+                          {isEn ? 'Design Refinement History' : 'Histórico de Refinamentos do Design'}
+                        </p>
+                        {selectedConcept.refinementHistory.map((step, i) => (
+                          <p key={i} className="text-[#5C564F]">
+                            {i + 1}. {step}
+                          </p>
+                        ))}
+                      </div>
+                    )}
 
                     {activeProject.atelierApproval && (
                       <div className="border border-[#1B6B4A]/35 bg-[#1B6B4A]/5 p-4 text-xs space-y-1">

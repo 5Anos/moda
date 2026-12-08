@@ -183,9 +183,16 @@ export function stripSourcePhotosForPersistence(project: DesignProject): DesignP
       !concept.previewImageUrl.startsWith('blob:')
         ? concept.previewImageUrl
         : undefined;
+    const sanitizedCreativeEngine = concept.creativeEngine
+      ? {
+          ...concept.creativeEngine,
+          generatedViews: undefined,
+        }
+      : undefined;
     return {
       ...concept,
       previewImageUrl: safePreview,
+      creativeEngine: sanitizedCreativeEngine,
     };
   });
 

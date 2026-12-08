@@ -610,6 +610,25 @@ export function generateLocalCreativeProposals(params: {
   finalGarmentMeasurements?: FinalGarmentMeasurements;
   language: Language;
   variationIndex?: number;
+  blueprints?: Array<{
+    targetCutId: string;
+    targetCutLabel: string;
+    focusStyle: FashionStyle;
+    template: {
+      seamArchitecturePt: string;
+      seamArchitectureEn: string;
+      closureSpecPt: string;
+      closureSpecEn: string;
+      complexity: FashionConcept['complexity'];
+      silhouetteProfilePt: string;
+      silhouetteProfileEn: string;
+    };
+    compatibility: {
+      roleAssignments: Array<{ slot: 'primary' | 'secondary' | 'accent' | 'trim'; garmentId: string }>;
+      issues: Array<{ mitigationPt: string; mitigationEn: string }>;
+    };
+    preservedSourceDetails: string[];
+  }>;
 }): FashionConcept[] {
   const {
     garments,
@@ -618,6 +637,7 @@ export function generateLocalCreativeProposals(params: {
     finalGarmentMeasurements,
     language,
     variationIndex = 0,
+    blueprints,
   } = params;
 
   if (garments.length === 0) return [];
@@ -627,8 +647,13 @@ export function generateLocalCreativeProposals(params: {
     `${brief.targetCategory}|${brief.targetCutId}|${brief.styles.join(',')}|${brief.length}|${brief.fit}|${brief.dreamDescription}|${garments.map((g) => g.id).join(',')}`,
   );
 
-  // Determine the 3 cuts: when "ai_recommend" is selected, pick 3 genuinely different cuts from the category catalog!
+  // Determine the 3 cuts: prefer blueprint-selected cuts when provided, or pick 3 genuinely different cuts when "ai_recommend"
   const chosenCuts = [0, 1, 2].map((idx) => {
+    const bp = blueprints?.[idx];
+    if (bp) {
+      const matched = availableCuts.find((c) => c.id === bp.targetCutId);
+      if (matched) return matched;
+    }
     if (brief.targetCutId === AI_RECOMMEND_CUT_ID) {
       return pick(availableCuts, seedBase + variationIndex * 2 + idx);
     }
@@ -640,13 +665,32 @@ export function generateLocalCreativeProposals(params: {
     brief.styles.length > 0 ? brief.styles : ['minimalist', 'elegant', 'avant_garde'];
 
   return DIRECTIONS.map((dir, idx) => {
+    const bp = blueprints?.[idx];
     const cut = chosenCuts[idx];
-    const cutLabel = isEn ? cut.labelEn : cut.labelPt;
+    const cutLabel = bp?.targetCutLabel || (isEn ? cut.labelEn : cut.labelPt);
     const styleForProposal =
+      bp?.focusStyle ??
       primaryStyles[idx % primaryStyles.length] ??
       pick(['minimalist', 'elegant', 'avant_garde'] as FashionStyle[], idx + variationIndex);
     const motif = STYLE_MOTIFS[styleForProposal] ?? STYLE_MOTIFS.minimalist;
-    const roles = assignRoles(garments, idx, variationIndex);
+
+    // Resolve garment roles from proprietary compatibility blueprint when available
+    const fallbackRoles = assignRoles(garments, idx, variationIndex);
+    const findRoleGarment = (
+      slot: 'primary' | 'secondary' | 'accent' | 'trim',
+      fallback: SessionSourceGarment,
+    ): SessionSourceGarment => {
+      const assignedId = bp?.compatibility.roleAssignments.find((r) => r.slot === slot)?.garmentId;
+      return (assignedId ? garments.find((g) => g.id === assignedId) : undefined) ?? fallback;
+    };
+    const roles: RoleGarments = bp
+      ? {
+          primary: findRoleGarment('primary', fallbackRoles.primary),
+          secondary: findRoleGarment('secondary', fallbackRoles.secondary),
+          accent: findRoleGarment('accent', fallbackRoles.accent),
+          trim: findRoleGarment('trim', fallbackRoles.trim),
+        }
+      : fallbackRoles;
 
     const prefix = pick(
       isEn ? dir.titlePrefixesEn : dir.titlePrefixesPt,
@@ -708,28 +752,39 @@ export function generateLocalCreativeProposals(params: {
         : ` finalizado com ${brief.decorativeDetails.trim().toLowerCase()}`
       : '';
 
+    const preservedHint =
+      bp?.preservedSourceDetails && bp.preservedSourceDetails.length > 0
+        ? isEn
+          ? ` Preserves ${bp.preservedSourceDetails.slice(0, 2).join('; ')}.`
+          : ` Preserva ${bp.preservedSourceDetails.slice(0, 2).join('; ')}.`
+        : '';
+
     const description = isEn
-      ? `${prefix} ${motifWord} interpretation of ${cutLabel}: ${dir.panelStrategyEn}, combining ${roles.primary.name} with ${roles.secondary.name}.${necklineText}${decorativeText}. Highlighted by ${trimSignature} and ${motif.detailEn}.${dreamEcho}`
-      : `Interpretação ${prefix} ${motifWord} do corte ${cutLabel}: ${dir.panelStrategyPt}, combinando ${roles.primary.name} com ${roles.secondary.name}.${necklineText}${decorativeText}. Destaca-se por ${trimSignature} e ${motif.detailPt}.${dreamEcho}`;
+      ? `${prefix} ${motifWord} interpretation of ${cutLabel}: ${dir.panelStrategyEn}, combining ${roles.primary.name} with ${roles.secondary.name}.${necklineText}${decorativeText}. Highlighted by ${trimSignature} and ${motif.detailEn}.${preservedHint}${dreamEcho}`
+      : `Interpretação ${prefix} ${motifWord} do corte ${cutLabel}: ${dir.panelStrategyPt}, combinando ${roles.primary.name} com ${roles.secondary.name}.${necklineText}${decorativeText}. Destaca-se por ${trimSignature} e ${motif.detailPt}.${preservedHint}${dreamEcho}`;
 
     const name = `${prefix} ${motifWord} · ${cutLabel}`;
 
     const additionalMaterials = isEn
       ? [
           idx === 0 ? 'Medium fusible interfacing (0.4 m)' : 'Lightweight stay tape (1 m)',
-          brief.targetCategory === 'corset'
-            ? 'Spiral steel boning & lacing grommets'
-            : brief.targetCategory === 'jacket' || brief.targetCategory === 'coat'
-              ? 'Matching recycled buttons & lining remnant'
-              : 'Concealed zipper (35–40 cm) + matching thread',
+          bp
+            ? bp.template.closureSpecEn
+            : brief.targetCategory === 'corset'
+              ? 'Spiral steel boning & lacing grommets'
+              : brief.targetCategory === 'jacket' || brief.targetCategory === 'coat'
+                ? 'Matching recycled buttons & lining remnant'
+                : 'Concealed zipper (35–40 cm) + matching thread',
         ]
       : [
           idx === 0 ? 'Entretela termocolante média (0,4 m)' : 'Fita de reforço de costuras (1 m)',
-          brief.targetCategory === 'corset'
-            ? 'Barbatanas flexíveis e ilhoses para atacador'
-            : brief.targetCategory === 'jacket' || brief.targetCategory === 'coat'
-              ? 'Botões reaproveitados e retalho de forro'
-              : 'Fecho invisível (35–40 cm) + linha resistente',
+          bp
+            ? bp.template.closureSpecPt
+            : brief.targetCategory === 'corset'
+              ? 'Barbatanas flexíveis e ilhoses para atacador'
+              : brief.targetCategory === 'jacket' || brief.targetCategory === 'coat'
+                ? 'Botões reaproveitados e retalho de forro'
+                : 'Fecho invisível (35–40 cm) + linha resistente',
         ];
 
     const cuttingInstructions = isEn
@@ -744,22 +799,32 @@ export function generateLocalCreativeProposals(params: {
           `Aproveite as sobras de ${roles.accent.name} para ${trimSignature}.`,
         ];
 
-    const sewingSequence = isEn
-      ? [
-          `01. Stabilize primary ${roles.primary.fabricType} panels (${pieces[0]?.name ?? 'core'}) and join with 1.5 cm seam allowances.`,
-          `02. Attach contrasting ${roles.secondary.name} sections and press seams open cleanly.`,
-          `03. Finish ${brief.neckline.trim() || 'neckline/waistline'} using ${roles.accent.name} facing and apply ${trimSignature}.`,
-          `04. Install closures, check fit against session measurements, and secure final hems.`,
-        ]
-      : [
-          `01. Estabilize os painéis principais de ${roles.primary.name} (${pieces[0]?.name ?? 'base'}) e una com margem de 1,5 cm.`,
-          `02. Aplique as secções contrastantes de ${roles.secondary.name} e abra as costuras a ferro.`,
-          `03. Remate ${brief.neckline.trim() || 'o decote/cintura'} com vista de ${roles.accent.name} e execute ${trimSignature}.`,
-          `04. Monte o fecho, confirme o caimento face às medidas da sessão e finalize as bainhas.`,
-        ];
+    const compatibilityMitigationStep =
+      bp?.compatibility.issues[0]
+        ? isEn
+          ? `05. Material compatibility check: ${bp.compatibility.issues[0].mitigationEn}`
+          : `05. Adaptação têxtil: ${bp.compatibility.issues[0].mitigationPt}`
+        : null;
+
+    const sewingSequence = [
+      ...(isEn
+        ? [
+            `01. Stabilize primary ${roles.primary.fabricType} panels (${pieces[0]?.name ?? 'core'}) and join with 1.5 cm seam allowances.`,
+            `02. Attach contrasting ${roles.secondary.name} sections (${bp ? bp.template.seamArchitectureEn : 'press seams open cleanly'}).`,
+            `03. Finish ${brief.neckline.trim() || 'neckline/waistline'} using ${roles.accent.name} facing and apply ${trimSignature}.`,
+            `04. Install closures (${bp ? bp.template.closureSpecEn : 'zipper or buttons'}), verify fit against target size ${brief.targetSize ?? 'M'}, and secure final hems.`,
+          ]
+        : [
+            `01. Estabilize os painéis principais de ${roles.primary.name} (${pieces[0]?.name ?? 'base'}) e una com margem de 1,5 cm.`,
+            `02. Aplique as secções contrastantes de ${roles.secondary.name} (${bp ? bp.template.seamArchitecturePt : 'abra as costuras a ferro'}).`,
+            `03. Remate ${brief.neckline.trim() || 'o decote/cintura'} com vista de ${roles.accent.name} e execute ${trimSignature}.`,
+            `04. Monte o fecho (${bp ? bp.template.closureSpecPt : 'fecho ou botões'}), confirme o caimento para o tamanho alvo ${brief.targetSize ?? 'M'} e finalize as bainhas.`,
+          ]),
+      ...(compatibilityMitigationStep ? [compatibilityMitigationStep] : []),
+    ];
 
     return {
-      id: `local-engine-${variationIndex}-${idx + 1}-${seedBase % 10000}`,
+      id: `atelier-engine-${variationIndex}-${idx + 1}-${seedBase % 10000}`,
       name,
       description,
       targetCategory: brief.targetCategory,
@@ -767,24 +832,30 @@ export function generateLocalCreativeProposals(params: {
       cutLabel,
       style: styleForProposal,
       silhouette: isEn
-        ? `${cutLabel} — ${dir.silhouetteTagEn}`
-        : `${cutLabel} — ${dir.silhouetteTagPt}`,
+        ? `${cutLabel} — ${bp ? bp.template.silhouetteProfileEn : dir.silhouetteTagEn}`
+        : `${cutLabel} — ${bp ? bp.template.silhouetteProfilePt : dir.silhouetteTagPt}`,
       materialsUsed: Array.from(new Set(allocations.map((a) => `${a.garmentName} (${a.fabricType})`))),
       fabricAllocations: allocations,
       patternPieces: pieces,
       additionalMaterials,
       cuttingInstructions,
       sewingSequence,
-      assemblyNotes: isEn ? dir.constructionApproachEn : dir.constructionApproachPt,
+      assemblyNotes: bp
+        ? isEn
+          ? `${bp.template.seamArchitectureEn}. ${bp.template.closureSpecEn}.`
+          : `${bp.template.seamArchitecturePt}. ${bp.template.closureSpecPt}.`
+        : isEn
+          ? dir.constructionApproachEn
+          : dir.constructionApproachPt,
       estimatedLaborHours,
-      complexity: dir.complexity,
+      complexity: bp?.template.complexity ?? dir.complexity,
       paletteHexes,
       validationStage: 'preliminary_technical',
       originalGarmentIds: garments.map((g) => g.id),
       visualKind: 'schematic_flat',
       visualSourceNote: isEn
-        ? `Built-in Local Creative Engine · Variation #${variationIndex + 1} (no external AI required)`
-        : `Motor Criativo Próprio (Offline) · Variação #${variationIndex + 1} (sem modelos externos)`,
+        ? `Atelier Reverie Creative Engine (Offline) · Variation #${variationIndex + 1}`
+        : `Motor Criativo Atelier Reverie (Offline) · Variação #${variationIndex + 1}`,
       refinementHistory: [],
       isDemoConcept: false,
     };

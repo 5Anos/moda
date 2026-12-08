@@ -917,6 +917,9 @@ app.post('/api/ai/generate-designs', requireVerifiedFirebaseUser, async (req: Au
       brief = {},
       bodyMeasurements = null,
       finalGarmentMeasurements = null,
+      atelierBlueprints = [],
+      referencePhotos = [],
+      aiProcessingConsent = false,
       language = 'pt-PT',
     } = req.body ?? {};
     const isPt = language !== 'en';
@@ -929,7 +932,23 @@ app.post('/api/ai/generate-designs', requireVerifiedFirebaseUser, async (req: Au
       });
     }
 
-    // Strip any accidental photo fields before building prompt
+    // Validate optional transient source reference photos (STRICTLY only when consented; zero logging or storage)
+    const inlinePhotoParts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+    if (aiProcessingConsent && Array.isArray(referencePhotos)) {
+      for (const refPhoto of referencePhotos.slice(0, MAX_VISUAL_REF_PHOTOS)) {
+        if (!refPhoto || typeof refPhoto.dataUrl !== 'string') continue;
+        const parsedImg = validateAndParseInlineImage(refPhoto.dataUrl);
+        if (!parsedImg.ok) {
+          return res.status(parsedImg.status).json({ error: parsedImg.error });
+        }
+        inlinePhotoParts.push({
+          inlineData: { mimeType: parsedImg.mimeType, data: parsedImg.data },
+        });
+      }
+    }
+    const usedReferencePhotos = inlinePhotoParts.length;
+
+    // Strip any accidental photo fields from garment summaries before building prompt
     const garmentContext = garments.slice(0, 12).map((g: Record<string, unknown>) => ({
       id: String(g.id ?? '').slice(0, 80),
       name: String(g.name ?? '').slice(0, 140),
@@ -957,11 +976,26 @@ app.post('/api/ai/generate-designs', requireVerifiedFirebaseUser, async (req: Au
         : [],
     }));
 
+    const safeBlueprints = Array.isArray(atelierBlueprints) ? atelierBlueprints.slice(0, 3) : [];
+    const blueprintSection =
+      safeBlueprints.length > 0
+        ? isPt
+          ? `\nPlanos Construtivos Proprietários do Motor Criativo Atelier Reverie (segue estas 3 arquiteturas distintas, atribuições de papéis têxteis, costuras e mitigações de compatibilidade):\n${JSON.stringify(safeBlueprints, null, 2)}\n`
+          : `\nAtelier Reverie Proprietary Creative Engine Blueprints (follow these 3 distinct construction architectures, fabric role assignments, seam rules, and compatibility mitigations):\n${JSON.stringify(safeBlueprints, null, 2)}\n`
+        : '';
+
+    const photoReferenceNote =
+      usedReferencePhotos > 0
+        ? isPt
+          ? `\nREFERÊNCIA VISUAL DIRETA: Foram anexadas ${usedReferencePhotos} fotografia(s) reais das peças de origem do cliente. Observa diretamente a textura, lavagem, estampados, costuras, bolsos e ferragens visíveis nas fotografias e incorpora esses detalhes reais nas 3 propostas (nunca substituas a análise visual real por descrições genéricas).\n`
+          : `\nDIRECT VISUAL REFERENCE: ${usedReferencePhotos} actual source garment photograph(s) from the customer are attached. Inspect the real fabric weave, washes, prints, seams, pockets, and hardware directly from the photos and integrate those authentic visual details into all 3 proposals (never substitute real visual inspection with generic descriptions).\n`
+        : '';
+
     const basePrompt = isPt
-      ? `És um diretor criativo de alta-costura circular e engenheiro de modelagem.
+      ? `És o motor de raciocínio de design de moda do Atelier Reverie (alta-costura circular e modelagem técnica).
 Cria EXATAMENTE 3 propostas de design verdadeiramente distintas, originais e fisicamente exequíveis usando APENAS os tecidos, cores e painéis reais destas peças de origem:
 ${JSON.stringify(garmentContext, null, 2)}
-
+${blueprintSection}${photoReferenceNote}
 Briefing, tamanho alvo independente, caimento e corte escolhidos pelo cliente:
 ${JSON.stringify(brief, null, 2)}
 
@@ -970,15 +1004,15 @@ Medidas desejadas da peça final (se fornecidas): ${JSON.stringify(finalGarmentM
 
 REGRAS OBRIGATÓRIAS DE DESIGN E HONESTIDADE TÉCNICA:
 1. Responde exclusivamente em Português de Portugal (pt-PT, nunca Português do Brasil).
-2. Devolve EXATAMENTE 3 propostas genuinamente distintas em nome, arquitetura de painéis, construção e nível de complexidade (ex.: 1.º corte limpo/equilibrado, 2.º contraste de texturas/painéis, 3.º construção autoral mais elaborada).
+2. Devolve EXATAMENTE 3 propostas genuinamente distintas em nome, arquitetura de painéis, construção e nível de complexidade, alinhadas com os 3 Planos Construtivos do Atelier Reverie quando fornecidos.
 3. Valoriza a sinergia entre as peças de origem: preserva detalhes de valor existentes (bolsos, cós, punhos, golas, pespontos, ourelas) e adapta a modelagem ao targetSize, targetSizingProfile e targetFit escolhidos.
 4. Respeita rigorosamente targetCategory e targetCutLabel. Se targetCutId for "ai_recommend", propõe 3 cortes diferentes adequados à categoria alvo e aos painéis disponíveis.
 5. Nunca inventes tecidos inexistentes. Usa os IDs reais das peças fornecidas em sourceGarmentId e garmentId.
 6. HONESTIDADE NUMÉRICA: fornece 4 a 6 peças de molde (patternPieces) com dimensões widthCm e heightCm coerentes com os painéis e o tamanho alvo. Se uma medida ou estimativa não puder ser inferida de forma fiável, devolve null nesse campo numérico e regista-o em missingInformation / technicalLimitations (nunca inventes números arbitrários).`
-      : `You are a circular haute-couture creative director and technical pattern engineer.
+      : `You are the fashion-design reasoning layer inside the Atelier Reverie Creative Engine (circular couture and technical pattern engineering).
 Create EXACTLY 3 genuinely distinct, original, physically manufacturable design proposals using ONLY the real fabrics, colors, and panels from these session source garments:
 ${JSON.stringify(garmentContext, null, 2)}
-
+${blueprintSection}${photoReferenceNote}
 Customer brief, independent target size, target fit, and selected cut:
 ${JSON.stringify(brief, null, 2)}
 
@@ -987,7 +1021,7 @@ Desired finished garment measurements (if supplied): ${JSON.stringify(finalGarme
 
 MANDATORY DESIGN & TECHNICAL HONESTY RULES:
 1. Respond in natural English.
-2. Return EXACTLY 3 genuinely distinct proposals differing in title, panel architecture, construction, and complexity (e.g., 1. clean tailored construction, 2. contrasting texture/panel architecture, 3. editorial statement construction).
+2. Return EXACTLY 3 genuinely distinct proposals differing in title, panel architecture, construction, and complexity, honoring the 3 Atelier Reverie proprietary blueprints when provided.
 3. Maximize garment-to-garment synergy: preserve iconic existing construction details (pockets, waistbands, cuffs, collars, topstitching) and scale the pattern for the chosen independent targetSize, targetSizingProfile, and targetFit.
 4. Strictly respect targetCategory and targetCutLabel. If targetCutId is "ai_recommend", recommend 3 distinct suitable cuts for the chosen category and available panels.
 5. Never invent unavailable fabrics. Reference exact source garment IDs in sourceGarmentId and garmentId.
@@ -1098,7 +1132,7 @@ MANDATORY DESIGN & TECHNICAL HONESTY RULES:
 
     // Attempt 1 + at most 1 controlled retry if Gemini returned fewer than 3 distinct concepts
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const prompt =
+      const promptText =
         attempt === 1
           ? basePrompt
           : `${basePrompt}\n\n${
@@ -1107,9 +1141,14 @@ MANDATORY DESIGN & TECHNICAL HONESTY RULES:
                 : 'MANDATORY CORRECTION: The previous attempt returned fewer than 3 distinct proposals. Return NOW exactly 3 distinct items inside the "concepts" array, each with a unique name and clearly different construction architecture.'
             }`;
 
+      const contentsPayload =
+        inlinePhotoParts.length > 0
+          ? { parts: [...inlinePhotoParts, { text: promptText }] }
+          : promptText;
+
       const result = await generateJsonWithFallback({
         primaryModel: GEMINI_DESIGN_MODEL,
-        contents: prompt,
+        contents: contentsPayload,
         responseSchema: designResponseSchema,
       });
       modelUsed = result.modelUsed;
@@ -1131,7 +1170,11 @@ MANDATORY DESIGN & TECHNICAL HONESTY RULES:
       });
     }
 
-    return res.json({ concepts: distinctConcepts.slice(0, 3), model: modelUsed });
+    return res.json({
+      concepts: distinctConcepts.slice(0, 3),
+      model: modelUsed,
+      usedReferencePhotos,
+    });
   } catch (error) {
     console.error(
       'AI design generation error:',
@@ -1149,7 +1192,7 @@ MANDATORY DESIGN & TECHNICAL HONESTY RULES:
 });
 
 /**
- * 3. AI CONVERSATIONAL REFINEMENT
+ * 3. AI CONVERSATIONAL REFINEMENT (Preserves full project context, blueprint, history & consented photos)
  */
 app.post('/api/ai/refine-design', requireVerifiedFirebaseUser, async (req: AuthenticatedRequest, res) => {
   try {
@@ -1159,11 +1202,33 @@ app.post('/api/ai/refine-design', requireVerifiedFirebaseUser, async (req: Authe
       });
     }
 
-    const { concept, instruction, garments = [], language = 'pt-PT' } = req.body ?? {};
+    const {
+      concept,
+      instruction,
+      garments = [],
+      brief = null,
+      referencePhotos = [],
+      aiProcessingConsent = false,
+      language = 'pt-PT',
+    } = req.body ?? {};
     const isPt = language !== 'en';
     const safeInstruction = typeof instruction === 'string' ? instruction.trim().slice(0, 600) : '';
     if (!safeInstruction) {
       return res.status(400).json({ error: 'Indique uma instrução de refinamento.' });
+    }
+
+    const inlinePhotoParts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+    if (aiProcessingConsent && Array.isArray(referencePhotos)) {
+      for (const refPhoto of referencePhotos.slice(0, MAX_VISUAL_REF_PHOTOS)) {
+        if (!refPhoto || typeof refPhoto.dataUrl !== 'string') continue;
+        const parsedImg = validateAndParseInlineImage(refPhoto.dataUrl);
+        if (!parsedImg.ok) {
+          return res.status(parsedImg.status).json({ error: parsedImg.error });
+        }
+        inlinePhotoParts.push({
+          inlineData: { mimeType: parsedImg.mimeType, data: parsedImg.data },
+        });
+      }
     }
 
     const safeGarments = (Array.isArray(garments) ? garments : []).slice(0, 12).map((g: Record<string, unknown>) => ({
@@ -1171,28 +1236,53 @@ app.post('/api/ai/refine-design', requireVerifiedFirebaseUser, async (req: Authe
       name: String(g.name ?? ''),
       fabricType: String(g.fabricType ?? ''),
       colorHex: String(g.mainColorHex ?? '#141413'),
+      stretch: String(g.stretch ?? 'none'),
+      usableAreaCm2: Number(g.usableCuttingAreaCm2) || 0,
     }));
 
-    const prompt = isPt
-      ? `Refina esta proposta de moda circular seguindo rigorosamente a instrução do utilizador: "${safeInstruction}".
-Responde em Português de Portugal (pt-PT). Não inventes tecidos fora destas peças disponíveis:
+    const priorHistory = Array.isArray(concept?.refinementHistory)
+      ? concept.refinementHistory.slice(-10)
+      : [];
+
+    const promptText = isPt
+      ? `Refina esta proposta do Motor Criativo Atelier Reverie seguindo rigorosamente a nova instrução do cliente: "${safeInstruction}".
+Responde em Português de Portugal (pt-PT). Preserva integralmente o contexto do projeto, a coerência construtiva, as peças de origem disponíveis e o histórico de refinamentos anteriores.
+Não inventes tecidos fora destas peças disponíveis:
 ${JSON.stringify(safeGarments)}
 
-Proposta atual:
+Briefing do projeto (se fornecido):
+${JSON.stringify(brief)}
+
+Histórico de refinamentos anteriores a preservar:
+${JSON.stringify(priorHistory)}
+
+Proposta atual (incluindo arquitetura construtiva do Atelier Reverie):
 ${JSON.stringify(concept)}
 
 Atualiza a descrição, silhueta, alocações de tecido, dimensões das peças de molde (em cm, ou null se incertas) e sequência de costura de forma coerente.`
-      : `Refine this circular fashion proposal strictly following the customer instruction: "${safeInstruction}".
-Respond in English. Do not invent fabrics outside these available source garments:
+      : `Refine this Atelier Reverie Creative Engine proposal strictly following the new customer instruction: "${safeInstruction}".
+Respond in English. Preserve complete project context, garment construction consistency, available source materials, and prior refinement history.
+Do not invent fabrics outside these available source garments:
 ${JSON.stringify(safeGarments)}
 
-Current proposal:
+Project brief (if supplied):
+${JSON.stringify(brief)}
+
+Prior refinement instructions to preserve:
+${JSON.stringify(priorHistory)}
+
+Current proposal (including Atelier Reverie construction architecture):
 ${JSON.stringify(concept)}
 
 Update the description, silhouette, fabric allocations, pattern piece cm dimensions (or null if uncertain), and sewing sequence coherently.`;
 
+    const contentsPayload =
+      inlinePhotoParts.length > 0
+        ? { parts: [...inlinePhotoParts, { text: promptText }] }
+        : promptText;
+
     const { text: responseText, modelUsed } = await generateJsonWithFallback({
-      contents: prompt,
+      contents: contentsPayload,
       responseSchema: {
         type: Type.OBJECT,
         properties: {
@@ -1292,9 +1382,9 @@ Update the description, silhouette, fabric allocations, pattern piece cm dimensi
 });
 
 /**
- * 4. OPTIONAL AI PROPOSAL VISUAL GENERATION (supports consented source reference photos & views)
- * Runs ONLY when GEMINI_IMAGE_MODEL is configured (paid-tier Gemini image model).
- * Otherwise returns an honest { available: false } response so the UI shows realistic local composition / schematic preview.
+ * 4. ATELIER REVERIE VISUAL SYNTHESIS ROUTE (Google AI image-conditioned synthesis)
+ * Uses supported Google AI image model when GEMINI_IMAGE_MODEL is configured inside Google AI infrastructure.
+ * Otherwise returns an honest { available: false } response so Atelier Reverie's internal textile compositor renders the preview.
  */
 app.post('/api/ai/generate-visual', requireVerifiedFirebaseUser, async (req: AuthenticatedRequest, res) => {
   const {
@@ -1307,6 +1397,10 @@ app.post('/api/ai/generate-visual', requireVerifiedFirebaseUser, async (req: Aut
     materialsUsed = [],
     fabricAllocations = [],
     paletteHexes = [],
+    constructionTemplateName = '',
+    seamArchitecture = '',
+    closureSpec = '',
+    preservedSourceDetails = [],
     view = 'front',
     aiProcessingConsent = false,
     referencePhotos = [],
@@ -1318,8 +1412,8 @@ app.post('/api/ai/generate-visual', requireVerifiedFirebaseUser, async (req: Aut
     return res.json({
       available: false,
       reason: isPt
-        ? 'Modelo de geração de imagem IA não configurado (GEMINI_IMAGE_MODEL). A apresentar visualização local realista.'
-        : 'AI image generation model is not configured (GEMINI_IMAGE_MODEL). Showing local realistic preview.',
+        ? 'Modelo visual Google AI não configurado neste ambiente (GEMINI_IMAGE_MODEL). A utilizar o Compositor Têxtil Interno do Atelier Reverie.'
+        : 'Google AI visual model is not configured in this environment (GEMINI_IMAGE_MODEL). Using Atelier Reverie Internal Textile Compositor.',
     });
   }
 
@@ -1360,8 +1454,12 @@ app.post('/api/ai/generate-visual', requireVerifiedFirebaseUser, async (req: Aut
     ? materialsUsed.slice(0, 6).map((m) => String(m)).join(', ')
     : '';
 
+  const preservedLine = Array.isArray(preservedSourceDetails)
+    ? preservedSourceDetails.slice(0, 4).map((d) => String(d)).join('; ')
+    : '';
+
   const prompt = [
-    `High-fashion circular upcycling atelier photography on a clean warm alabaster studio background (#FAF8F5), soft natural editorial daylight, hyper-realistic fabric weave, crisp tailored seams and natural drape.`,
+    `Atelier Reverie circular couture studio photography on a clean warm alabaster studio background (#FAF8F5), soft natural editorial daylight, hyper-realistic fabric weave, crisp tailored seams and natural drape.`,
     `Camera angle: ${viewInstructions[safeView]}.`,
     usedReferencePhotos > 0
       ? `CRITICAL MATERIAL FIDELITY: The attached ${usedReferencePhotos} reference photograph(s) show the exact real source garments supplied by the customer. Preserve their authentic textile weave, color tones, washes, denim fades, prints, and hardware while tailoring them into the new garment silhouette below.`
@@ -1369,6 +1467,10 @@ app.post('/api/ai/generate-visual', requireVerifiedFirebaseUser, async (req: Aut
     `New garment title: ${String(conceptName).slice(0, 120)}.`,
     targetCategory ? `Target category: ${String(targetCategory).slice(0, 40)}.` : '',
     cutLabel ? `Cut / Pattern architecture: ${String(cutLabel).slice(0, 100)}.` : '',
+    constructionTemplateName ? `Construction template: ${String(constructionTemplateName).slice(0, 120)}.` : '',
+    seamArchitecture ? `Seam architecture: ${String(seamArchitecture).slice(0, 180)}.` : '',
+    closureSpec ? `Closure & hardware: ${String(closureSpec).slice(0, 140)}.` : '',
+    preservedLine ? `Preserved original source garment details: ${preservedLine}.` : '',
     style ? `Style direction: ${String(style).slice(0, 40)}.` : '',
     `Silhouette: ${String(silhouette).slice(0, 160)}.`,
     `Design details: ${String(description).slice(0, 420)}.`,
@@ -1394,7 +1496,7 @@ app.post('/api/ai/generate-visual', requireVerifiedFirebaseUser, async (req: Aut
         },
       }),
       45_000,
-      `Gemini Image (${GEMINI_IMAGE_MODEL})`,
+      `Google AI Visual (${GEMINI_IMAGE_MODEL})`,
     );
 
     for (const part of response.candidates?.[0]?.content?.parts ?? []) {
@@ -1413,8 +1515,8 @@ app.post('/api/ai/generate-visual', requireVerifiedFirebaseUser, async (req: Aut
     return res.json({
       available: false,
       reason: isPt
-        ? 'O modelo não devolveu uma imagem; a apresentar visualização local.'
-        : 'The model did not return an image; showing local preview.',
+        ? 'O modelo visual Google AI não devolveu uma imagem; a utilizar o Compositor Têxtil Interno do Atelier Reverie.'
+        : 'The Google AI visual model did not return an image; using Atelier Reverie Internal Textile Compositor.',
     });
   } catch (error) {
     console.error(
@@ -1424,8 +1526,8 @@ app.post('/api/ai/generate-visual', requireVerifiedFirebaseUser, async (req: Aut
     return res.json({
       available: false,
       reason: isPt
-        ? 'Geração de imagem IA indisponível com a chave/quota atual. A apresentar visualização local.'
-        : 'AI image generation unavailable with current key/quota. Showing local preview.',
+        ? 'Síntese visual Google AI indisponível com a chave/quota atual. A utilizar o Compositor Têxtil Interno do Atelier Reverie.'
+        : 'Google AI visual synthesis unavailable with current key/quota. Using Atelier Reverie Internal Textile Compositor.',
     });
   }
 });
