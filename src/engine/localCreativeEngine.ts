@@ -13,6 +13,12 @@ import type {
 } from '../types/studio';
 import { AI_RECOMMEND_CUT_ID, getCutsForCategory } from '../data/cutCatalog';
 import { estimateTargetGarmentRequirements } from './garmentSizeEstimator';
+import { summarizeGarmentRecovery } from './textileRecovery';
+import {
+  classifyPatternPieceRole,
+  ensurePanelGeometry,
+  normalizePanelUsability,
+} from './panelGeometry';
 
 /**
  * BUILT-IN LOCAL CREATIVE ENGINE (Zero External Models / 100% Browser-Native)
@@ -289,11 +295,31 @@ function maxPanelFitForGarment(
   if (!g.recoveredPanels || g.recoveredPanels.length === 0) {
     return { maxW: fallbackW, maxH: fallbackH };
   }
-  const widths = g.recoveredPanels.map((p) => p.widthCm).filter((n) => n > 0);
-  const lengths = g.recoveredPanels.map((p) => p.lengthCm).filter((n) => n > 0);
+  const structuralPanels = g.recoveredPanels.filter((p) => {
+    const tier = normalizePanelUsability(p);
+    return (tier === 'full_panel' || tier === 'partial_use') && p.usableAreaCm2 > 0;
+  });
+  const pool = structuralPanels.length > 0 ? structuralPanels : g.recoveredPanels.filter((p) => normalizePanelUsability(p) !== 'unusable');
+  if (pool.length === 0) {
+    return { maxW: fallbackW, maxH: fallbackH };
+  }
+
+  let maxW = 0;
+  let maxH = 0;
+  for (const p of pool) {
+    const geom = ensurePanelGeometry(p);
+    const sub = geom.usableSubregions[0];
+    if (sub) {
+      maxW = Math.max(maxW, Math.round(sub.maxInscribedRect.widthCm));
+      maxH = Math.max(maxH, Math.round(sub.maxInscribedRect.heightCm));
+    } else {
+      maxW = Math.max(maxW, p.widthCm);
+      maxH = Math.max(maxH, p.lengthCm);
+    }
+  }
   return {
-    maxW: widths.length > 0 ? Math.max(...widths) : fallbackW,
-    maxH: lengths.length > 0 ? Math.max(...lengths) : fallbackH,
+    maxW: maxW > 0 ? maxW : fallbackW,
+    maxH: maxH > 0 ? maxH : fallbackH,
   };
 }
 
@@ -309,16 +335,25 @@ function assignRoles(
   proposalIndex: number,
   variationIndex: number,
 ): RoleGarments {
-  const sortedByStructure = [...garments].sort((a, b) => structureScore(b) - structureScore(a));
-  const sortedByArea = [...garments].sort((a, b) => b.usableCuttingAreaCm2 - a.usableCuttingAreaCm2);
+  const usableGarments = garments.filter(
+    (g) => summarizeGarmentRecovery(g.recoveredPanels).fullPanelUsableAreaCm2 > 0,
+  );
+  const working = usableGarments.length > 0 ? usableGarments : garments;
 
-  if (garments.length === 1) {
-    const only = garments[0];
+  const sortedByStructure = [...working].sort((a, b) => structureScore(b) - structureScore(a));
+  const sortedByArea = [...working].sort(
+    (a, b) =>
+      summarizeGarmentRecovery(b.recoveredPanels).fullPanelUsableAreaCm2 -
+      summarizeGarmentRecovery(a.recoveredPanels).fullPanelUsableAreaCm2,
+  );
+
+  if (working.length === 1) {
+    const only = working[0];
     return { primary: only, secondary: only, accent: only, trim: only };
   }
 
   // Rotate primary/secondary/accent across proposals AND variation seeds so every click creates fresh fabric combinations
-  const offset = (proposalIndex + variationIndex) % garments.length;
+  const offset = (proposalIndex + variationIndex) % working.length;
   const pool =
     proposalIndex === 0
       ? sortedByStructure
@@ -400,30 +435,26 @@ function buildPatternPiecesForCategory(params: {
     grainLocked = true,
     stretchRequired: StretchLevel = 'none',
   ): PatternPiece => {
-    const gFit = maxPanelFitForGarment(garment, 44, 68);
     const seamAllowanceCm = 1.5;
-    // Ensure each piece respects the assigned garment's actual recovered panel envelope (minus seam allowance + buffer)
-    const safeMaxW = Math.max(11, Math.floor(gFit.maxW - seamAllowanceCm * 2 - 1));
-    const safeMaxH = Math.max(14, Math.floor(gFit.maxH - seamAllowanceCm * 2 - 1));
+    // Honest engineering rule: NEVER silently shrink a target pattern piece's length or width
+    // to fake fit onto an undersized source panel! Keep true target garment dimensions so
+    // the 2D optimizer evaluates real geometric feasibility honestly.
+    const finalQty = qty;
+    const finalW = clampDim(widthCm, 4, 66);
+    const finalH = clampDim(heightCm, 4, 96);
+    void maxPanelFitForGarment;
 
-    let finalQty = qty;
-    let finalW = clampDim(widthCm, 8, 62);
-    const finalH = clampDim(heightCm, 10, Math.min(96, safeMaxH));
-
-    // Real upcycling tailoring: if a single wide panel exceeds a narrow source panel (e.g., denim trouser leg),
-    // adapt into a sleeker princess-seam / paneled section that physically fits the recovered textile.
-    if (finalW > safeMaxW) {
-      if (qty === 1 && finalW >= safeMaxW * 1.45) {
-        finalQty = 2;
-        finalW = clampDim(Math.round(finalW / 2) + 1, 10, safeMaxW);
-      } else {
-        finalW = safeMaxW;
-      }
-    }
+    const pieceName = isEn ? nameEn : namePt;
+    const role = classifyPatternPieceRole({
+      id: suffix,
+      name: pieceName,
+      widthCm: finalW,
+      heightCm: finalH,
+    });
 
     return {
       id: `local-${proposalIndex + 1}-${variationIndex}-${suffix}`,
-      name: isEn ? nameEn : namePt,
+      name: pieceName,
       quantity: finalQty,
       widthCm: finalW,
       heightCm: finalH,
@@ -433,6 +464,7 @@ function buildPatternPiecesForCategory(params: {
       sourceGarmentName: garment.name,
       grainLocked,
       stretchRequired,
+      componentRole: role,
     };
   };
 
@@ -549,8 +581,8 @@ function buildPatternPiecesForCategory(params: {
       pieces.push(
         mkPiece('front', 'Painel Frontal Principal', 'Primary Front Panel', 2, quarterBust * 0.9, topLen, roles.primary, true),
         mkPiece('back', 'Painel Costas', 'Back Panel', 2, quarterBust * 0.9, topLen - 2, roles.secondary, true),
-        mkPiece('facing', 'Vistas de Decote e Cavas', 'Neckline & Armhole Facings', 2, 22, 14, roles.accent, false),
-        mkPiece('strap-trim', 'Alças / Detalhe Contrastante', 'Straps / Contrast Trim', 2, 32, 8, roles.trim, false),
+        mkPiece('facing', 'Vistas de Decote e Cavas', 'Neckline & Armhole Facings', 2, 16, 8, roles.accent, false),
+        mkPiece('strap-trim', 'Alças / Detalhe Contrastante', 'Straps / Contrast Trim', 2, 32, 6, roles.trim, false),
       );
       if (wantsSleeves) {
         pieces.push(mkPiece('sleeve', 'Manga Escultural', 'Sculptural Sleeve', 2, 28, clampDim(sleeveLen, 22, 54), roles.accent, true));
@@ -590,7 +622,10 @@ function buildAllocationsFromPieces(
     garmentName: garment.name,
     fabricType: garment.fabricType,
     colorHex: garment.mainColorHex,
-    sectionsUsed: garment.recoveredPanels.slice(0, 3).map((p) => p.name),
+    sectionsUsed: garment.recoveredPanels
+      .filter((p) => normalizePanelUsability(p) !== 'unusable')
+      .slice(0, 3)
+      .map((p) => p.name),
     roleInDesign:
       idx === 0
         ? isEn

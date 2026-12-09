@@ -3,6 +3,7 @@ import type {
   FabricType,
   GarmentCategory,
   Language,
+  PanelUsabilityClassification,
   StretchLevel,
 } from '../../types/studio';
 
@@ -41,6 +42,12 @@ export interface InternalVisualGarmentAnalysis {
   reusableSections: string[];
   detailsWorthPreserving: string[];
   damageClues: string[];
+  componentFindings: Array<{
+    sectionType: string;
+    conditionNote: string;
+    suggestedUsability?: PanelUsabilityClassification;
+    damageLocation?: string;
+  }>;
   missingMeasurements: string[];
   confidenceNote: string;
   analysisProvenance: 'atelier_internal_vision_heuristic';
@@ -587,6 +594,58 @@ export async function analyzeGarmentInternally(params: {
       ? 'Atelier Reverie internal analyzer derived preliminary cues from your garment notes (zero external AI). Add a photo or confirm fabric/size details to refine.'
       : 'O analisador interno do Atelier Reverie obteve pistas preliminares das suas notas (zero IA externa). Carregue fotografia ou confirme tecido e tamanho para afinar.';
 
+  const componentFindings: InternalVisualGarmentAnalysis['componentFindings'] = [];
+  const lowerNotes = params.notes.toLowerCase();
+  if (/manga\s+esquerd|left\s+sleeve/i.test(lowerNotes)) {
+    componentFindings.push({
+      sectionType: 'sleeve_left',
+      conditionNote: isEn
+        ? 'Localized wear/damage noted on left sleeve — inspect separately without penalizing intact panels.'
+        : 'Dano/desgaste localizado assinalado na manga esquerda — avaliar isoladamente sem penalizar painéis intactos.',
+      suggestedUsability: /inutiliz|destru|rasg|unusable|ruined/i.test(lowerNotes) ? 'unusable' : 'partial_use',
+      damageLocation: isEn ? 'Left sleeve' : 'Manga esquerda',
+    });
+  }
+  if (/manga\s+direit|right\s+sleeve/i.test(lowerNotes)) {
+    componentFindings.push({
+      sectionType: 'sleeve_right',
+      conditionNote: isEn
+        ? 'Localized wear/damage noted on right sleeve — inspect separately.'
+        : 'Dano/desgaste localizado assinalado na manga direita — avaliar isoladamente.',
+      suggestedUsability: /inutiliz|destru|rasg|unusable|ruined/i.test(lowerNotes) ? 'unusable' : 'partial_use',
+      damageLocation: isEn ? 'Right sleeve' : 'Manga direita',
+    });
+  }
+  if (/(frente|front|peito|chest).*(furo|mancha|rasg|stain|hole|tear)|(furo|mancha|rasg|stain|hole|tear).*(frente|front|peito|chest)/i.test(lowerNotes)) {
+    componentFindings.push({
+      sectionType: category === 'tshirt' ? 'front_body' : 'front_panel',
+      conditionNote: isEn
+        ? 'Localized defect noted on front panel — exclude damaged zone while keeping intact subregions.'
+        : 'Defeito localizado assinalado na frente — excluir zona danificada mantendo as sub-regiões intactas.',
+      suggestedUsability: 'partial_use',
+      damageLocation: isEn ? 'Front panel' : 'Painel frontal',
+    });
+  }
+  if (/(costas|back).*(furo|mancha|rasg|stain|hole|tear)|(furo|mancha|rasg|stain|hole|tear).*(costas|back)/i.test(lowerNotes)) {
+    componentFindings.push({
+      sectionType: category === 'tshirt' ? 'back_body' : 'back_panel',
+      conditionNote: isEn
+        ? 'Localized defect noted on back panel — exclude damaged zone while keeping intact subregions.'
+        : 'Defeito localizado assinalado nas costas — excluir zona danificada mantendo as sub-regiões intactas.',
+      suggestedUsability: 'partial_use',
+      damageLocation: isEn ? 'Back panel' : 'Painel traseiro',
+    });
+  }
+  if (category === 'tshirt') {
+    componentFindings.push({
+      sectionType: 'sleeve_left',
+      conditionNote: isEn
+        ? 'Short T-shirt sleeves are classified for small details/trims only, not full structural panels.'
+        : 'Mangas curtas de T-shirt são classificadas apenas para pequenos detalhes/acabamentos, nunca para moldes principais.',
+      suggestedUsability: 'details_only',
+    });
+  }
+
   return {
     suggestedName,
     category,
@@ -607,6 +666,7 @@ export async function analyzeGarmentInternally(params: {
     reusableSections: construction.reusableSections,
     detailsWorthPreserving: construction.detailsWorthPreserving,
     damageClues,
+    componentFindings,
     missingMeasurements,
     confidenceNote,
     analysisProvenance: 'atelier_internal_vision_heuristic',

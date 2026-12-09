@@ -8,7 +8,7 @@
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "tsx --test src/engine/garmentSizeEstimator.test.ts src/engine/textileRecovery.test.ts src/engine/fabricOptimizer.test.ts src/engine/costEstimator.test.ts src/engine/creationSession.test.ts src/lib/apiResponse.test.ts src/engine/localCreativeEngine.test.ts src/engine/garmentCompositeZones.test.ts src/engine/creative/atelierCreativeEngine.test.ts src/engine/atelierComprehensiveAudit.test.ts",
+    "test": "tsx --test src/engine/garmentSizeEstimator.test.ts src/engine/textileRecovery.test.ts src/engine/fabricOptimizer.test.ts src/engine/costEstimator.test.ts src/engine/creationSession.test.ts src/lib/apiResponse.test.ts src/engine/localCreativeEngine.test.ts src/engine/garmentCompositeZones.test.ts src/engine/creative/atelierCreativeEngine.test.ts src/engine/atelierComprehensiveAudit.test.ts src/engine/textileRecoveryFeasibility.test.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },

@@ -48,6 +48,7 @@ import { AtelierReverieCreativeEngine } from '../../engine/creative/atelierCreat
 import { sampleDominantColorFromPhotoUrl } from '../../engine/realisticGarmentCompositor';
 import { cm2ToM2 } from '../../engine/textileRecovery';
 import { StudioImage, TechnicalFlatIllustration } from '../GarmentIllustration';
+import { PanelInspectionDrawer } from './PanelInspectionDrawer';
 
 const SOURCE_CATEGORIES: GarmentCategory[] = [
   'jeans',
@@ -532,6 +533,7 @@ export const CreationStudioView: React.FC = () => {
       mainColorHex: draft.mainColorHex,
       stretch: draft.stretch,
       condition: draft.condition,
+      visibleDamage: draft.visibleDamage.trim() || undefined,
       lengthCm: parsedL,
       widthCm: parsedW,
       hasAiAnalysis: Boolean(draft.aiAnalysis),
@@ -1367,79 +1369,17 @@ export const CreationStudioView: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Optional Individual Panel Measurement Editor */}
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditingPanelsGarmentId((cur) => (cur === g.id ? null : g.id))
-                          }
-                          className="text-[11px] text-[#5C564F] hover:text-[#141413] inline-flex items-center gap-1.5 underline cursor-pointer"
-                        >
-                          <Ruler className="w-3.5 h-3.5 text-[#8C7355]" />
-                          {editingPanelsGarmentId === g.id
-                            ? isEn
-                              ? 'Hide recovered panels'
-                              : 'Ocultar painéis recuperados'
-                            : isEn
-                              ? `Measure disassembled panels (${g.recoveredPanels.length})`
-                              : `Medir painéis desmanchados (${g.recoveredPanels.length})`}
-                        </button>
-
-                        {editingPanelsGarmentId === g.id && (
-                          <div className="mt-3 space-y-2 border-t border-[#E5DFD5] pt-3">
-                            <p className="text-[11px] text-[#5C564F]">
-                              {isEn
-                                ? 'Only panels whose cm dimensions you physically change are marked as "Physically measured".'
-                                : 'Apenas os painéis cujas dimensões em cm alterar manualmente passam a "Medido fisicamente".'}
-                            </p>
-                            {g.recoveredPanels.map((panel) => (
-                              <div
-                                key={panel.id}
-                                className="grid grid-cols-12 gap-2 items-center text-xs bg-white p-2 border border-[#E5DFD5]"
-                              >
-                                <div className="col-span-5 truncate text-[#141413]">
-                                  {panel.name}
-                                  <span className="block text-[10px] text-[#8C7355]">
-                                    {t.provenance[panel.provenance]}
-                                  </span>
-                                </div>
-                                <div className="col-span-3">
-                                  <input
-                                    type="number"
-                                    min={5}
-                                    max={250}
-                                    value={panel.lengthCm}
-                                    onChange={(e) =>
-                                      updateSessionGarmentPanel(g.id, panel.id, {
-                                        lengthCm: Number(e.target.value) || panel.lengthCm,
-                                      })
-                                    }
-                                    aria-label={`${panel.name} length cm`}
-                                    className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2 py-1 font-mono text-xs text-[#141413]"
-                                  />
-                                </div>
-                                <div className="col-span-3">
-                                  <input
-                                    type="number"
-                                    min={5}
-                                    max={250}
-                                    value={panel.widthCm}
-                                    onChange={(e) =>
-                                      updateSessionGarmentPanel(g.id, panel.id, {
-                                        widthCm: Number(e.target.value) || panel.widthCm,
-                                      })
-                                    }
-                                    aria-label={`${panel.name} width cm`}
-                                    className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2 py-1 font-mono text-xs text-[#141413]"
-                                  />
-                                </div>
-                                <span className="col-span-1 text-[10px] text-[#5C564F]">cm</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                      {/* Expandable Component-Level Usability, Damage & Optional Measurement Drawer */}
+                      <PanelInspectionDrawer
+                        garment={g}
+                        isExpanded={editingPanelsGarmentId === g.id}
+                        onToggle={() =>
+                          setEditingPanelsGarmentId((cur) => (cur === g.id ? null : g.id))
+                        }
+                        onUpdatePanel={updateSessionGarmentPanel}
+                        language={language}
+                        provenanceLabels={t.provenance}
+                      />
                     </div>
                   ))}
                 </div>

@@ -117,25 +117,165 @@ export interface SourceGarmentMeasurements {
   provenance: DataProvenance;
 }
 
-/** 2. Recovered Fabric Panel Measurements (usable cloth sections from disassembly) */
+/** Mandatory 4-tier individual component usability classification */
+export type PanelUsabilityClassification =
+  | 'full_panel'
+  | 'partial_use'
+  | 'details_only'
+  | 'unusable';
+
+export type PanelComponentLocation =
+  | 'front'
+  | 'back'
+  | 'left_sleeve'
+  | 'right_sleeve'
+  | 'neckline'
+  | 'waist'
+  | 'hem'
+  | 'pocket'
+  | 'interior'
+  | 'placket_cuff'
+  | 'leg_front_left'
+  | 'leg_front_right'
+  | 'leg_back_left'
+  | 'leg_back_right'
+  | 'other';
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface DamageRegion {
+  id: string;
+  kind: 'hole' | 'stain' | 'worn' | 'tear' | 'seam_damage' | 'print_avoid';
+  locationLabel: string;
+  /** Position in cm relative to panel top-left origin */
+  xCm: number;
+  yCm: number;
+  widthCm: number;
+  heightCm: number;
+  shape?: 'rect' | 'ellipse';
+}
+
+export interface UsableSubregion {
+  id: string;
+  label: string;
+  polygon: Point2D[];
+  bounds: {
+    xCm: number;
+    yCm: number;
+    widthCm: number;
+    heightCm: number;
+  };
+  areaCm2: number;
+  maxInscribedRect: {
+    xCm: number;
+    yCm: number;
+    widthCm: number;
+    heightCm: number;
+  };
+  eligibleForFullPattern: boolean;
+}
+
+export interface PanelGeometry {
+  outerContour: Point2D[];
+  usableContour: Point2D[];
+  damageExclusions: DamageRegion[];
+  usableSubregions: UsableSubregion[];
+  geometryProvenance: 'estimated_template' | 'user_marked' | 'physically_measured_contour';
+  isDisconnected: boolean;
+  outerContourAreaCm2: number;
+  netContourAreaCm2: number;
+  usableSubregionTotalAreaCm2: number;
+  excludedDamageAreaCm2: number;
+  dismantlingLossAreaCm2: number;
+}
+
+export interface GarmentRecoverySummary {
+  /** Estimated gross area of original garment components */
+  originalAreaCm2: number;
+  /** Area lost when removing seams, overlock, hems, closures, labels */
+  dismantlingLossAreaCm2: number;
+  /** Remaining component area after dismantling before damage/cutting exclusion */
+  remainingAfterDismantlingAreaCm2: number;
+  /** Area explicitly excluded due to localized holes, stains, tears, or wear */
+  excludedDamageAreaCm2: number;
+  /** Area belonging to components classified as completely unusable */
+  unusableComponentAreaCm2: number;
+  /** Conservative cutting/shaping allowance lost on usable panels */
+  cuttingLossAreaCm2: number;
+  /** Usable fabric eligible for full/structural garment pattern pieces (full_panel + valid partial_use) */
+  fullPanelUsableAreaCm2: number;
+  /** Usable fabric restricted strictly to small details, trims, pockets, bindings (details_only) */
+  detailsOnlyUsableAreaCm2: number;
+  /** Total estimated recoverable cloth across eligible non-unusable components (full + details) */
+  estimatedRecoverableAreaCm2: number;
+  /** Confirmed recovered cloth ONLY from individually physically measured non-unusable panels */
+  confirmedRecoveredAreaCm2: number;
+  /** Structural cutting area available for main pattern pieces (equals fullPanelUsableAreaCm2) */
+  usableCuttingAreaCm2: number;
+  /** Component counts by usability tier */
+  componentCounts: {
+    fullPanel: number;
+    partialUse: number;
+    detailsOnly: number;
+    unusable: number;
+  };
+}
+
+/** 2. Recovered Fabric Panel Measurements (individually evaluated cloth components from disassembly) */
 export interface RecoveredPanel {
   id: string;
   garmentId: string;
   garmentName: string;
   name: string;
   sectionType: string;
+  /** Semantic component location on the original garment */
+  location?: PanelComponentLocation;
   shape: 'rectangle' | 'trapezoid' | 'curved' | 'irregular';
   lengthCm: number;
   widthCm: number;
   grossAreaCm2: number;
+  /** Remaining area after component-specific dismantling seam/hem removal */
+  remainingAfterDismantlingCm2?: number;
+  /** Material lost specifically during dismantling (seams, overlock, hems, closures) */
+  dismantlingLossCm2?: number;
+  /** Material excluded due to localized damage regions or localized wear on this panel */
+  excludedDamageAreaCm2?: number;
+  /** Conservative cutting margin loss on valid remaining subregions */
+  cuttingLossCm2?: number;
+  /** Final usable cutting area of this panel (0 if unusable) */
   usableAreaCm2: number;
   material: FabricType;
   color: string;
   colorHex: string;
+  patternOrPrint?: string;
   grainDirection: 'vertical' | 'horizontal' | 'bias' | 'knit_course';
   stretch: StretchLevel;
+  stretchDirection?: 'crosswise' | 'lengthwise' | 'four_way' | 'none';
+  rotationRestricted?: boolean;
   damagePercent: number;
+  visibleDamage?: string;
+  stains?: string;
+  holes?: string;
+  wornAreas?: string;
+  existingSeams?: string[];
+  hemmedEdges?: string[];
+  damageRegions?: DamageRegion[];
+  unusableRegions?: string[];
+  /** Polygon contour, excluded damage zones, and connected usable subregions */
+  geometry?: PanelGeometry;
+  /** Legacy compatibility tier synchronized with usabilityClassification */
   usability: 'high' | 'medium' | 'trim_only' | 'unusable';
+  /** Mandatory 4-tier individual usability classification */
+  usabilityClassification?: PanelUsabilityClassification;
+  usabilityReasonPt?: string;
+  usabilityReasonEn?: string;
+  /** True when user explicitly overrode the panel's classification */
+  userOverriddenUsability?: boolean;
+  confidence?: 'low' | 'medium' | 'higher';
+  physicallyMeasured?: boolean;
   provenance: DataProvenance;
   confirmedDisassembled: boolean;
 }
@@ -220,6 +360,12 @@ export interface SessionSourceGarment {
     detectedFastenings: string[];
     reusableSections: string[];
     detailsWorthPreserving?: string[];
+    componentFindings?: Array<{
+      sectionType: string;
+      conditionNote: string;
+      suggestedUsability?: PanelUsabilityClassification;
+      damageLocation?: string;
+    }>;
     missingMeasurements: string[];
     confidenceNote: string;
     analyzedAt: string;
@@ -227,6 +373,13 @@ export interface SessionSourceGarment {
   recoveredPanels: RecoveredPanel[];
   recoveryRange?: RecoveryRangeSummary;
   originalAreaCm2: number;
+  dismantlingLossAreaCm2?: number;
+  remainingAfterDismantlingAreaCm2?: number;
+  excludedDamageAreaCm2?: number;
+  unusableComponentAreaCm2?: number;
+  cuttingLossAreaCm2?: number;
+  fullPanelUsableAreaCm2?: number;
+  detailsOnlyUsableAreaCm2?: number;
   estimatedRecoverableAreaCm2: number;
   confirmedRecoveredAreaCm2: number;
   usableCuttingAreaCm2: number;
@@ -259,6 +412,13 @@ export interface SourceMaterialSummary {
   recoveredPanels: RecoveredPanel[];
   recoveryRange?: RecoveryRangeSummary;
   originalAreaCm2: number;
+  dismantlingLossAreaCm2?: number;
+  remainingAfterDismantlingAreaCm2?: number;
+  excludedDamageAreaCm2?: number;
+  unusableComponentAreaCm2?: number;
+  cuttingLossAreaCm2?: number;
+  fullPanelUsableAreaCm2?: number;
+  detailsOnlyUsableAreaCm2?: number;
   estimatedRecoverableAreaCm2: number;
   confirmedRecoveredAreaCm2: number;
   usableCuttingAreaCm2: number;
@@ -337,6 +497,8 @@ export interface PatternPiece {
   sourceGarmentName: string;
   grainLocked: boolean;
   stretchRequired: StretchLevel;
+  /** Distinguishes full structural garment pieces from small details (pockets, trims, bindings, collars, cuffs) */
+  componentRole?: 'structural_panel' | 'small_detail';
   notes?: string;
 }
 
@@ -374,6 +536,8 @@ export interface CuttingPlacement {
   panelId: string;
   panelName: string;
   garmentName: string;
+  subregionId?: string;
+  componentRole?: 'structural_panel' | 'small_detail';
   xCm: number;
   yCm: number;
   widthCm: number;
@@ -388,6 +552,7 @@ export interface PanelCuttingLayout {
   garmentName: string;
   material: FabricType;
   colorHex: string;
+  usabilityClassification?: PanelUsabilityClassification;
   panelWidthCm: number;
   panelHeightCm: number;
   effectiveWidthCm: number;
@@ -397,6 +562,11 @@ export interface PanelCuttingLayout {
   curvedBoundaryAllowanceCm?: number;
   rotationRestricted?: boolean;
   damagedZoneExcluded?: boolean;
+  outerContour?: Point2D[];
+  usableContour?: Point2D[];
+  damageExclusions?: DamageRegion[];
+  usableSubregionsCount?: number;
+  geometryProvenance?: 'estimated_template' | 'user_marked' | 'physically_measured_contour';
   geometryEngineNote?: string;
   placements: CuttingPlacement[];
   usedAreaCm2: number;
@@ -410,6 +580,7 @@ export interface UnplacedPiece {
   requiredWidthCm: number;
   requiredHeightCm: number;
   requiredMaterial: FabricType;
+  componentRole?: 'structural_panel' | 'small_detail';
   reason: string;
 }
 
@@ -417,6 +588,7 @@ export interface FeasibilityReport {
   status: FeasibilityStatus;
   validationStage: ValidationStage;
   geometryApproximation: 'rectangular_preliminary';
+  geometryMode?: 'polygon_subregions_preliminary' | 'polygon_subregions_measured';
   allPanelsPhysicallyMeasured: boolean;
   geometryChecksPassed: boolean;
   atelierValidated: boolean;
@@ -424,8 +596,20 @@ export interface FeasibilityReport {
   missingMeasurements: string[];
   totalRequiredAreaCm2: number;
   totalAvailableAreaCm2: number;
+  /** Separated material pool: full/partial structural panels only */
+  fullPanelAvailableAreaCm2?: number;
+  /** Separated material pool: details-only components (trims, narrow sleeves, collars, cuffs) */
+  detailsOnlyAvailableAreaCm2?: number;
+  /** Excluded damage area across source panels */
+  excludedDamageAreaCm2?: number;
+  /** Dismantling loss across source panels */
+  dismantlingLossAreaCm2?: number;
   totalAllocatedAreaCm2: number;
+  allocatedFullPanelAreaCm2?: number;
+  allocatedDetailsAreaCm2?: number;
   remainingUsableAreaCm2: number;
+  unallocatedFullPanelAreaCm2?: number;
+  unallocatedDetailsAreaCm2?: number;
   cuttingLossAreaCm2: number;
   utilizationPercent: number;
   materialCompatibilityIssues: string[];

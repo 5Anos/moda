@@ -141,7 +141,8 @@ export function buildProprietaryDesignBlueprints(params: {
   } = params;
   const isEn = language === 'en';
   const fallbackStyles: FashionStyle[] = ['minimalist', 'elegant', 'avant_garde'];
-  const stylePool: FashionStyle[] = brief.styles.length > 0 ? brief.styles : fallbackStyles;
+  const stylePool: FashionStyle[] =
+    Array.isArray(brief.styles) && brief.styles.length > 0 ? brief.styles : fallbackStyles;
 
   // MODULE 9 GATE: Material feasibility actively controls the 3 design blueprints
   const feasibilityAssessment = evaluateFeasibilityForDesignBrief({

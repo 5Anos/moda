@@ -11,6 +11,8 @@ import {
   type ConstructionSlotRole,
   type SilhouetteConstructionTemplate,
 } from './silhouetteLibrary';
+import { summarizeGarmentRecovery } from '../textileRecovery';
+import { ensurePanelGeometry, normalizePanelUsability } from '../panelGeometry';
 
 /**
  * PROPRIETARY MODULE 6 — ATELIER REVERIE FABRIC & GARMENT-PANEL COMPATIBILITY ENGINE
@@ -59,11 +61,6 @@ export interface AssignedRoleMap {
   rationales: Record<ConstructionSlotRole, { pt: string; en: string }>;
 }
 
-/**
- * Intelligently assigns the customer's source garments to construction roles
- * (primary structural base, secondary volume/contrast, accent, trim) based on
- * silhouette drape profile, fabric rigidity, condition, usable area, and proposal archetype.
- */
 export function assignGarmentsToTemplateRoles(
   garments: SessionSourceGarment[],
   template: SilhouetteConstructionTemplate,
@@ -73,10 +70,25 @@ export function assignGarmentsToTemplateRoles(
     throw new Error('At least one source garment is required for role assignment.');
   }
 
-  if (garments.length === 1) {
-    const only = garments[0];
-    const singleNotePt = `Peça única da sessão (${only.name}) distribuída por todos os painéis do molde.`;
-    const singleNoteEn = `Single session garment (${only.name}) distributed across all pattern sections.`;
+  // Prefer garments that actually have usable panels (exclude 100%-unusable garments whenever usable ones exist)
+  const usableGarments = garments.filter((g) => {
+    const sum = summarizeGarmentRecovery(g.recoveredPanels);
+    return sum.fullPanelUsableAreaCm2 > 0 || sum.detailsOnlyUsableAreaCm2 > 0;
+  });
+  const structuralGarments = garments.filter(
+    (g) => summarizeGarmentRecovery(g.recoveredPanels).fullPanelUsableAreaCm2 > 0,
+  );
+  const workingPool =
+    structuralGarments.length > 0
+      ? structuralGarments
+      : usableGarments.length > 0
+        ? usableGarments
+        : garments;
+
+  if (workingPool.length === 1) {
+    const only = workingPool[0];
+    const singleNotePt = `Peça útil da sessão (${only.name}) distribuída pelos painéis compatíveis do molde.`;
+    const singleNoteEn = `Usable session garment (${only.name}) distributed across compatible pattern sections.`;
     return {
       primary: only,
       secondary: only,
@@ -91,11 +103,12 @@ export function assignGarmentsToTemplateRoles(
     };
   }
 
-  // Score each garment for suitability as primary structural anchor of this template
-  const rankedForPrimary = [...garments].sort((a, b) => {
+  // Score each usable garment for suitability as primary structural anchor of this template
+  const rankedForPrimary = [...workingPool].sort((a, b) => {
     const scoreOf = (g: SessionSourceGarment): number => {
       let s = 0;
       const struct = computeFabricStructureScore(g);
+      const sum = summarizeGarmentRecovery(g.recoveredPanels);
       if (template.drapeProfile === 'structured') {
         s += struct * 0.7;
       } else if (template.drapeProfile === 'fluid') {
@@ -106,8 +119,8 @@ export function assignGarmentsToTemplateRoles(
       if (template.preferredFabrics.includes(g.fabricType)) s += 18;
       if (template.cautionFabrics.includes(g.fabricType)) s -= 22;
       if (template.idealThickness.includes(g.thickness)) s += 12;
-      // Favor garments with more usable area for primary panels
-      s += Math.min(25, (g.usableCuttingAreaCm2 || 0) / 400);
+      // Favor garments with more structural usable area for primary panels
+      s += Math.min(25, sum.fullPanelUsableAreaCm2 / 400);
       if (g.condition === 'worn') s -= 18;
       return s;
     };
@@ -121,22 +134,23 @@ export function assignGarmentsToTemplateRoles(
   let trim: SessionSourceGarment;
 
   if (template.archetypeIndex === 0) {
-    // Archetype 0 (Sculpted / Couture): strongest technical match anchors primary
-    const shift = variationIndex % garments.length === 0 ? 0 : 0;
+    const shift = 0;
     primary = rankedForPrimary[shift];
     secondary = rankedForPrimary[(shift + 1) % rankedForPrimary.length];
     accent = rankedForPrimary[(shift + 2) % rankedForPrimary.length];
     trim = rankedForPrimary[(shift + 3) % rankedForPrimary.length];
   } else if (template.archetypeIndex === 1) {
-    // Archetype 1 (Tailored Contrast): invert primary/secondary hierarchy for distinct look
     const shift = (1 + variationIndex) % rankedForPrimary.length;
     primary = rankedForPrimary[shift];
     secondary = rankedForPrimary[(shift + rankedForPrimary.length - 1) % rankedForPrimary.length];
     accent = rankedForPrimary[(shift + 1) % rankedForPrimary.length];
     trim = rankedForPrimary[(shift + 2) % rankedForPrimary.length];
   } else {
-    // Archetype 2 (Modular): prioritize highest usable area first, then contrast accents
-    const byArea = [...garments].sort((a, b) => b.usableCuttingAreaCm2 - a.usableCuttingAreaCm2);
+    const byArea = [...workingPool].sort(
+      (a, b) =>
+        summarizeGarmentRecovery(b.recoveredPanels).fullPanelUsableAreaCm2 -
+        summarizeGarmentRecovery(a.recoveredPanels).fullPanelUsableAreaCm2,
+    );
     const shift = variationIndex % byArea.length;
     primary = byArea[shift];
     secondary = byArea[(shift + 1) % byArea.length];
@@ -151,8 +165,8 @@ export function assignGarmentsToTemplateRoles(
     trim,
     rationales: {
       primary: {
-        pt: `Base principal (${primary.fabricType}, ${primary.thickness}) escolhida pela estrutura e área útil para o perfil ${template.drapeProfile === 'structured' ? 'estruturado' : template.drapeProfile === 'fluid' ? 'fluido' : 'equilibrado'}.`,
-        en: `Primary base (${primary.fabricType}, ${primary.thickness}) selected for structure and usable area matching the ${template.drapeProfile} profile.`,
+        pt: `Base principal (${primary.fabricType}, ${primary.thickness}) escolhida pela estrutura e área útil estrutural para o perfil ${template.drapeProfile === 'structured' ? 'estruturado' : template.drapeProfile === 'fluid' ? 'fluido' : 'equilibrado'}.`,
+        en: `Primary base (${primary.fabricType}, ${primary.thickness}) selected for structure and structural usable area matching the ${template.drapeProfile} profile.`,
       },
       secondary: {
         pt: `Painéis secundários de contraste (${secondary.fabricType}) para movimento, equilíbrio cromático e aproveitamento de área.`,
@@ -163,8 +177,8 @@ export function assignGarmentsToTemplateRoles(
         en: `Signature accents (${accent.fabricType}) allocated to lapels, yokes, pockets, or facings.`,
       },
       trim: {
-        pt: `Acabamentos e debruns (${trim.fabricType}) aproveitando secções mais estreitas ou detalhes originais.`,
-        en: `Trims and bindings (${trim.fabricType}) maximizing narrower cloth sections or original details.`,
+        pt: `Acabamentos e debruns (${trim.fabricType}) aproveitando secções de detalhes ou acabamentos originais.`,
+        en: `Trims and bindings (${trim.fabricType}) maximizing details-only cloth sections or original trims.`,
       },
     },
   };
@@ -291,7 +305,17 @@ export function evaluateMaterialCompatibility(params: {
 
   // Rule 6: Narrow recovered panels (e.g. trouser legs) vs wide structural silhouette
   const maxWidthAcrossGarments = Math.max(
-    ...garments.flatMap((g) => g.recoveredPanels.map((p) => p.widthCm)).filter((w) => w > 0),
+    ...garments.flatMap((g) =>
+      g.recoveredPanels
+        .filter((p) => {
+          const tier = normalizePanelUsability(p);
+          return (tier === 'full_panel' || tier === 'partial_use') && p.usableAreaCm2 > 0;
+        })
+        .map((p) => {
+          const geom = ensurePanelGeometry(p);
+          return geom.usableSubregions[0]?.maxInscribedRect.widthCm ?? p.widthCm;
+        }),
+    ).filter((w) => w > 0),
     0,
   );
   if (maxWidthAcrossGarments > 0 && maxWidthAcrossGarments < 28) {

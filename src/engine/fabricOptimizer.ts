@@ -6,19 +6,37 @@ import type {
   FeasibilityStatus,
   Language,
   PanelCuttingLayout,
+  PanelGeometry,
   PatternPiece,
   RecoveredPanel,
   StretchLevel,
   UnplacedPiece,
   ValidationStage,
 } from '../types/studio';
-import { STANDARD_SEAM_ALLOWANCE_CM } from './textileRecovery';
+import { STANDARD_SEAM_ALLOWANCE_CM, summarizeGarmentRecovery } from './textileRecovery';
+import {
+  classifyPatternPieceRole,
+  ensurePanelGeometry,
+  isRectContainedInPanelGeometry,
+  normalizePanelUsability,
+  pointInPolygon,
+  rectIntersectsDamageRegion,
+} from './panelGeometry';
 
 interface Rect {
   x: number;
   y: number;
   w: number;
   h: number;
+  subregionId: string;
+}
+
+interface ExpandedPieceItem {
+  piece: PatternPiece;
+  role: 'structural_panel' | 'small_detail';
+  instanceIndex: number;
+  effectiveW: number;
+  effectiveH: number;
 }
 
 const STRETCH_RANK: Record<StretchLevel, number> = {
@@ -34,9 +52,23 @@ function isMaterialCompatible(panelMaterial: FabricType, requiredMaterial: Fabri
   return false;
 }
 
+function rectsOverlap(
+  a: { xCm: number; yCm: number; widthCm: number; heightCm: number },
+  b: { xCm: number; yCm: number; widthCm: number; heightCm: number },
+  eps = 0.05,
+): boolean {
+  const ox = a.xCm + eps < b.xCm + b.widthCm && b.xCm + eps < a.xCm + a.widthCm;
+  const oy = a.yCm + eps < b.yCm + b.heightCm && b.yCm + eps < a.yCm + a.heightCm;
+  return ox && oy;
+}
+
 /**
  * Independent geometric invariant validator:
- * Verifies ZERO pairwise rectangle overlap and strict boundary containment within panel edges.
+ * Verifies:
+ * 1. ZERO pairwise placement overlap (no double allocation of the same fabric region).
+ * 2. Strict containment within panel outer bounds AND usable polygon contour (when present).
+ * 3. ZERO overlap with any excluded localized damage region (holes, stains, tears).
+ * 4. ZERO allocations on unusable panels and ZERO structural panels on details-only components.
  */
 export function verifyPanelLayoutGeometry(layout: PanelCuttingLayout): {
   valid: boolean;
@@ -44,6 +76,10 @@ export function verifyPanelLayoutGeometry(layout: PanelCuttingLayout): {
 } {
   const violations: string[] = [];
   const eps = 0.05;
+
+  if (layout.usabilityClassification === 'unusable' && layout.placements.length > 0) {
+    violations.push(`Unusable panel ${layout.panelName} must not contain any placements.`);
+  }
 
   for (let i = 0; i < layout.placements.length; i++) {
     const a = layout.placements[i];
@@ -53,16 +89,67 @@ export function verifyPanelLayoutGeometry(layout: PanelCuttingLayout): {
     if (a.xCm < -eps || a.yCm < -eps) {
       violations.push(`Placement ${a.pieceName} starts outside panel origin.`);
     }
-    if (a.xCm + a.widthCm > layout.panelWidthCm + eps || a.yCm + a.heightCm > layout.panelHeightCm + eps) {
-      violations.push(`Placement ${a.pieceName} overflows panel bounds (${layout.panelWidthCm}×${layout.panelHeightCm} cm).`);
+    if (
+      a.xCm + a.widthCm > layout.panelWidthCm + eps ||
+      a.yCm + a.heightCm > layout.panelHeightCm + eps
+    ) {
+      violations.push(
+        `Placement ${a.pieceName} overflows panel bounds (${layout.panelWidthCm}×${layout.panelHeightCm} cm).`,
+      );
     }
 
+    if (
+      layout.usabilityClassification === 'details_only' &&
+      a.componentRole === 'structural_panel'
+    ) {
+      violations.push(
+        `Structural pattern piece ${a.pieceName} cannot be allocated onto details-only component ${layout.panelName}.`,
+      );
+    }
+
+    // Verify containment inside usable polygon contour when available
+    if (layout.usableContour && layout.usableContour.length >= 3) {
+      const checkPts = [
+        { x: a.xCm + 0.1, y: a.yCm + 0.1 },
+        { x: a.xCm + a.widthCm - 0.1, y: a.yCm + 0.1 },
+        { x: a.xCm + 0.1, y: a.yCm + a.heightCm - 0.1 },
+        { x: a.xCm + a.widthCm - 0.1, y: a.yCm + a.heightCm - 0.1 },
+        { x: a.xCm + a.widthCm / 2, y: a.yCm + a.heightCm / 2 },
+      ];
+      for (const pt of checkPts) {
+        if (!pointInPolygon(pt, layout.usableContour)) {
+          violations.push(
+            `Placement ${a.pieceName} extends outside usable contour of panel ${layout.panelName}.`,
+          );
+          break;
+        }
+      }
+    }
+
+    // Verify ZERO intersection with excluded damage regions
+    if (layout.damageExclusions && layout.damageExclusions.length > 0) {
+      for (const dmg of layout.damageExclusions) {
+        if (
+          rectIntersectsDamageRegion(
+            { xCm: a.xCm, yCm: a.yCm, widthCm: a.widthCm, heightCm: a.heightCm },
+            dmg,
+            0.25,
+          )
+        ) {
+          violations.push(
+            `Placement ${a.pieceName} overlaps excluded damage region (${dmg.locationLabel}) on panel ${layout.panelName}.`,
+          );
+        }
+      }
+    }
+
+    // Verify ZERO pairwise overlap with any other placement on the same panel
     for (let j = i + 1; j < layout.placements.length; j++) {
       const b = layout.placements[j];
-      const overlapsX = a.xCm + eps < b.xCm + b.widthCm && b.xCm + eps < a.xCm + a.widthCm;
-      const overlapsY = a.yCm + eps < b.yCm + b.heightCm && b.yCm + eps < a.yCm + a.heightCm;
-      if (overlapsX && overlapsY) {
-        violations.push(`Overlap detected between ${a.pieceName} and ${b.pieceName} on panel ${layout.panelName}.`);
+      if (rectsOverlap(a, b, eps)) {
+        violations.push(
+          `Overlap detected between ${a.pieceName} and ${b.pieceName} on panel ${layout.panelName}.`,
+        );
       }
     }
   }
@@ -71,39 +158,239 @@ export function verifyPanelLayoutGeometry(layout: PanelCuttingLayout): {
 }
 
 /**
- * Real 2D guillotine bin packing on a single recovered fabric panel.
- * Respects panel usable dimensions (deducting seam edge margin & damage zone),
- * pattern seam allowances, grain-line orientation locks, and stretch requirements.
+ * Seeds candidate free rectangles from each connected usable subregion of a panel,
+ * splitting cleanly around any localized damage regions so placements NEVER bridge holes.
+ */
+function buildInitialFreeRects(geometry: PanelGeometry): Rect[] {
+  const rects: Rect[] = [];
+
+  for (const sub of geometry.usableSubregions) {
+    // Seed with the subregion's largest guaranteed valid inscribed rectangle
+    if (sub.maxInscribedRect.widthCm >= 4 && sub.maxInscribedRect.heightCm >= 4) {
+      rects.push({
+        x: sub.maxInscribedRect.xCm,
+        y: sub.maxInscribedRect.yCm,
+        w: sub.maxInscribedRect.widthCm,
+        h: sub.maxInscribedRect.heightCm,
+        subregionId: sub.id,
+      });
+    }
+
+    // Also include the subregion's full bounding box split around damage exclusions so
+    // L-shaped or non-convex valid regions around a corner stain can still place a second piece!
+    const b = sub.bounds;
+    if (b.widthCm >= 4 && b.heightCm >= 4) {
+      let pieces: Rect[] = [{ x: b.xCm, y: b.yCm, w: b.widthCm, h: b.heightCm, subregionId: sub.id }];
+      for (const dmg of geometry.damageExclusions) {
+        const pad = 0.5;
+        const dx0 = dmg.xCm - pad;
+        const dy0 = dmg.yCm - pad;
+        const dx1 = dmg.xCm + dmg.widthCm + pad;
+        const dy1 = dmg.yCm + dmg.heightCm + pad;
+        const next: Rect[] = [];
+        for (const r of pieces) {
+          const rx1 = r.x + r.w;
+          const ry1 = r.y + r.h;
+          const intersects = r.x < dx1 && rx1 > dx0 && r.y < dy1 && ry1 > dy0;
+          if (!intersects) {
+            next.push(r);
+            continue;
+          }
+          if (dx0 > r.x + 3) next.push({ x: r.x, y: r.y, w: dx0 - r.x, h: r.h, subregionId: sub.id });
+          if (dx1 < rx1 - 3) next.push({ x: dx1, y: r.y, w: rx1 - dx1, h: r.h, subregionId: sub.id });
+          if (dy0 > r.y + 3) next.push({ x: r.x, y: r.y, w: r.w, h: dy0 - r.y, subregionId: sub.id });
+          if (dy1 < ry1 - 3) next.push({ x: r.x, y: dy1, w: r.w, h: ry1 - dy1, subregionId: sub.id });
+        }
+        pieces = next;
+      }
+      for (const p of pieces) {
+        if (p.w >= 4 && p.h >= 4) rects.push(p);
+      }
+    }
+  }
+
+  return pruneContainedRects(rects);
+}
+
+/**
+ * Removes redundant free rectangles that are completely contained inside another free rectangle
+ * within the same subregion.
+ */
+function pruneContainedRects(rects: Rect[]): Rect[] {
+  const filtered = rects.filter((r) => r.w >= 4 && r.h >= 4);
+  const kept: Rect[] = [];
+  for (let i = 0; i < filtered.length; i++) {
+    const a = filtered[i];
+    let contained = false;
+    for (let j = 0; j < filtered.length; j++) {
+      if (i === j) continue;
+      const b = filtered[j];
+      if (
+        a.subregionId === b.subregionId &&
+        a.x >= b.x - 0.05 &&
+        a.y >= b.y - 0.05 &&
+        a.x + a.w <= b.x + b.w + 0.05 &&
+        a.y + a.h <= b.y + b.h + 0.05
+      ) {
+        if (
+          Math.abs(a.x - b.x) < 0.05 &&
+          Math.abs(a.y - b.y) < 0.05 &&
+          Math.abs(a.w - b.w) < 0.05 &&
+          Math.abs(a.h - b.h) < 0.05 &&
+          i < j
+        ) {
+          continue;
+        }
+        contained = true;
+        break;
+      }
+    }
+    if (!contained) kept.push(a);
+  }
+  return kept;
+}
+
+/**
+ * MaxRects subtraction: splits every free rectangle intersecting a placed rectangle
+ * so NO region of a panel can ever be allocated twice.
+ */
+function subtractPlacedRectFromFreeList(
+  freeRects: Rect[],
+  placed: { xCm: number; yCm: number; widthCm: number; heightCm: number },
+): Rect[] {
+  const px0 = placed.xCm;
+  const py0 = placed.yCm;
+  const px1 = placed.xCm + placed.widthCm;
+  const py1 = placed.yCm + placed.heightCm;
+
+  const next: Rect[] = [];
+  for (const r of freeRects) {
+    const rx1 = r.x + r.w;
+    const ry1 = r.y + r.h;
+    const overlaps = r.x < px1 - 0.05 && rx1 > px0 + 0.05 && r.y < py1 - 0.05 && ry1 > py0 + 0.05;
+    if (!overlaps) {
+      next.push(r);
+      continue;
+    }
+    if (px0 > r.x + 0.5) {
+      next.push({ x: r.x, y: r.y, w: px0 - r.x, h: r.h, subregionId: r.subregionId });
+    }
+    if (px1 < rx1 - 0.5) {
+      next.push({ x: px1, y: r.y, w: rx1 - px1, h: r.h, subregionId: r.subregionId });
+    }
+    if (py0 > r.y + 0.5) {
+      next.push({ x: r.x, y: r.y, w: r.w, h: py0 - r.y, subregionId: r.subregionId });
+    }
+    if (py1 < ry1 - 0.5) {
+      next.push({ x: r.x, y: py1, w: r.w, h: ry1 - py1, subregionId: r.subregionId });
+    }
+  }
+  return pruneContainedRects(next);
+}
+
+/**
+ * Finds a valid interior placement for `(w, h)` inside candidate free rect `r`
+ * that passes BOTH polygon contour + damage exclusion (`isRectContainedInPanelGeometry`)
+ * AND zero overlap with existing placements on the same panel.
+ */
+function findValidPositionInFreeRect(
+  r: Rect,
+  w: number,
+  h: number,
+  geometry: PanelGeometry,
+  existingPlacements: CuttingPlacement[],
+): { xCm: number; yCm: number; subregionId: string } | null {
+  if (w > r.w + 0.05 || h > r.h + 0.05) return null;
+
+  const maxX = r.x + Math.max(0, r.w - w);
+  const maxY = r.y + Math.max(0, r.h - h);
+  const midX = r.x + Math.max(0, (r.w - w) / 2);
+  const midY = r.y + Math.max(0, (r.h - h) / 2);
+
+  // Try deterministic anchor points first (fast path): top-left, centered-x, bottom-left, top-right, center
+  const candidatePositions: Array<{ x: number; y: number }> = [
+    { x: r.x, y: r.y },
+    { x: midX, y: r.y },
+    { x: r.x, y: maxY },
+    { x: midX, y: maxY },
+    { x: maxX, y: r.y },
+    { x: midX, y: midY },
+  ];
+
+  // If the panel contour is non-rectangular (tapered/curved bodice or leg), also scan interior offsets
+  const extraXStep = Math.max(2, (maxX - r.x) / 4);
+  const extraYStep = Math.max(2, (maxY - r.y) / 4);
+  if (maxX - r.x >= 2 || maxY - r.y >= 2) {
+    for (let y = r.y; y <= maxY + 0.01; y += extraYStep) {
+      for (let x = r.x; x <= maxX + 0.01; x += extraXStep) {
+        candidatePositions.push({ x: Math.min(maxX, x), y: Math.min(maxY, y) });
+      }
+    }
+  }
+
+  for (const pos of candidatePositions) {
+    const candidate = {
+      xCm: Number(pos.x.toFixed(1)),
+      yCm: Number(pos.y.toFixed(1)),
+      widthCm: Number(w.toFixed(1)),
+      heightCm: Number(h.toFixed(1)),
+    };
+
+    if (existingPlacements.some((pl) => rectsOverlap(candidate, pl, 0.05))) {
+      continue;
+    }
+
+    const check = isRectContainedInPanelGeometry(candidate, geometry);
+    if (check.valid) {
+      return {
+        xCm: candidate.xCm,
+        yCm: candidate.yCm,
+        subregionId: check.subregionId ?? r.subregionId,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Packs compatible pattern pieces into a single recovered fabric panel's real usable subregions.
+ * Enforces:
+ * - Zero allocation on `unusable` panels.
+ * - `details_only` panels accept ONLY `small_detail` pattern pieces (never structural pieces).
+ * - Exact polygon contour & damage-region exclusion via `isRectContainedInPanelGeometry`.
+ * - Strict grain-line & stretch direction rotation locks.
+ * - Zero double allocation via MaxRects subtraction + explicit overlap checks.
  */
 function packPiecesIntoPanel(
   panel: RecoveredPanel,
-  piecesToPlace: Array<{
-    piece: PatternPiece;
-    instanceIndex: number;
-    effectiveW: number;
-    effectiveH: number;
-  }>,
+  geometry: PanelGeometry,
+  piecesToPlace: ExpandedPieceItem[],
 ): {
   placements: CuttingPlacement[];
-  remainingPieces: typeof piecesToPlace;
+  remainingPieces: ExpandedPieceItem[];
   usedAreaCm2: number;
   effectivePanelWidth: number;
   effectivePanelHeight: number;
 } {
-  const shapeAllowanceCm =
-    panel.shape === 'irregular' ? 2.5 : panel.shape === 'curved' ? 2.0 : panel.shape === 'trapezoid' ? 1.0 : 0;
-  const edgeMargin = STANDARD_SEAM_ALLOWANCE_CM + shapeAllowanceCm;
-  const damageFactor = Math.sqrt(Math.max(0.1, 1 - panel.damagePercent / 100));
-  const effectivePanelWidth = Math.max(0, Math.floor((panel.widthCm - edgeMargin * 2) * damageFactor));
-  const effectivePanelHeight = Math.max(0, Math.floor((panel.lengthCm - edgeMargin * 2) * damageFactor));
+  const tier = normalizePanelUsability(panel);
+  const largestSub = geometry.usableSubregions[0];
+  const effectivePanelWidth = largestSub ? Math.round(largestSub.maxInscribedRect.widthCm) : 0;
+  const effectivePanelHeight = largestSub ? Math.round(largestSub.maxInscribedRect.heightCm) : 0;
 
-  let freeRects: Rect[] =
-    effectivePanelWidth > 0 && effectivePanelHeight > 0
-      ? [{ x: 0, y: 0, w: effectivePanelWidth, h: effectivePanelHeight }]
-      : [];
+  if (tier === 'unusable' || geometry.usableSubregions.length === 0) {
+    return {
+      placements: [],
+      remainingPieces: [...piecesToPlace],
+      usedAreaCm2: 0,
+      effectivePanelWidth: 0,
+      effectivePanelHeight: 0,
+    };
+  }
 
+  let freeRects = buildInitialFreeRects(geometry);
   const placements: CuttingPlacement[] = [];
-  const remainingPieces: typeof piecesToPlace = [];
+  const remainingPieces: ExpandedPieceItem[] = [];
   let usedAreaCm2 = 0;
 
   const sorted = [...piecesToPlace].sort(
@@ -111,6 +398,12 @@ function packPiecesIntoPanel(
   );
 
   for (const item of sorted) {
+    // STRICT ROLE GATING: details_only components can NEVER supply structural pattern pieces!
+    if (tier === 'details_only' && item.role === 'structural_panel') {
+      remainingPieces.push(item);
+      continue;
+    }
+
     // Reject placement if piece requires higher stretch than this panel provides
     if (
       item.piece.stretchRequired !== 'none' &&
@@ -120,78 +413,103 @@ function packPiecesIntoPanel(
       continue;
     }
 
-    // Do not allow 90-degree rotation if grainLocked OR panel is knit_course with directional stretch
-    const allowRotation = !item.piece.grainLocked && panel.grainDirection !== 'knit_course';
+    // Strict grain & stretch direction rotation enforcement
+    const allowRotation =
+      !item.piece.grainLocked &&
+      !panel.rotationRestricted &&
+      panel.grainDirection !== 'knit_course' &&
+      panel.stretchDirection !== 'crosswise' &&
+      panel.stretchDirection !== 'lengthwise';
 
-    let bestRectIdx = -1;
-    let bestRotated = false;
-    let bestWaste = Infinity;
+    let bestPlacement: {
+      xCm: number;
+      yCm: number;
+      widthCm: number;
+      heightCm: number;
+      rotated: boolean;
+      subregionId: string;
+      waste: number;
+    } | null = null;
 
-    for (let i = 0; i < freeRects.length; i++) {
-      const r = freeRects[i];
-      if (item.effectiveW <= r.w && item.effectiveH <= r.h) {
-        const waste = r.w * r.h - item.effectiveW * item.effectiveH;
-        if (waste < bestWaste) {
-          bestWaste = waste;
-          bestRectIdx = i;
-          bestRotated = false;
+    for (const r of freeRects) {
+      // Orientation 1: unrotated
+      if (item.effectiveW <= r.w + 0.05 && item.effectiveH <= r.h + 0.05) {
+        const pos = findValidPositionInFreeRect(
+          r,
+          item.effectiveW,
+          item.effectiveH,
+          geometry,
+          placements,
+        );
+        if (pos) {
+          const waste = r.w * r.h - item.effectiveW * item.effectiveH;
+          if (!bestPlacement || waste < bestPlacement.waste) {
+            bestPlacement = {
+              xCm: pos.xCm,
+              yCm: pos.yCm,
+              widthCm: item.effectiveW,
+              heightCm: item.effectiveH,
+              rotated: false,
+              subregionId: pos.subregionId,
+              waste,
+            };
+          }
         }
       }
-      if (allowRotation && item.effectiveH <= r.w && item.effectiveW <= r.h) {
-        const waste = r.w * r.h - item.effectiveW * item.effectiveH;
-        if (waste < bestWaste) {
-          bestWaste = waste;
-          bestRectIdx = i;
-          bestRotated = true;
+
+      // Orientation 2: 90-degree rotated (ONLY if grain & stretch permit)
+      if (allowRotation && item.effectiveH <= r.w + 0.05 && item.effectiveW <= r.h + 0.05) {
+        const pos = findValidPositionInFreeRect(
+          r,
+          item.effectiveH,
+          item.effectiveW,
+          geometry,
+          placements,
+        );
+        if (pos) {
+          const waste = r.w * r.h - item.effectiveW * item.effectiveH;
+          if (!bestPlacement || waste < bestPlacement.waste) {
+            bestPlacement = {
+              xCm: pos.xCm,
+              yCm: pos.yCm,
+              widthCm: item.effectiveH,
+              heightCm: item.effectiveW,
+              rotated: true,
+              subregionId: pos.subregionId,
+              waste,
+            };
+          }
         }
       }
     }
 
-    if (bestRectIdx === -1) {
+    if (!bestPlacement) {
       remainingPieces.push(item);
       continue;
     }
 
-    const chosen = freeRects[bestRectIdx];
-    const placedW = bestRotated ? item.effectiveH : item.effectiveW;
-    const placedH = bestRotated ? item.effectiveW : item.effectiveH;
-
-    placements.push({
+    const placedRecord: CuttingPlacement = {
       pieceId: item.piece.id,
       pieceName: item.piece.name,
       instanceIndex: item.instanceIndex,
       panelId: panel.id,
       panelName: panel.name,
       garmentName: panel.garmentName,
-      xCm: Number((chosen.x + edgeMargin).toFixed(1)),
-      yCm: Number((chosen.y + edgeMargin).toFixed(1)),
-      widthCm: Number(placedW.toFixed(1)),
-      heightCm: Number(placedH.toFixed(1)),
-      rotated: bestRotated,
+      subregionId: bestPlacement.subregionId,
+      componentRole: item.role,
+      xCm: bestPlacement.xCm,
+      yCm: bestPlacement.yCm,
+      widthCm: Number(bestPlacement.widthCm.toFixed(1)),
+      heightCm: Number(bestPlacement.heightCm.toFixed(1)),
+      rotated: bestPlacement.rotated,
       colorHex: panel.colorHex,
-    });
+    };
 
-    usedAreaCm2 += Math.round(placedW * placedH);
+    placements.push(placedRecord);
+    usedAreaCm2 += Math.round(placedRecord.widthCm * placedRecord.heightCm);
 
-    freeRects.splice(bestRectIdx, 1);
-    const rightW = chosen.w - placedW;
-    const bottomH = chosen.h - placedH;
-
-    if (rightW > 0 && bottomH > 0) {
-      if (rightW >= bottomH) {
-        freeRects.push({ x: chosen.x + placedW, y: chosen.y, w: rightW, h: chosen.h });
-        freeRects.push({ x: chosen.x, y: chosen.y + placedH, w: placedW, h: bottomH });
-      } else {
-        freeRects.push({ x: chosen.x, y: chosen.y + placedH, w: chosen.w, h: bottomH });
-        freeRects.push({ x: chosen.x + placedW, y: chosen.y, w: rightW, h: placedH });
-      }
-    } else if (rightW > 0) {
-      freeRects.push({ x: chosen.x + placedW, y: chosen.y, w: rightW, h: placedH });
-    } else if (bottomH > 0) {
-      freeRects.push({ x: chosen.x, y: chosen.y + placedH, w: placedW, h: bottomH });
-    }
-
-    freeRects = freeRects.filter((fr) => fr.w >= 4 && fr.h >= 4);
+    // Subtract placed piece from all free rects so this fabric area can NEVER be allocated again
+    freeRects = subtractPlacedRectFromFreeList(freeRects, placedRecord);
   }
 
   return {
@@ -204,12 +522,14 @@ function packPiecesIntoPanel(
 }
 
 /**
- * Smart Fabric Optimizer + Honest Technical Feasibility Engine.
- * - Uses 2D bounding-box rectangular approximation and explicitly labels it as 'rectangular_preliminary'.
- * - Validates zero overlap, panel boundary containment, grain locks, stretch, and material compatibility.
- * - NEVER fabricates dimensions for pattern pieces with `null` widthCm/heightCm — flags MEASUREMENTS_REQUIRED.
- * - NEVER declares 'production_ready' without physically measured panels + zero unplaced pieces +
- *   zero compatibility issues + a verified professional AtelierApprovalRecord (partner or admin).
+ * Smart Fabric Optimizer + Real Panel-Geometry Feasibility Engine.
+ * - Deduplicates panels by ID (zero double counting).
+ * - Excludes `unusable` panels completely (zero allocation, zero usable area).
+ * - Enforces strict separation between `full_panel`/`partial_use` structural cloth and `details_only` trims.
+ * - Validates placements against actual polygon contours, localized damage exclusions, and connected subregions.
+ * - Enforces grain-line locks, stretch direction locks, and zero double allocation.
+ * - NEVER declares `production_ready` without physically measured panels + zero unplaced pieces +
+ *   zero compatibility issues + verified professional `AtelierApprovalRecord`.
  */
 export function runSmartFabricOptimization(params: {
   patternPieces: PatternPiece[];
@@ -222,17 +542,31 @@ export function runSmartFabricOptimization(params: {
   language?: Language;
 }): FeasibilityReport {
   const isEn = params.language === 'en';
-  const usablePanels = params.availablePanels.filter(
-    (p) => p.usability !== 'unusable' && p.usableAreaCm2 > 0,
+
+  // Deduplicate panels by ID so no panel can ever be counted or allocated twice
+  const seenPanelIds = new Set<string>();
+  const uniquePanels: RecoveredPanel[] = [];
+  for (const p of params.availablePanels) {
+    if (seenPanelIds.has(p.id)) continue;
+    seenPanelIds.add(p.id);
+    uniquePanels.push(p);
+  }
+
+  const recoverySummary = summarizeGarmentRecovery(uniquePanels);
+
+  const usablePanels = uniquePanels.filter(
+    (p) => normalizePanelUsability(p) !== 'unusable' && p.usableAreaCm2 > 0,
+  );
+  const structuralPanels = usablePanels.filter((p) => {
+    const t = normalizePanelUsability(p);
+    return t === 'full_panel' || t === 'partial_use';
+  });
+  const detailPanels = usablePanels.filter(
+    (p) => normalizePanelUsability(p) === 'details_only',
   );
 
   const missingPatternDimensionWarnings: string[] = [];
-  const expandedPieces: Array<{
-    piece: PatternPiece;
-    instanceIndex: number;
-    effectiveW: number;
-    effectiveH: number;
-  }> = [];
+  const expandedPieces: ExpandedPieceItem[] = [];
 
   for (const piece of params.patternPieces) {
     if (
@@ -252,14 +586,18 @@ export function runSmartFabricOptimization(params: {
     }
 
     const sa =
-      piece.seamAllowanceCm !== null && Number.isFinite(piece.seamAllowanceCm) && piece.seamAllowanceCm >= 0
+      piece.seamAllowanceCm !== null &&
+      Number.isFinite(piece.seamAllowanceCm) &&
+      piece.seamAllowanceCm >= 0
         ? piece.seamAllowanceCm
         : STANDARD_SEAM_ALLOWANCE_CM;
     const effectiveW = Number((piece.widthCm + sa * 2).toFixed(1));
     const effectiveH = Number((piece.heightCm + sa * 2).toFixed(1));
     const qty = Math.max(1, Math.round(piece.quantity));
+    const role = classifyPatternPieceRole(piece);
+
     for (let i = 1; i <= qty; i++) {
-      expandedPieces.push({ piece, instanceIndex: i, effectiveW, effectiveH });
+      expandedPieces.push({ piece, role, instanceIndex: i, effectiveW, effectiveH });
     }
   }
 
@@ -267,20 +605,29 @@ export function runSmartFabricOptimization(params: {
     (sum, item) => sum + Math.round(item.effectiveW * item.effectiveH),
     0,
   );
-  const totalAvailableAreaCm2 = usablePanels.reduce((sum, p) => sum + p.usableAreaCm2, 0);
+
+  const fullPanelAvailableAreaCm2 = recoverySummary.fullPanelUsableAreaCm2;
+  const detailsOnlyAvailableAreaCm2 = recoverySummary.detailsOnlyUsableAreaCm2;
+  const totalAvailableAreaCm2 = fullPanelAvailableAreaCm2;
 
   const materialCompatibilityIssues: string[] = [];
   for (const piece of params.patternPieces) {
-    const matchingPanels = usablePanels.filter(
+    const role = classifyPatternPieceRole(piece);
+    const eligiblePool = role === 'structural_panel' ? structuralPanels : usablePanels;
+    const matchingPanels = eligiblePool.filter(
       (p) =>
         p.garmentId === piece.sourceGarmentId ||
         isMaterialCompatible(p.material, piece.requiredMaterial),
     );
     if (matchingPanels.length === 0) {
       materialCompatibilityIssues.push(
-        isEn
-          ? `No available ${piece.requiredMaterial} panel matches pattern piece "${piece.name}".`
-          : `Nenhum painel disponível de ${piece.requiredMaterial} corresponde à peça de molde "${piece.name}".`,
+        role === 'structural_panel'
+          ? isEn
+            ? `No structural ${piece.requiredMaterial} panel (full/partial) is available for "${piece.name}" (details-only and unusable components are excluded).`
+            : `Nenhum painel estrutural disponível de ${piece.requiredMaterial} (aproveitável/parcial) para "${piece.name}" (componentes apenas para detalhes ou inutilizáveis foram excluídos).`
+          : isEn
+            ? `No available ${piece.requiredMaterial} panel matches detail piece "${piece.name}".`
+            : `Nenhum painel disponível de ${piece.requiredMaterial} corresponde ao detalhe "${piece.name}".`,
       );
     } else if (
       piece.stretchRequired !== 'none' &&
@@ -294,59 +641,61 @@ export function runSmartFabricOptimization(params: {
     }
   }
 
+  // Two-pass role-aware allocation:
+  // Pass 1: Allocate small_detail pieces onto details_only panels FIRST (preserving structural cloth!)
+  // Pass 2: Allocate remaining pieces (all structural_panel + any remaining small_detail) onto full_panel & partial_use panels
   let unallocated = [...expandedPieces];
   const panelLayouts: PanelCuttingLayout[] = [];
   let totalAllocatedAreaCm2 = 0;
+  let allocatedFullPanelAreaCm2 = 0;
+  let allocatedDetailsAreaCm2 = 0;
 
-  const orderedPanels = [...usablePanels].sort((a, b) => b.usableAreaCm2 - a.usableAreaCm2);
+  const orderedStructural = [...structuralPanels].sort((a, b) => b.usableAreaCm2 - a.usableAreaCm2);
+  const orderedDetails = [...detailPanels].sort((a, b) => b.usableAreaCm2 - a.usableAreaCm2);
 
-  for (const panel of orderedPanels) {
-    const candidates = unallocated.filter(
-      (item) =>
+  const allocateOnPanel = (panel: RecoveredPanel, roleFilter: 'details_only' | 'all') => {
+    const tier = normalizePanelUsability(panel);
+    const geometry = ensurePanelGeometry(panel);
+    const candidates = unallocated.filter((item) => {
+      if (roleFilter === 'details_only' && item.role !== 'small_detail') return false;
+      if (tier === 'details_only' && item.role === 'structural_panel') return false;
+      return (
         item.piece.sourceGarmentId === panel.garmentId ||
-        isMaterialCompatible(panel.material, item.piece.requiredMaterial),
-    );
-
-    if (candidates.length === 0) {
-      const shapeAllowanceCm =
-        panel.shape === 'irregular' ? 2.5 : panel.shape === 'curved' ? 2.0 : panel.shape === 'trapezoid' ? 1.0 : 0;
-      const edgeMargin = STANDARD_SEAM_ALLOWANCE_CM + shapeAllowanceCm;
-      const damageFactor = Math.sqrt(Math.max(0.1, 1 - panel.damagePercent / 100));
-      panelLayouts.push({
-        panelId: panel.id,
-        panelName: panel.name,
-        garmentName: panel.garmentName,
-        material: panel.material,
-        colorHex: panel.colorHex,
-        panelWidthCm: panel.widthCm,
-        panelHeightCm: panel.lengthCm,
-        effectiveWidthCm: Math.max(0, Math.floor((panel.widthCm - edgeMargin * 2) * damageFactor)),
-        effectiveHeightCm: Math.max(0, Math.floor((panel.lengthCm - edgeMargin * 2) * damageFactor)),
-        grainDirection: panel.grainDirection,
-        panelShape: panel.shape,
-        curvedBoundaryAllowanceCm: shapeAllowanceCm,
-        rotationRestricted: panel.grainDirection === 'knit_course',
-        damagedZoneExcluded: panel.damagePercent > 0,
-        geometryEngineNote: isEn
-          ? 'Rectangular preliminary bounding-box envelope with curved/irregular shape edge deduction.'
-          : 'Envolvente retangular preliminar com dedução adicional para contornos curvos/irregulares.',
-        placements: [],
-        usedAreaCm2: 0,
-        panelAreaCm2: panel.grossAreaCm2,
-        utilizationPercent: 0,
-      });
-      continue;
-    }
+        isMaterialCompatible(panel.material, item.piece.requiredMaterial)
+      );
+    });
 
     candidates.sort((a, b) => {
+      const aRolePref = a.role === 'structural_panel' ? 1 : 0;
+      const bRolePref = b.role === 'structural_panel' ? 1 : 0;
+      if (aRolePref !== bRolePref) return bRolePref - aRolePref;
       const aMatch = a.piece.sourceGarmentId === panel.garmentId ? 1 : 0;
       const bMatch = b.piece.sourceGarmentId === panel.garmentId ? 1 : 0;
       if (aMatch !== bMatch) return bMatch - aMatch;
       return b.effectiveW * b.effectiveH - a.effectiveW * a.effectiveH;
     });
 
-    const packed = packPiecesIntoPanel(panel, candidates);
+    const packed =
+      candidates.length > 0
+        ? packPiecesIntoPanel(panel, geometry, candidates)
+        : {
+            placements: [] as CuttingPlacement[],
+            remainingPieces: [] as ExpandedPieceItem[],
+            usedAreaCm2: 0,
+            effectivePanelWidth: geometry.usableSubregions[0]
+              ? Math.round(geometry.usableSubregions[0].maxInscribedRect.widthCm)
+              : 0,
+            effectivePanelHeight: geometry.usableSubregions[0]
+              ? Math.round(geometry.usableSubregions[0].maxInscribedRect.heightCm)
+              : 0,
+          };
+
     totalAllocatedAreaCm2 += packed.usedAreaCm2;
+    if (tier === 'details_only') {
+      allocatedDetailsAreaCm2 += packed.usedAreaCm2;
+    } else {
+      allocatedFullPanelAreaCm2 += packed.usedAreaCm2;
+    }
 
     const placedKeys = new Set(
       packed.placements.map((pl) => `${pl.pieceId}::${pl.instanceIndex}`),
@@ -356,18 +705,26 @@ export function runSmartFabricOptimization(params: {
     );
 
     const utilizationPercent =
-      panel.grossAreaCm2 > 0
-        ? Math.min(100, Math.round((packed.usedAreaCm2 / panel.grossAreaCm2) * 100))
+      panel.usableAreaCm2 > 0
+        ? Math.min(100, Math.round((packed.usedAreaCm2 / panel.usableAreaCm2) * 100))
         : 0;
 
     const shapeAllowanceCm =
-      panel.shape === 'irregular' ? 2.5 : panel.shape === 'curved' ? 2.0 : panel.shape === 'trapezoid' ? 1.0 : 0;
+      panel.shape === 'irregular'
+        ? 2.5
+        : panel.shape === 'curved'
+          ? 2.0
+          : panel.shape === 'trapezoid'
+            ? 1.0
+            : 0;
+
     panelLayouts.push({
       panelId: panel.id,
       panelName: panel.name,
       garmentName: panel.garmentName,
       material: panel.material,
       colorHex: panel.colorHex,
+      usabilityClassification: tier,
       panelWidthCm: panel.widthCm,
       panelHeightCm: panel.lengthCm,
       effectiveWidthCm: packed.effectivePanelWidth,
@@ -376,20 +733,41 @@ export function runSmartFabricOptimization(params: {
       panelShape: panel.shape,
       curvedBoundaryAllowanceCm: shapeAllowanceCm,
       rotationRestricted:
+        Boolean(panel.rotationRestricted) ||
         panel.grainDirection === 'knit_course' ||
         candidates.some((c) => c.piece.grainLocked),
-      damagedZoneExcluded: panel.damagePercent > 0,
+      damagedZoneExcluded: geometry.damageExclusions.length > 0 || panel.damagePercent > 0,
+      outerContour: geometry.outerContour,
+      usableContour: geometry.usableContour,
+      damageExclusions: geometry.damageExclusions,
+      usableSubregionsCount: geometry.usableSubregions.length,
+      geometryProvenance: geometry.geometryProvenance,
       geometryEngineNote: isEn
-        ? 'Rectangular preliminary bounding-box nesting with curved/irregular shape margin, seam allowance, grain lock, and damage exclusion.'
-        : 'Aninhamento retangular preliminar com dedução para curvas/irregularidades, margem de costura, bloqueio de fio e exclusão de zonas danificadas.',
+        ? '2D polygon contour & connected-subregion nesting with dismantling margins, localized damage exclusion, grain lock, and zero overlap.'
+        : 'Aninhamento 2D em contorno poligonal e sub-regiões úteis conectadas, com margens de desmanche, exclusão de danos localizados, bloqueio de fio e sobreposição zero.',
       placements: packed.placements,
       usedAreaCm2: packed.usedAreaCm2,
       panelAreaCm2: panel.grossAreaCm2,
       utilizationPercent,
     });
+  };
+
+  for (const panel of orderedDetails) {
+    allocateOnPanel(panel, 'details_only');
+  }
+  for (const panel of orderedStructural) {
+    allocateOnPanel(panel, 'all');
   }
 
-  // Independent geometric assertion across every active panel layout
+  // Sort panel layouts so active structural panels appear first for clean visual inspection
+  panelLayouts.sort((a, b) => {
+    const aActive = a.placements.length > 0 ? 1 : 0;
+    const bActive = b.placements.length > 0 ? 1 : 0;
+    if (aActive !== bActive) return bActive - aActive;
+    return b.usedAreaCm2 - a.usedAreaCm2;
+  });
+
+  // Independent geometric assertion across every panel layout
   const geometryViolations: string[] = [];
   for (const layout of panelLayouts) {
     if (layout.placements.length > 0) {
@@ -407,15 +785,37 @@ export function runSmartFabricOptimization(params: {
     requiredWidthCm: u.effectiveW,
     requiredHeightCm: u.effectiveH,
     requiredMaterial: u.piece.requiredMaterial,
-    reason: isEn
-      ? `Exceeds remaining usable dimensions (${u.effectiveW} × ${u.effectiveH} cm with seam allowance) or stretch/grain constraints in available ${u.piece.requiredMaterial} panels.`
-      : `Excede as dimensões úteis disponíveis (${u.effectiveW} × ${u.effectiveH} cm com margem de costura) ou restrições de fio/elasticidade nos painéis de ${u.piece.requiredMaterial}.`,
+    componentRole: u.role,
+    reason:
+      u.role === 'structural_panel'
+        ? isEn
+          ? `Requires a continuous intact subregion of ${u.effectiveW} × ${u.effectiveH} cm (with seam allowance) in a full/partial ${u.piece.requiredMaterial} panel; details-only and damaged zones cannot be used.`
+          : `Requer uma sub-região contínua intacta de ${u.effectiveW} × ${u.effectiveH} cm (com margem de costura) num painel aproveitável/parcial de ${u.piece.requiredMaterial}; componentes apenas para detalhes e zonas danificadas não podem ser usados.`
+        : isEn
+          ? `Exceeds remaining usable subregions (${u.effectiveW} × ${u.effectiveH} cm with seam allowance) or grain/stretch constraints in available ${u.piece.requiredMaterial} panels.`
+          : `Excede as sub-regiões úteis restantes (${u.effectiveW} × ${u.effectiveH} cm com margem de costura) ou restrições de fio/elasticidade nos painéis de ${u.piece.requiredMaterial}.`,
   }));
 
   const unplacedRatio =
     expandedPieces.length > 0 ? unplacedPieces.length / expandedPieces.length : 1;
 
-  // Check physical measurement status specifically on panels used (or all usable panels if none placed)
+  const unplacedRequiredAreaCm2 = unallocated.reduce(
+    (sum, item) => sum + Math.round(item.effectiveW * item.effectiveH),
+    0,
+  );
+  const unplacedAreaRatio =
+    totalRequiredAreaCm2 > 0 ? unplacedRequiredAreaCm2 / totalRequiredAreaCm2 : 1;
+
+  const structuralTotalCount = expandedPieces.filter(
+    (item) => item.role === 'structural_panel',
+  ).length;
+  const unplacedStructuralCount = unallocated.filter(
+    (item) => item.role === 'structural_panel',
+  ).length;
+  const unplacedStructuralRatio =
+    structuralTotalCount > 0 ? unplacedStructuralCount / structuralTotalCount : 0;
+
+  // Check physical measurement status on panels actually used (or usable panels if none placed)
   const usedPanelIds = new Set(
     panelLayouts.filter((l) => l.placements.length > 0).map((l) => l.panelId),
   );
@@ -467,16 +867,18 @@ export function runSmartFabricOptimization(params: {
     validationStage = 'measurements_required';
   } else if (
     unplacedRatio > 0.35 ||
+    unplacedAreaRatio > 0.35 ||
+    unplacedStructuralRatio > 0.35 ||
     (materialCompatibilityIssues.length > 0 && unplacedPieces.length > 0)
   ) {
     status = 'NOT_FEASIBLE';
     validationStage = 'not_feasible';
-  } else if (!allPanelsPhysicallyMeasured) {
-    status = 'MEASUREMENTS_REQUIRED';
-    validationStage = allStandardSizeEstimates ? 'standard_size_estimate' : 'measurements_required';
   } else if (unplacedPieces.length > 0) {
     status = 'FEASIBLE_WITH_ADDITIONAL_MATERIALS';
     validationStage = 'feasible_with_additional_materials';
+  } else if (!allPanelsPhysicallyMeasured) {
+    status = 'MEASUREMENTS_REQUIRED';
+    validationStage = allStandardSizeEstimates ? 'standard_size_estimate' : 'measurements_required';
   } else if (materialCompatibilityIssues.length > 0) {
     status = 'REQUIRES_ATELIER_VALIDATION';
     validationStage = 'requires_atelier_validation';
@@ -491,7 +893,10 @@ export function runSmartFabricOptimization(params: {
   const activePanels = panelLayouts.filter((l) => l.placements.length > 0);
   const activePanelsGrossArea = activePanels.reduce((s, l) => s + l.panelAreaCm2, 0);
   const cuttingLossAreaCm2 = Math.max(0, activePanelsGrossArea - totalAllocatedAreaCm2);
-  const remainingUsableAreaCm2 = Math.max(0, totalAvailableAreaCm2 - totalAllocatedAreaCm2);
+  const unallocatedFullPanelAreaCm2 = Math.max(0, fullPanelAvailableAreaCm2 - allocatedFullPanelAreaCm2);
+  const unallocatedDetailsAreaCm2 = Math.max(0, detailsOnlyAvailableAreaCm2 - allocatedDetailsAreaCm2);
+  const remainingUsableAreaCm2 = unallocatedFullPanelAreaCm2 + unallocatedDetailsAreaCm2;
+
   const utilizationPercent =
     activePanelsGrossArea > 0
       ? Math.min(100, Math.round((totalAllocatedAreaCm2 / activePanelsGrossArea) * 100))
@@ -499,8 +904,8 @@ export function runSmartFabricOptimization(params: {
 
   const technicalLimitations: string[] = [
     isEn
-      ? 'Preliminary 2D rectangular bounding-box nesting: curved armholes, darts, and irregular panel edges require physical pattern drafting before final cutting.'
-      : 'Aninhamento 2D preliminar por caixas retangulares: cavas curvas, pinças e bordas irregulares exigem modelagem física antes do corte definitivo.',
+      ? 'Preliminary 2D polygon-contour & connected-subregion pattern check: curved armholes, darts, and physical seam distortions still require real pattern drafting before cutting.'
+      : 'Avaliação 2D preliminar por contorno poligonal e sub-regiões úteis: cavas curvas, pinças e distorções reais do tecido continuam a exigir modelagem física antes do corte.',
     ...materialCompatibilityIssues,
     ...geometryViolations,
   ];
@@ -522,8 +927,8 @@ export function runSmartFabricOptimization(params: {
   if (unplacedPieces.length > 0) {
     technicalLimitations.push(
       isEn
-        ? `${unplacedPieces.length} of ${expandedPieces.length} pattern piece(s) could not fit inside existing panel bounds without additional piecing or extra fabric.`
-        : `${unplacedPieces.length} de ${expandedPieces.length} peça(s) de molde não cabem nos painéis atuais sem emendas adicionais ou tecido complementar.`,
+        ? `${unplacedPieces.length} of ${expandedPieces.length} pattern piece(s) could not fit inside intact usable panel subregions without additional piecing or extra fabric.`
+        : `${unplacedPieces.length} de ${expandedPieces.length} peça(s) de molde não cabem nas sub-regiões úteis intactas sem emendas adicionais ou tecido complementar.`,
     );
   }
 
@@ -531,20 +936,20 @@ export function runSmartFabricOptimization(params: {
   if (missingPatternDimensionWarnings.length > 0 || !allPanelsPhysicallyMeasured) {
     recommendedModifications.push(
       isEn
-        ? 'Measure the actual length and width of each usable panel after unpicking seams and update the panel table.'
-        : 'Meça o comprimento e a largura reais de cada painel útil após desmanchar as costuras e atualize a tabela de painéis.',
+        ? 'Measure the actual length and width of each usable panel after unpicking seams and mark any localized holes or stains.'
+        : 'Meça o comprimento e a largura reais de cada painel útil após desmanchar as costuras e assinale eventuais furos ou manchas localizadas.',
     );
   }
   if (unplacedPieces.length > 0) {
     recommendedModifications.push(
       isEn
-        ? 'Split wide skirt or bodice panels into vertical princess-seam sub-panels so they fit narrower trouser/jeans legs.'
-        : 'Divida painéis largos em recortes princesa verticais para encaixarem em painéis mais estreitos.',
+        ? 'Split wide skirt or bodice panels into vertical princess-seam sub-panels so they fit narrower recovered subregions.'
+        : 'Divida painéis largos em recortes princesa verticais para encaixarem nas sub-regiões recuperadas mais estreitas.',
     );
     recommendedModifications.push(
       isEn
-        ? 'Shorten garment hem by 8–12 cm or add a contrasting panel from an additional source piece.'
-        : 'Encurte a bainha em 8–12 cm ou introduza um painel contrastante de outra peça de origem.',
+        ? 'Shorten garment hem by 8–12 cm or add a contrasting structural panel from an additional source piece.'
+        : 'Encurte a bainha em 8–12 cm ou introduza um painel estrutural contrastante de outra peça de origem.',
     );
   } else {
     recommendedModifications.push(
@@ -559,22 +964,29 @@ export function runSmartFabricOptimization(params: {
       ? isEn
         ? [
             'Structured patchwork bodice paired with a paneled midi wrap skirt',
-            'Cropped tailored multi-texture jacket with contrasting trims',
-            'Two-piece sleeveless tailored top and paneled A-line skirt',
+            'Cropped tailored multi-texture top with contrasting detail trims',
+            'Paneled corset or cropped blouse using only intact structural subregions',
           ]
         : [
             'Corpete estruturado em recortes combinado com saia midi transpassada',
-            'Casaco curto multi-textura com acabamentos contrastantes',
-            'Conjunto de duas peças: top estruturado sem mangas e saia evasê em painéis',
+            'Top estruturado multi-textura utilizando painéis principais e detalhes contrastantes',
+            'Corset ou blusa curta em painéis aproveitando apenas as sub-regiões estruturais intactas',
           ]
       : [];
 
   const additionalMaterialsNeeded = [...(params.additionalMaterials ?? [])];
-  if (status === 'FEASIBLE_WITH_ADDITIONAL_MATERIALS' && unplacedPieces.length > 0) {
+  if (
+    (status === 'FEASIBLE_WITH_ADDITIONAL_MATERIALS' || status === 'NOT_FEASIBLE') &&
+    unplacedPieces.length > 0
+  ) {
+    const missingAreaCm2 = unplacedPieces.reduce(
+      (s, u) => s + Math.round(u.requiredWidthCm * u.requiredHeightCm),
+      0,
+    );
     additionalMaterialsNeeded.push(
       isEn
-        ? `Supplementary fabric (~${Math.max(0.4, Number(((totalRequiredAreaCm2 - totalAllocatedAreaCm2) / 10000).toFixed(2)))} m²) for unplaced panels`
-        : `Tecido complementar (~${Math.max(0.4, Number(((totalRequiredAreaCm2 - totalAllocatedAreaCm2) / 10000).toFixed(2)))} m²) para os painéis em falta`,
+        ? `Supplementary fabric (~${Math.max(0.35, Number((missingAreaCm2 / 10000).toFixed(2)))} m²) for ${unplacedPieces.length} unplaced pattern piece(s)`
+        : `Tecido complementar (~${Math.max(0.35, Number((missingAreaCm2 / 10000).toFixed(2)))} m²) para ${unplacedPieces.length} peça(s) de molde em falta`,
     );
   }
 
@@ -582,11 +994,11 @@ export function runSmartFabricOptimization(params: {
     status === 'FEASIBLE'
       ? atelierValidated
         ? isEn
-          ? `All ${expandedPieces.length} pattern pieces fit physically measured panels (${utilizationPercent}% efficiency) and have verified atelier approval.`
-          : `Todas as ${expandedPieces.length} peças do molde encaixam nos painéis medidos fisicamente (${utilizationPercent}% de aproveitamento) e possuem validação verificada de ateliê.`
+          ? `All ${expandedPieces.length} pattern pieces fit physically measured panel subregions (${utilizationPercent}% efficiency) and have verified atelier approval.`
+          : `Todas as ${expandedPieces.length} peças do molde encaixam nas sub-regiões dos painéis medidos fisicamente (${utilizationPercent}% de aproveitamento) e possuem validação verificada de ateliê.`
         : isEn
-          ? `Preliminary 2D check passed: all ${expandedPieces.length} pieces fit physically measured panels (${utilizationPercent}% efficiency). Awaiting verified partner atelier sign-off.`
-          : `Avaliação técnica 2D concluída: as ${expandedPieces.length} peças encaixam nos painéis medidos fisicamente (${utilizationPercent}% de aproveitamento). Aguarda validação verificada de ateliê parceiro.`
+          ? `2D panel-contour check passed: all ${expandedPieces.length} pieces fit physically measured subregions (${utilizationPercent}% efficiency). Awaiting verified partner atelier sign-off.`
+          : `Avaliação técnica 2D concluída: as ${expandedPieces.length} peças encaixam nas sub-regiões dos painéis medidos fisicamente (${utilizationPercent}% de aproveitamento). Aguarda validação verificada de ateliê parceiro.`
       : status === 'MEASUREMENTS_REQUIRED'
         ? missingPatternDimensionWarnings.length > 0
           ? isEn
@@ -604,13 +1016,16 @@ export function runSmartFabricOptimization(params: {
               ? 'Geometric fit succeeded, but material or elasticity compatibility issues require review by a tailor.'
               : 'O encaixe geométrico resultou, mas existem alertas de compatibilidade de tecido ou elasticidade que requerem validação de ateliê.'
             : isEn
-              ? `Current recovered panels cannot cover ${unplacedPieces.length} critical pattern pieces. Review modifications or alternative designs below.`
-              : `Os painéis recuperados atuais não cobrem ${unplacedPieces.length} peças críticas do molde. Consulte as modificações ou alternativas sugeridas.`;
+              ? `Current usable panel subregions cannot cover ${unplacedPieces.length} critical pattern piece(s). Review modifications or alternative designs below.`
+              : `As sub-regiões úteis atuais não cobrem ${unplacedPieces.length} peça(s) críticas do molde. Consulte as modificações ou alternativas sugeridas.`;
 
   return {
     status,
     validationStage,
     geometryApproximation: 'rectangular_preliminary',
+    geometryMode: allPanelsPhysicallyMeasured
+      ? 'polygon_subregions_measured'
+      : 'polygon_subregions_preliminary',
     allPanelsPhysicallyMeasured,
     geometryChecksPassed,
     atelierValidated,
@@ -618,8 +1033,16 @@ export function runSmartFabricOptimization(params: {
     missingMeasurements,
     totalRequiredAreaCm2,
     totalAvailableAreaCm2,
+    fullPanelAvailableAreaCm2,
+    detailsOnlyAvailableAreaCm2,
+    excludedDamageAreaCm2: recoverySummary.excludedDamageAreaCm2,
+    dismantlingLossAreaCm2: recoverySummary.dismantlingLossAreaCm2,
     totalAllocatedAreaCm2,
+    allocatedFullPanelAreaCm2,
+    allocatedDetailsAreaCm2,
     remainingUsableAreaCm2,
+    unallocatedFullPanelAreaCm2,
+    unallocatedDetailsAreaCm2,
     cuttingLossAreaCm2,
     utilizationPercent,
     materialCompatibilityIssues,

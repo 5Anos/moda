@@ -69,10 +69,10 @@ import {
   EMPTY_BODY_MEASUREMENTS,
 } from '../data/seedStudio';
 import {
-  calculatePanelUsableArea,
   isPanelMeasurementChanged,
   summarizeGarmentRecovery,
 } from '../engine/textileRecovery';
+import { recalculateRecoveredPanel } from '../engine/panelGeometry';
 import { runSmartFabricOptimization } from '../engine/fabricOptimizer';
 import {
   calculateGarmentCost,
@@ -538,32 +538,39 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (panel.id !== panelId) return panel;
             const lengthCm = updates.lengthCm ?? panel.lengthCm;
             const widthCm = updates.widthCm ?? panel.widthCm;
-            const shape = updates.shape ?? panel.shape;
             const damagePercent = updates.damagePercent ?? panel.damagePercent;
-            const { grossAreaCm2, usableAreaCm2 } = calculatePanelUsableArea(
+            const dimsChanged = isPanelMeasurementChanged(panel, {
               lengthCm,
               widthCm,
-              shape,
-              damagePercent,
-            );
-            const changed = isPanelMeasurementChanged(panel, {
-              lengthCm,
-              widthCm,
-              damagePercent,
+              damagePercent: panel.damagePercent, // only physical cm changes promote to physically_measured
             });
-            return {
-              ...panel,
-              ...updates,
-              lengthCm,
-              widthCm,
-              shape,
-              damagePercent,
-              grossAreaCm2,
-              usableAreaCm2,
-              // HONESTY RULE: Never promote unchanged prefilled estimates to physically_measured
-              provenance:
-                updates.provenance ?? (changed ? 'physically_measured' : panel.provenance),
-            };
+            // HONESTY RULE: Never promote unchanged prefilled estimates to physically_measured
+            const nextProvenance =
+              updates.provenance ?? (dimsChanged ? 'physically_measured' : panel.provenance);
+
+            return recalculateRecoveredPanel(
+              {
+                ...panel,
+                ...updates,
+                lengthCm,
+                widthCm,
+                damagePercent,
+              },
+              {
+                lengthCm,
+                widthCm,
+                damagePercent,
+                damageRegions: updates.damageRegions ?? panel.damageRegions,
+                usabilityClassification: updates.usabilityClassification,
+                userOverriddenUsability:
+                  updates.userOverriddenUsability ??
+                  (updates.usabilityClassification ? true : panel.userOverriddenUsability),
+                provenance: nextProvenance,
+                confirmedDisassembled:
+                  updates.confirmedDisassembled ?? (dimsChanged ? true : panel.confirmedDisassembled),
+                language,
+              },
+            );
           });
           const summary = summarizeGarmentRecovery(nextPanels);
           return { ...g, recoveredPanels: nextPanels, ...summary };
@@ -571,7 +578,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ...prev, sourceGarments: nextGarments, hasUnsavedChanges: true };
       });
     },
-    [],
+    [language],
   );
 
   const updateSessionBodyMeasurements = useCallback((measurements: BodyMeasurements) => {
@@ -747,7 +754,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         id: projectId,
         ownerId,
         title: (options.customTitle || chosen.name).trim(),
-        brief: { ...session.brief },
+        brief: { ...session.brief, targetCategory: chosen.targetCategory },
         sourceMaterials: sanitizedSources,
         concepts: session.proposals.map((p) => ({
           ...p,

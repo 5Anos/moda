@@ -12,14 +12,22 @@ import {
 import { useStudio } from '../../context/StudioContext';
 import { runSmartFabricOptimization } from '../../engine/fabricOptimizer';
 import {
-  calculatePanelUsableArea,
   cm2ToM2,
   isPanelMeasurementChanged,
   summarizeGarmentRecovery,
 } from '../../engine/textileRecovery';
+import {
+  normalizePanelUsability,
+  recalculateRecoveredPanel,
+} from '../../engine/panelGeometry';
 import { requestAtelierProjectApproval } from '../../lib/aiClient';
 import { TechnicalFlatIllustration } from '../GarmentIllustration';
-import type { AtelierApprovalRecord, BodyMeasurements, PanelCuttingLayout } from '../../types/studio';
+import type {
+  AtelierApprovalRecord,
+  BodyMeasurements,
+  PanelCuttingLayout,
+  PanelUsabilityClassification,
+} from '../../types/studio';
 import { EMPTY_BODY_MEASUREMENTS } from '../../data/seedStudio';
 
 function buildCuttingPlanSvg(projectTitle: string, layouts: PanelCuttingLayout[]): string {
@@ -57,11 +65,33 @@ function buildCuttingPlanSvg(projectTitle: string, layouts: PanelCuttingLayout[]
         })
         .join('\n');
 
+      const contourSvg =
+        layout.outerContour && layout.outerContour.length >= 3
+          ? `<polygon points="${layout.outerContour
+              .map((pt) => `${(ox + 20 + pt.x * scale).toFixed(1)},${(oy + 52 + pt.y * scale).toFixed(1)}`)
+              .join(' ')}" fill="${esc(layout.colorHex)}" fill-opacity="0.14" stroke="#141413" stroke-width="1.2" />`
+          : `<rect x="${ox + 20}" y="${oy + 52}" width="${rectW}" height="${rectH}" fill="${esc(layout.colorHex)}" fill-opacity="0.14" stroke="#141413" stroke-width="1.2" />`;
+      const usableContourSvg =
+        layout.usableContour && layout.usableContour.length >= 3
+          ? `<polygon points="${layout.usableContour
+              .map((pt) => `${(ox + 20 + pt.x * scale).toFixed(1)},${(oy + 52 + pt.y * scale).toFixed(1)}`)
+              .join(' ')}" fill="none" stroke="#8C7355" stroke-width="0.9" stroke-dasharray="3 2" />`
+          : '';
+      const damageSvg = (layout.damageExclusions ?? [])
+        .map((dmg) =>
+          dmg.shape === 'ellipse'
+            ? `<ellipse cx="${(ox + 20 + (dmg.xCm + dmg.widthCm / 2) * scale).toFixed(1)}" cy="${(oy + 52 + (dmg.yCm + dmg.heightCm / 2) * scale).toFixed(1)}" rx="${Math.max(2, (dmg.widthCm / 2) * scale).toFixed(1)}" ry="${Math.max(2, (dmg.heightCm / 2) * scale).toFixed(1)}" fill="#A82424" fill-opacity="0.45" stroke="#A82424" stroke-width="1" />`
+            : `<rect x="${(ox + 20 + dmg.xCm * scale).toFixed(1)}" y="${(oy + 52 + dmg.yCm * scale).toFixed(1)}" width="${Math.max(3, dmg.widthCm * scale).toFixed(1)}" height="${Math.max(3, dmg.heightCm * scale).toFixed(1)}" fill="#A82424" fill-opacity="0.4" stroke="#A82424" stroke-width="1" />`,
+        )
+        .join('\n');
+
       return `<g>
   <rect x="${ox}" y="${oy}" width="${cardW}" height="${cardH}" fill="#FFFFFF" stroke="#E5DFD5" stroke-width="1" />
   <text x="${ox + 16}" y="${oy + 22}" fill="#141413" font-size="11" font-family="sans-serif" font-weight="600">${esc(layout.panelName)} (${layout.panelWidthCm}x${layout.panelHeightCm} cm)</text>
   <text x="${ox + 16}" y="${oy + 38}" fill="#5C564F" font-size="9" font-family="monospace">${esc(layout.garmentName)} · ${layout.utilizationPercent}% · ${esc(layout.grainDirection)}</text>
-  <rect x="${ox + 20}" y="${oy + 52}" width="${rectW}" height="${rectH}" fill="${esc(layout.colorHex)}" fill-opacity="0.14" stroke="#141413" stroke-width="1.2" />
+  ${contourSvg}
+  ${usableContourSvg}
+  ${damageSvg}
   ${piecesSvg}
 </g>`;
     })
@@ -71,7 +101,7 @@ function buildCuttingPlanSvg(projectTitle: string, layouts: PanelCuttingLayout[]
 <svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}">
   <rect width="100%" height="100%" fill="#FAF8F5" />
   <text x="${pad}" y="32" fill="#141413" font-size="16" font-family="Georgia, serif">ATELIER REVERIE — ${esc(projectTitle)}</text>
-  <text x="${pad}" y="50" fill="#8C7355" font-size="10" font-family="monospace">PRELIMINARY 2D RECTANGULAR CUTTING LAYOUT — VALIDATE CURVED SEAMS PHYSICALLY BEFORE CUTTING</text>
+  <text x="${pad}" y="50" fill="#8C7355" font-size="10" font-family="monospace">PRELIMINARY 2D POLYGON-CONTOUR CUTTING LAYOUT — VALIDATE CURVED SEAMS PHYSICALLY BEFORE CUTTING</text>
   ${cards}
 </svg>`;
 }
@@ -225,23 +255,15 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
       if (m.id !== editingPanel.materialId) return m;
       const nextPanels = m.recoveredPanels.map((p) => {
         if (p.id !== editingPanel.panelId) return p;
-        const { grossAreaCm2, usableAreaCm2 } = calculatePanelUsableArea(
-          lengthCm,
-          widthCm,
-          p.shape,
-          p.damagePercent,
-        );
         // HONESTY RULE: Saving unchanged prefilled dimensions must NEVER falsely promote to physically_measured
         const changed = isPanelMeasurementChanged(p, { lengthCm, widthCm });
-        return {
-          ...p,
+        return recalculateRecoveredPanel(p, {
           lengthCm,
           widthCm,
-          grossAreaCm2,
-          usableAreaCm2,
-          provenance: changed ? ('physically_measured' as const) : p.provenance,
+          provenance: changed ? 'physically_measured' : p.provenance,
           confirmedDisassembled: changed ? true : p.confirmedDisassembled,
-        };
+          language,
+        });
       });
       const summary = summarizeGarmentRecovery(nextPanels);
       return { ...m, recoveredPanels: nextPanels, ...summary };
@@ -271,6 +293,52 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
       ),
     });
     setEditingPanel(null);
+  };
+
+  const handleUpdateProjectPanelTier = async (
+    materialId: string,
+    panelId: string,
+    tier: PanelUsabilityClassification,
+  ) => {
+    if (!activeProject || !selectedConcept) return;
+    const nextMaterials = activeProject.sourceMaterials.map((m) => {
+      if (m.id !== materialId) return m;
+      const nextPanels = m.recoveredPanels.map((p) =>
+        p.id === panelId
+          ? recalculateRecoveredPanel(p, {
+              usabilityClassification: tier,
+              userOverriddenUsability: true,
+              language,
+            })
+          : p,
+      );
+      const summary = summarizeGarmentRecovery(nextPanels);
+      return { ...m, recoveredPanels: nextPanels, ...summary };
+    });
+
+    const freshReport = runSmartFabricOptimization({
+      patternPieces: selectedConcept.patternPieces,
+      availablePanels: nextMaterials.flatMap((m) => m.recoveredPanels),
+      additionalMaterials: selectedConcept.additionalMaterials,
+      atelierApproval: activeProject.atelierApproval,
+      language,
+    });
+
+    await saveProject({
+      ...activeProject,
+      sourceMaterials: nextMaterials,
+      validationStage: freshReport.validationStage,
+      feasibilityReport: freshReport,
+      concepts: activeProject.concepts.map((c) =>
+        c.id === selectedConcept.id
+          ? {
+              ...c,
+              validationStage: freshReport.validationStage,
+              feasibilityReport: freshReport,
+            }
+          : c,
+      ),
+    });
   };
 
   const handleSaveBodyMeasurements = async (e: React.FormEvent) => {
@@ -461,7 +529,23 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
 
         <p className="text-sm text-[#141413] leading-relaxed">{report.summary}</p>
 
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 pt-4 border-t border-[#E5DFD5]">
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-4 pt-4 border-t border-[#E5DFD5]">
+          <div>
+            <span className="text-[11px] text-[#5C564F] block">
+              {isEn ? 'Structural Panels' : 'Painéis Principais'}
+            </span>
+            <span className="font-mono text-base tabular-nums text-[#141413]">
+              {cm2ToM2(report.fullPanelAvailableAreaCm2 ?? report.totalAvailableAreaCm2).toFixed(2)} m²
+            </span>
+          </div>
+          <div>
+            <span className="text-[11px] text-[#5C564F] block">
+              {isEn ? 'Details Pool' : 'Apenas Detalhes'}
+            </span>
+            <span className="font-mono text-base tabular-nums text-[#8C7355]">
+              {cm2ToM2(report.detailsOnlyAvailableAreaCm2 ?? 0).toFixed(2)} m²
+            </span>
+          </div>
           <div>
             <span className="text-[11px] text-[#5C564F] block">
               {isEn ? 'Required Area' : 'Área Necessária'}
@@ -480,18 +564,10 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
           </div>
           <div>
             <span className="text-[11px] text-[#5C564F] block">
-              {isEn ? 'Remaining Material' : 'Material Sobrante'}
-            </span>
-            <span className="font-mono text-base tabular-nums text-[#141413]">
-              {cm2ToM2(report.remainingUsableAreaCm2).toFixed(2)} m²
-            </span>
-          </div>
-          <div>
-            <span className="text-[11px] text-[#5C564F] block">
-              {isEn ? 'Cutting Loss' : 'Perda de Corte'}
+              {isEn ? 'Damage / Dismantling' : 'Dano / Desmanche'}
             </span>
             <span className="font-mono text-base tabular-nums text-[#5C564F]">
-              {cm2ToM2(report.cuttingLossAreaCm2).toFixed(2)} m²
+              {cm2ToM2((report.excludedDamageAreaCm2 ?? 0) + (report.dismantlingLossAreaCm2 ?? 0)).toFixed(2)} m²
             </span>
           </div>
           <div>
@@ -559,6 +635,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                 <tr className="border-b border-[#E5DFD5] text-[#5C564F]">
                   <th className="py-2 px-3 font-medium">{isEn ? 'Material' : 'Material'}</th>
                   <th className="py-2 px-3 font-medium">{isEn ? 'Panel' : 'Painel'}</th>
+                  <th className="py-2 px-3 font-medium">{isEn ? 'Usability' : 'Aproveitamento'}</th>
                   <th className="py-2 px-3 font-medium">{isEn ? 'Dimensions' : 'Dimensões'}</th>
                   <th className="py-2 px-3 font-medium">{isEn ? 'Provenance' : 'Origem'}</th>
                   <th className="py-2 px-3 text-right font-medium">{t.common.edit}</th>
@@ -569,10 +646,38 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                   m.recoveredPanels.map((p) => {
                     const isEdit =
                       editingPanel?.materialId === m.id && editingPanel?.panelId === p.id;
+                    const tier = normalizePanelUsability(p);
                     return (
-                      <tr key={p.id}>
+                      <tr key={p.id} className={tier === 'unusable' ? 'opacity-60 bg-[#FEF2F2]/40' : ''}>
                         <td className="py-2 px-3 text-[#5C564F]">{m.name}</td>
                         <td className="py-2 px-3 font-medium text-[#141413]">{p.name}</td>
+                        <td className="py-2 px-3">
+                          <select
+                            value={tier}
+                            onChange={(e) =>
+                              void handleUpdateProjectPanelTier(
+                                m.id,
+                                p.id,
+                                e.target.value as PanelUsabilityClassification,
+                              )
+                            }
+                            aria-label={`${p.name} usability`}
+                            className="bg-[#FAF8F5] border border-[#E5DFD5] px-2 py-1 text-[11px] text-[#141413]"
+                          >
+                            <option value="full_panel">
+                              {isEn ? 'Usable (full)' : 'Aproveitável'}
+                            </option>
+                            <option value="partial_use">
+                              {isEn ? 'Partially usable' : 'Parcialmente aproveitável'}
+                            </option>
+                            <option value="details_only">
+                              {isEn ? 'Details only' : 'Apenas para detalhes'}
+                            </option>
+                            <option value="unusable">
+                              {isEn ? 'Unusable (0 cm²)' : 'Inutilizável (0 cm²)'}
+                            </option>
+                          </select>
+                        </td>
                         <td className="py-2 px-3 font-mono tabular-nums">
                           {isEdit ? (
                             <div className="flex items-center gap-1">
@@ -694,16 +799,66 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                     role="img"
                     aria-label={`${layout.panelName} cutting layout`}
                   >
-                    <rect
-                      x="10"
-                      y="10"
-                      width={svgW}
-                      height={svgH}
-                      fill={layout.colorHex}
-                      fillOpacity="0.16"
-                      stroke="#141413"
-                      strokeWidth="1.2"
-                    />
+                    {layout.outerContour && layout.outerContour.length >= 3 ? (
+                      <polygon
+                        points={layout.outerContour
+                          .map((pt) => `${(10 + pt.x * scale).toFixed(1)},${(10 + pt.y * scale).toFixed(1)}`)
+                          .join(' ')}
+                        fill={layout.colorHex}
+                        fillOpacity="0.14"
+                        stroke="#141413"
+                        strokeWidth="1.2"
+                      />
+                    ) : (
+                      <rect
+                        x="10"
+                        y="10"
+                        width={svgW}
+                        height={svgH}
+                        fill={layout.colorHex}
+                        fillOpacity="0.16"
+                        stroke="#141413"
+                        strokeWidth="1.2"
+                      />
+                    )}
+                    {layout.usableContour && layout.usableContour.length >= 3 && (
+                      <polygon
+                        points={layout.usableContour
+                          .map((pt) => `${(10 + pt.x * scale).toFixed(1)},${(10 + pt.y * scale).toFixed(1)}`)
+                          .join(' ')}
+                        fill="none"
+                        stroke="#8C7355"
+                        strokeWidth="0.9"
+                        strokeDasharray="3 2"
+                      />
+                    )}
+                    {(layout.damageExclusions ?? []).map((dmg) =>
+                      dmg.shape === 'ellipse' ? (
+                        <ellipse
+                          key={dmg.id}
+                          cx={10 + (dmg.xCm + dmg.widthCm / 2) * scale}
+                          cy={10 + (dmg.yCm + dmg.heightCm / 2) * scale}
+                          rx={Math.max(2, (dmg.widthCm / 2) * scale)}
+                          ry={Math.max(2, (dmg.heightCm / 2) * scale)}
+                          fill="#A82424"
+                          fillOpacity="0.45"
+                          stroke="#A82424"
+                          strokeWidth="1"
+                        />
+                      ) : (
+                        <rect
+                          key={dmg.id}
+                          x={10 + dmg.xCm * scale}
+                          y={10 + dmg.yCm * scale}
+                          width={Math.max(3, dmg.widthCm * scale)}
+                          height={Math.max(3, dmg.heightCm * scale)}
+                          fill="#A82424"
+                          fillOpacity="0.4"
+                          stroke="#A82424"
+                          strokeWidth="1"
+                        />
+                      ),
+                    )}
                     <line
                       x1={svgW + 15}
                       y1="18"

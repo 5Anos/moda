@@ -1,10 +1,13 @@
 import type {
   CommercialSize,
+  DamageRegion,
   DataProvenance,
   FabricThickness,
   FabricType,
   GarmentCategory,
   GarmentCondition,
+  GarmentRecoverySummary,
+  PanelUsabilityClassification,
   RecoveredPanel,
   RecoveryRangeSummary,
   SessionSourceGarment,
@@ -13,14 +16,16 @@ import type {
   StretchLevel,
 } from '../types/studio';
 import { estimateSourceGarmentRecovery } from './garmentSizeEstimator';
+import { normalizePanelUsability } from './panelGeometry';
 
 /** Standard seam allowance & cutting margin deduction (conservative) */
 export const STANDARD_SEAM_ALLOWANCE_CM = 1.5;
 export const CUTTING_LOSS_RATIO = 0.14; // 14% conservative edge/irregularity allowance
 
 /**
- * Computes conservative usable cutting area for a single fabric panel,
- * deducting seam allowance on all 4 edges, irregular shape factor, damage %, and cutting loss.
+ * Legacy scalar helper retained for backwards compatibility with scalar unit checks.
+ * Real component recovery uses `buildPanelGeometry` and `recalculateRecoveredPanel`
+ * in `panelGeometry.ts` so dismantling margins and localized damage are never double-deducted.
  */
 export function calculatePanelUsableArea(
   lengthCm: number,
@@ -77,6 +82,10 @@ export function decomposeGarmentPanels(params: {
   mainColorHex: string;
   stretch: StretchLevel;
   condition: GarmentCondition;
+  visibleDamage?: string;
+  stains?: string;
+  panelDamageOverrides?: Record<string, DamageRegion[]>;
+  panelUsabilityOverrides?: Record<string, PanelUsabilityClassification>;
   lengthCm?: number;
   widthCm?: number;
   provenance?: DataProvenance;
@@ -95,6 +104,10 @@ export function decomposeGarmentPanels(params: {
     mainColorHex: params.mainColorHex,
     stretch: params.stretch,
     condition: params.condition,
+    visibleDamage: params.visibleDamage,
+    stains: params.stains,
+    panelDamageOverrides: params.panelDamageOverrides,
+    panelUsabilityOverrides: params.panelUsabilityOverrides,
     lengthCm: params.lengthCm,
     widthCm: params.widthCm,
     hasAiAnalysis: params.hasAiAnalysis || params.provenance === 'ai_estimated',
@@ -119,6 +132,10 @@ export function decomposeGarmentWithRange(params: {
   mainColorHex: string;
   stretch: StretchLevel;
   condition: GarmentCondition;
+  visibleDamage?: string;
+  stains?: string;
+  panelDamageOverrides?: Record<string, DamageRegion[]>;
+  panelUsabilityOverrides?: Record<string, PanelUsabilityClassification>;
   lengthCm?: number;
   widthCm?: number;
   hasAiAnalysis?: boolean;
@@ -149,42 +166,113 @@ export function isPanelMeasurementChanged(
 }
 
 /**
- * Computes the 4 separate textile recovery records:
- * 1. Original garment dimensions (gross area)
- * 2. Estimated recoverable fabric
- * 3. Confirmed recovered fabric (ONLY from individually physically measured panels)
- * 4. Usable cutting area
+ * Computes rigorous, non-double-counted, pool-separated textile recovery accounting:
+ * - Deduplicates panels by `panel.id` so a component is never counted twice.
+ * - `unusable` components contribute ZERO usable fabric (both pools = 0).
+ * - `details_only` components go ONLY into `detailsOnlyUsableAreaCm2` (never inflating `fullPanelUsableAreaCm2` / `usableCuttingAreaCm2`).
+ * - `full_panel` and valid remaining subregions of `partial_use` go into `fullPanelUsableAreaCm2`.
+ * - `confirmedRecoveredAreaCm2` ONLY counts non-unusable panels with `provenance === 'physically_measured'`
+ *   (`confirmedDisassembled` alone NEVER promotes an estimate to confirmed physical fabric).
  */
-export function summarizeGarmentRecovery(panels: RecoveredPanel[]): {
-  originalAreaCm2: number;
-  estimatedRecoverableAreaCm2: number;
-  confirmedRecoveredAreaCm2: number;
-  usableCuttingAreaCm2: number;
-} {
+export function summarizeGarmentRecovery(panels: RecoveredPanel[]): GarmentRecoverySummary {
+  const seenIds = new Set<string>();
   let originalAreaCm2 = 0;
-  let estimatedRecoverableAreaCm2 = 0;
+  let dismantlingLossAreaCm2 = 0;
+  let remainingAfterDismantlingAreaCm2 = 0;
+  let excludedDamageAreaCm2 = 0;
+  let unusableComponentAreaCm2 = 0;
+  let cuttingLossAreaCm2 = 0;
+  let fullPanelUsableAreaCm2 = 0;
+  let detailsOnlyUsableAreaCm2 = 0;
   let confirmedRecoveredAreaCm2 = 0;
-  let usableCuttingAreaCm2 = 0;
+
+  const componentCounts = {
+    fullPanel: 0,
+    partialUse: 0,
+    detailsOnly: 0,
+    unusable: 0,
+  };
 
   for (const panel of panels) {
-    originalAreaCm2 += panel.grossAreaCm2;
-    if (panel.usability !== 'unusable') {
-      const recovered = Math.round(panel.grossAreaCm2 * (1 - panel.damagePercent / 100));
-      estimatedRecoverableAreaCm2 += recovered;
-      // HONESTY RULE: Clicking "disassembled" alone without physical panel measurements
-      // must NOT inflate confirmed recovered area.
-      if (panel.provenance === 'physically_measured') {
-        confirmedRecoveredAreaCm2 += recovered;
-      }
-      usableCuttingAreaCm2 += panel.usableAreaCm2;
+    if (seenIds.has(panel.id)) continue;
+    seenIds.add(panel.id);
+
+    const gross = Math.max(0, Math.round(panel.grossAreaCm2));
+    const tier = normalizePanelUsability(panel);
+    const dismantlingLoss = Math.max(
+      0,
+      Math.round(
+        panel.dismantlingLossCm2 ??
+          panel.geometry?.dismantlingLossAreaCm2 ??
+          Math.max(0, gross - Math.round(gross * 0.88)),
+      ),
+    );
+    const afterDismantling = Math.max(
+      0,
+      Math.round(
+        panel.remainingAfterDismantlingCm2 ??
+          panel.geometry?.netContourAreaCm2 ??
+          Math.max(0, gross - dismantlingLoss),
+      ),
+    );
+    const excludedDmg = Math.max(
+      0,
+      Math.round(
+        panel.excludedDamageAreaCm2 ??
+          panel.geometry?.excludedDamageAreaCm2 ??
+          Math.round(afterDismantling * (Math.min(100, Math.max(0, panel.damagePercent)) / 100)),
+      ),
+    );
+
+    originalAreaCm2 += gross;
+    dismantlingLossAreaCm2 += dismantlingLoss;
+    remainingAfterDismantlingAreaCm2 += afterDismantling;
+    excludedDamageAreaCm2 += excludedDmg;
+
+    if (tier === 'unusable') {
+      componentCounts.unusable += 1;
+      unusableComponentAreaCm2 += gross;
+      continue;
+    }
+
+    const usable = Math.max(0, Math.round(panel.usableAreaCm2));
+    const cutLoss = Math.max(0, Math.round(panel.cuttingLossCm2 ?? 0));
+    cuttingLossAreaCm2 += cutLoss;
+
+    if (tier === 'details_only') {
+      componentCounts.detailsOnly += 1;
+      detailsOnlyUsableAreaCm2 += usable;
+    } else if (tier === 'partial_use') {
+      componentCounts.partialUse += 1;
+      fullPanelUsableAreaCm2 += usable;
+    } else {
+      componentCounts.fullPanel += 1;
+      fullPanelUsableAreaCm2 += usable;
+    }
+
+    // HONESTY RULE: Clicking "disassembled" alone without physical panel measurements
+    // must NOT inflate confirmed recovered area.
+    if (panel.provenance === 'physically_measured') {
+      confirmedRecoveredAreaCm2 += usable;
     }
   }
 
+  const estimatedRecoverableAreaCm2 = fullPanelUsableAreaCm2 + detailsOnlyUsableAreaCm2;
+  const usableCuttingAreaCm2 = fullPanelUsableAreaCm2;
+
   return {
     originalAreaCm2,
+    dismantlingLossAreaCm2,
+    remainingAfterDismantlingAreaCm2,
+    excludedDamageAreaCm2,
+    unusableComponentAreaCm2,
+    cuttingLossAreaCm2,
+    fullPanelUsableAreaCm2,
+    detailsOnlyUsableAreaCm2,
     estimatedRecoverableAreaCm2,
     confirmedRecoveredAreaCm2,
     usableCuttingAreaCm2,
+    componentCounts,
   };
 }
 
@@ -224,7 +312,9 @@ export function detectMissingMeasurements(
  * Verifies whether all usable panels across a set of garments have physically measured dimensions.
  */
 export function areAllPanelsPhysicallyMeasured(panels: RecoveredPanel[]): boolean {
-  const usable = panels.filter((p) => p.usability !== 'unusable' && p.usableAreaCm2 > 0);
+  const usable = panels.filter(
+    (p) => normalizePanelUsability(p) !== 'unusable' && p.usableAreaCm2 > 0,
+  );
   if (usable.length === 0) return false;
   return usable.every((p) => p.provenance === 'physically_measured');
 }
