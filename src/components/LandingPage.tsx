@@ -1,11 +1,20 @@
 import React from 'react';
-import { ArrowRight, CheckCircle2, Cpu, Leaf, Lock, Scissors, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  Layers,
+  Lock,
+  Scissors,
+  Shirt,
+  Sparkles,
+} from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { STUDIO_ASSETS } from '../data/seedStudio';
+import { OliveSprigMark } from './BrandMark';
 import { StudioImage } from './GarmentIllustration';
+import type { AuthViewMode } from './AuthPage';
 
 interface LandingPageProps {
-  onOpenAuth: () => void;
+  onOpenAuth: (mode?: AuthViewMode) => void;
   onOpenPrivacy: () => void;
 }
 
@@ -13,144 +22,117 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onOpenPriv
   const { t, language, setLanguage, enterDemoMode } = useStudio();
   const isEn = language === 'en';
 
-  const sourceShowcase = [
-    {
-      img: STUDIO_ASSETS.denimJeans,
-      title: isEn ? 'Indigo Raw Denim Jeans' : 'Calças de Ganga Índigo',
-      meta: isEn ? '7 panels · ~0.78 m² usable' : '7 painéis · ~0,78 m² útil',
-    },
-    {
-      img: STUDIO_ASSETS.blackSkirt,
-      title: isEn ? 'Pleated Black Wool Skirt' : 'Saia Midi Plissada Preta',
-      meta: isEn ? '3 panels · ~0.69 m² usable' : '3 painéis · ~0,69 m² útil',
-    },
-    {
-      img: STUDIO_ASSETS.whiteShirt,
-      title: isEn ? 'White Cotton Poplin Shirt' : 'Camisa Branca de Algodão',
-      meta: isEn ? '7 panels · ~0.72 m² usable' : '7 painéis · ~0,72 m² útil',
-    },
-    {
-      img: STUDIO_ASSETS.redSweater,
-      title: isEn ? 'Crimson Merino Knit Sweater' : 'Camisola Vermelha Merino',
-      meta: isEn ? '5 panels · Ribbed trims' : '5 painéis · Acabamentos',
-    },
-  ];
-
-  const proprietaryCapabilities = isEn
+  const threeSteps = isEn
     ? [
         {
-          code: '01',
-          title: 'Visual & Textile Analysis',
-          desc: 'Samples dominant color tones and surface contrast directly in your browser without inventing fiber percentages, GSM, or unmeasured centimeters.',
+          num: '1.',
+          title: 'Upload your garments',
+          desc: 'Add temporary photos of clothes you want to reuse and review each recoverable fabric panel.',
+          icon: Shirt,
         },
         {
-          code: '02',
-          title: 'EU Sizing & Panel Recovery',
-          desc: 'Separates source commercial sizes from target garment sizing, computing honest usable fabric ranges and category-specific panel geometry.',
+          num: '2.',
+          title: 'Define your idea',
+          desc: 'Choose the new garment type, EU size, silhouette, and aesthetic — or let the atelier guide you.',
+          icon: Scissors,
         },
         {
-          code: '03',
-          title: 'Feasibility-Controlled Fashion Design',
-          desc: 'Material feasibility governs proposals before styling: if two T-shirts cannot form a full dress, the engine adapts silhouettes or specifies extra fabric transparently.',
-        },
-        {
-          code: '04',
-          title: '2D Pattern Layout & Honest Visuals',
-          desc: 'Runs rectangular preliminary 2D nesting with curved-edge allowances and renders procedural studio previews with zero external AI dependencies.',
+          num: '3.',
+          title: 'Receive 3 proposals',
+          desc: 'Explore three original designs checked against your real recovered fabric panels before cutting.',
+          icon: Layers,
         },
       ]
     : [
         {
-          code: '01',
-          title: 'Análise Visual e Têxtil Interna',
-          desc: 'Extrai tonalidades dominantes e contraste visual localmente no navegador sem fabricar percentagens de fibra, gramagem (GSM) ou centímetros não medidos.',
+          num: '1.',
+          title: 'Envie as suas peças',
+          desc: 'Carregue fotografias temporárias das roupas que quer reutilizar e avalie cada painel de tecido.',
+          icon: Shirt,
         },
         {
-          code: '02',
-          title: 'Tamanhos EU e Recuperação por Painéis',
-          desc: 'Separa totalmente os tamanhos das peças de origem do tamanho da nova peça alvo, calculando intervalos realistas de tecido útil por categoria.',
+          num: '2.',
+          title: 'Defina a sua ideia',
+          desc: 'Escolha o tipo de peça, o tamanho EU, o corte e o estilo ou peça sugestões ao nosso motor.',
+          icon: Scissors,
         },
         {
-          code: '03',
-          title: 'Design Controlado pela Viabilidade Têxtil',
-          desc: 'A viabilidade comanda o design: se duas T-shirts não chegarem para um vestido comprido, o motor adapta a silhueta ou indica o tecido adicional exato.',
-        },
-        {
-          code: '04',
-          title: 'Plano de Corte 2D e Transparência Visual',
-          desc: 'Executa encaixe 2D preliminar com margens para curvas e apresenta pré-visualizações procedimentais honestas, sem dependência de IA externa.',
+          num: '3.',
+          title: 'Receba 3 propostas',
+          desc: 'Descubra três designs únicos, viáveis e pensados para o material real que tem disponível.',
+          icon: Layers,
         },
       ];
 
-  const circularBenefits = isEn
+  const editorialHighlights = isEn
     ? [
         {
-          title: 'Extend Garment Lifecycles',
-          desc: 'Recover structured denim legs, shirt yokes, and wool panels that still hold years of wear even when the original silhouette is outgrown or damaged.',
+          num: '01.',
+          title: 'Panel-by-panel fabric recovery',
+          desc: 'Every garment is evaluated component by component — separating usable structural panels, partial areas around localized wear, detail trims, and unusable zones.',
         },
         {
-          title: 'Zero Material Illusion',
-          desc: 'Avoid wasted cutting hours by verifying panel geometry, grain direction, and supplementary fabric requirements before touching scissors.',
+          num: '02.',
+          title: 'Feasibility leads the design',
+          desc: 'Instead of unbuildable fantasy renders, our internal fashion-engineering engine verifies 2D panel geometry and grain lines before recommending a silhouette.',
         },
         {
-          title: 'DIY or Local Atelier Ready',
-          desc: 'Compare transparent DIY estimates with indicative tailoring costs and export structured technical dossiers for local dressmakers.',
+          num: '03.',
+          title: 'From studio to DIY or local atelier',
+          desc: 'Open any saved project to access 2D cutting layouts, material breakdowns, transparent DIY vs. tailoring estimates, and exportable technical dossiers.',
         },
       ]
     : [
         {
-          title: 'Prolongar a Vida Útil das Fibras',
-          desc: 'Recupere pernas de ganga, costas de camisas e painéis de lã em bom estado mesmo quando a peça original já não serve ou tem desgaste localizado.',
+          num: '01.',
+          title: 'Recuperação real painel a painel',
+          desc: 'Cada peça é avaliada componente a componente — distinguindo painéis estruturais aproveitáveis, zonas parciais com dano localizado, detalhes e partes inutilizáveis.',
         },
         {
-          title: 'Zero Ilusão de Material',
-          desc: 'Evite cortes inviáveis verificando previamente painéis úteis, direção do fio e necessidade real de tecido complementar antes de cortar.',
+          num: '02.',
+          title: 'A viabilidade orienta o design',
+          desc: 'Em vez de propostas irrealistas, o nosso motor interno de design verifica a geometria 2D e o sentido do fio antes de propor ou adaptar a silhueta.',
         },
         {
-          title: 'Pronto para DIY ou Ateliê Local',
-          desc: 'Compare estimativas transparentes entre confeção própria e ateliê profissional e exporte dossiers técnicos estruturados para costureiras locais.',
+          num: '03.',
+          title: 'Pronto para confeção própria ou ateliê',
+          desc: 'Cada projeto guardado reúne plano de corte 2D, lista de materiais, estimativa transparente DIY ou ateliê e dossier técnico exportável.',
         },
       ];
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#141413]">
-      {/* Strict 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 bg-[#FAF8F5]/95 backdrop-blur-sm border-b border-[#E5DFD5]">
-        <div className="max-w-7xl mx-auto px-6 lg:px-10 h-16 flex items-center justify-between gap-6">
+    <div className="min-h-screen bg-[#F7F3EC] text-[#1D1C19]">
+      {/* Strict 3-Zone Editorial Top Bar */}
+      <header className="sticky top-0 z-30 bg-[#F7F3EC]/92 backdrop-blur-md border-b border-[#E3DBD0]/80">
+        <div className="max-w-7xl mx-auto px-6 lg:px-10 h-18 flex items-center justify-between gap-8">
           <a
             href="#top"
-            className="font-editorial text-xl tracking-[0.16em] text-[#141413] whitespace-nowrap shrink-0"
+            className="font-editorial text-xl tracking-[0.2em] text-[#1D1C19] whitespace-nowrap shrink-0"
           >
             {t.brand}
           </a>
 
           <nav
-            aria-label="Primary"
-            className="hidden md:flex items-center gap-7 text-sm text-[#5C564F]"
+            aria-label={isEn ? 'Primary navigation' : 'Navegação principal'}
+            className="hidden md:flex items-center gap-8 text-sm text-[#5F5950]"
           >
             <a
-              href="#waste"
-              className="hover:text-[#141413] transition-colors whitespace-nowrap shrink-0"
+              href="#atelier"
+              className="hover:text-[#1D1C19] underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0"
             >
-              {isEn ? 'Textile Waste' : 'Desperdício Têxtil'}
+              {isEn ? 'The Atelier' : 'O Atelier'}
             </a>
             <a
-              href="#intelligence"
-              className="hover:text-[#141413] transition-colors whitespace-nowrap shrink-0"
+              href="#como-funciona"
+              className="hover:text-[#1D1C19] underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0"
             >
-              {isEn ? 'Proprietary AI' : 'Inteligência Própria'}
+              {isEn ? 'How it works' : 'Como funciona'}
             </a>
             <a
-              href="#process"
-              className="hover:text-[#141413] transition-colors whitespace-nowrap shrink-0"
+              href="#exemplo"
+              className="hover:text-[#1D1C19] underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0"
             >
-              {t.landing.navProcess}
-            </a>
-            <a
-              href="#transformation"
-              className="hover:text-[#141413] transition-colors whitespace-nowrap shrink-0"
-            >
-              {t.landing.navAtelier}
+              {isEn ? 'Craft & Example' : 'Transformação'}
             </a>
           </nav>
 
@@ -158,15 +140,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onOpenPriv
             <div
               role="group"
               aria-label={isEn ? 'Language selector' : 'Seletor de idioma'}
-              className="flex items-center border border-[#E5DFD5] bg-white p-0.5 text-xs"
+              className="hidden sm:inline-flex items-center rounded-md border border-[#E3DBD0] bg-[#FDFBF7] p-0.5 text-xs"
             >
               <button
                 type="button"
                 onClick={() => setLanguage('pt-PT')}
-                className={`px-2 py-1 transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
                   language === 'pt-PT'
-                    ? 'bg-[#141413] text-[#FAF8F5] font-medium'
-                    : 'text-[#5C564F] hover:text-[#141413]'
+                    ? 'bg-[#3A4222] text-[#FAF7F2] font-medium'
+                    : 'text-[#5F5950] hover:text-[#1D1C19]'
                 }`}
               >
                 PT
@@ -174,10 +156,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onOpenPriv
               <button
                 type="button"
                 onClick={() => setLanguage('en')}
-                className={`px-2 py-1 transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
                   language === 'en'
-                    ? 'bg-[#141413] text-[#FAF8F5] font-medium'
-                    : 'text-[#5C564F] hover:text-[#141413]'
+                    ? 'bg-[#3A4222] text-[#FAF7F2] font-medium'
+                    : 'text-[#5F5950] hover:text-[#1D1C19]'
                 }`}
               >
                 EN
@@ -185,396 +167,352 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onOpenPriv
             </div>
             <button
               type="button"
-              onClick={onOpenAuth}
-              className="px-4 py-2 bg-[#141413] text-[#FAF8F5] text-xs font-medium tracking-wide hover:bg-[#2B2A27] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => onOpenAuth('signin')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#2E351A]/35 bg-[#FDFBF7] hover:bg-[#EFE9DE] text-[#1D1C19] text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {isEn ? 'Sign In / Register' : 'Entrar / Registar'}
+              <span>{isEn ? 'Sign in' : 'Iniciar sessão'}</span>
             </button>
           </div>
         </div>
       </header>
 
       <main id="top">
-        {/* Editorial Split Hero */}
-        <section className="max-w-7xl mx-auto px-6 lg:px-10 pt-12 pb-20 lg:pt-16 lg:pb-24">
-          <div className="grid lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
-            <div className="lg:col-span-6 flex flex-col justify-between py-2">
-              <div className="space-y-6">
-                <p className="text-xs tracking-wide text-[#8C7355]">{t.landing.heroKicker}</p>
-                <h1 className="font-editorial text-4xl sm:text-5xl lg:text-[3.5rem] leading-[1.06] text-[#141413] font-normal">
-                  {t.landing.heroTitle}
-                </h1>
-                <p className="text-base text-[#5C564F] leading-relaxed max-w-xl">
-                  {isEn
-                    ? 'Atelier Reverie is a self-contained circular fashion platform. Upload temporary photos of unworn garments, estimate recoverable textile panels, and receive 3 distinct, feasibility-checked design proposals created by Atelier Reverie’s own internal intelligence — with zero external AI dependencies and zero permanent photo storage.'
-                    : 'O Atelier Reverie é uma plataforma autónoma de moda circular. Carregue fotografias temporárias de peças que já não usa, estime os painéis de tecido recuperáveis e receba 3 propostas de design distintas e validadas pela inteligência própria do Atelier Reverie — sem depender de IA externa e sem guardar as fotografias originais.'}
-                </p>
-              </div>
+        {/* Editorial Hero Band (Reference 1) */}
+        <section className="relative overflow-hidden border-b border-[#E3DBD0]/80">
+          <div className="max-w-7xl mx-auto px-6 lg:px-10 py-12 lg:py-20">
+            <div className="grid lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+              {/* Left Editorial Copy */}
+              <div className="lg:col-span-6 space-y-6 relative z-10">
+                <div className="space-y-3">
+                  <p className="text-[11px] tracking-[0.2em] uppercase text-[#6B7349]">
+                    {isEn
+                      ? 'Circular fashion · Recreation · One-of-a-kind pieces'
+                      : 'Moda circular · Recriação · Peças únicas'}
+                  </p>
+                  <div className="w-10 h-px bg-[#7F6B4E]/50" />
+                </div>
 
-              <div className="pt-8 space-y-6">
-                <div className="flex flex-wrap items-center gap-4">
+                <h1 className="font-editorial text-5xl sm:text-6xl lg:text-[4.25rem] leading-[1.03] font-normal text-[#1D1C19]">
+                  Atelier Reverie
+                  <span className="block italic text-[#3A4222] mt-1">
+                    {isEn ? 'Give new life to your clothes' : 'Dê uma nova vida às suas roupas'}
+                  </span>
+                </h1>
+
+                <p className="text-base text-[#524D45] leading-relaxed max-w-lg">
+                  {isEn
+                    ? 'Transform garments you already own into personalized new creations, supported by an intelligent system for fashion design, pattern-making, and honest textile recovery.'
+                    : 'Transforme peças que já tem em novas criações personalizadas, com o apoio de um sistema inteligente de design, modelagem e aproveitamento real de materiais.'}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-4 pt-2">
                   <button
                     type="button"
-                    onClick={onOpenAuth}
-                    className="inline-flex items-center gap-2.5 px-6 py-3.5 bg-[#141413] text-[#FAF8F5] text-sm font-medium hover:bg-[#2B2A27] transition-colors whitespace-nowrap cursor-pointer"
+                    onClick={() => onOpenAuth('signup')}
+                    className="inline-flex items-center gap-3 px-7 py-3.5 rounded-lg bg-[#3A4222] hover:bg-[#2E351A] text-[#FAF7F2] text-sm font-medium transition-colors whitespace-nowrap cursor-pointer"
                   >
-                    <span>{isEn ? 'Create Account / Sign In' : 'Criar Conta / Entrar'}</span>
+                    <span>{isEn ? 'Start creating' : 'Começar'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={enterDemoMode}
-                    className="inline-flex items-center gap-2 px-6 py-3.5 border border-[#141413] text-[#141413] text-sm font-medium hover:bg-[#F2EDE6] transition-colors whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center gap-2 px-6 py-3.5 rounded-lg border border-[#C9BFAF] bg-[#FDFBF7] hover:bg-[#EFE9DE] text-[#1D1C19] text-sm font-medium transition-colors whitespace-nowrap cursor-pointer"
                   >
-                    {t.landing.ctaExploreDemo}
+                    <span>{isEn ? 'Explore demo' : 'Explorar demonstração'}</span>
                   </button>
                 </div>
 
-                <div className="pt-6 border-t border-[#E5DFD5] flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-[#5C564F]">
-                  <span>
-                    {isEn
-                      ? 'Proprietary 12-Module Atelier Intelligence'
-                      : 'Inteligência Proprietária Atelier (12 Módulos)'}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {isEn ? 'Zero External AI APIs' : 'Sem IA Externa de Terceiros'}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {isEn
-                      ? 'Zero Source Photo Retention (EU GDPR)'
-                      : 'Zero Retenção de Fotos (RGPD UE)'}
-                  </span>
+                <p className="text-xs text-[#6F685D] pt-2">
+                  {isEn
+                    ? 'Already have an account? '
+                    : 'Já tem conta? '}
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuth('signin')}
+                    className="text-[#3A4222] font-medium underline underline-offset-4 hover:text-[#1D1C19] cursor-pointer"
+                  >
+                    {isEn ? 'Sign in here' : 'Entrar no Atelier'}
+                  </button>
+                </p>
+              </div>
+
+              {/* Right Editorial Fashion & Atelier Portrait */}
+              <div className="lg:col-span-6">
+                <div className="relative rounded-2xl overflow-hidden border border-[#E3DBD0] bg-[#EFE9DE] aspect-[16/11] lg:aspect-[4/3]">
+                  <StudioImage
+                    src={STUDIO_ASSETS.editorialHeroCircular}
+                    alt={
+                      isEn
+                        ? 'Woman wearing a reconstructed patchwork denim and linen jacket in the Atelier Reverie studio'
+                        : 'Mulher com casaco reconstruído de ganga e linho no atelier Atelier Reverie'
+                    }
+                    className="w-full h-full object-cover object-right"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-[#F7F3EC]/70 to-transparent hidden lg:block"
+                  />
                 </div>
               </div>
             </div>
+          </div>
+        </section>
 
-            <div className="lg:col-span-6">
-              <div className="w-full h-full min-h-[340px] lg:min-h-[480px] overflow-hidden border border-[#E5DFD5] bg-[#F2EDE6]">
+        {/* How It Works — Clean 3-Step Visual Band (Reference 1 Bottom) */}
+        <section id="como-funciona" className="bg-[#FDFBF7] border-b border-[#E3DBD0]/80 py-18 lg:py-22">
+          <div className="max-w-6xl mx-auto px-6 lg:px-10 space-y-14">
+            <div className="text-center space-y-2.5 max-w-2xl mx-auto">
+              <h2 className="font-editorial text-4xl sm:text-5xl text-[#1D1C19] font-normal">
+                {isEn ? 'How does it work?' : 'Como funciona?'}
+              </h2>
+              <p className="text-sm sm:text-base text-[#5F5950]">
+                {isEn
+                  ? 'In three simple steps, create a new garment from the clothes you already own.'
+                  : 'Em três passos simples, cria uma nova peça a partir da roupa que já tem.'}
+              </p>
+            </div>
+
+            <div className="grid md:grid-cols-3 gap-8 lg:gap-10 items-start relative">
+              {threeSteps.map((step, idx) => {
+                const Icon = step.icon;
+                return (
+                  <div key={step.num} className="relative text-center px-2 space-y-4">
+                    <div className="w-16 h-16 rounded-full bg-[#ECEFE3] border border-[#DCE2CE] mx-auto flex items-center justify-center text-[#3A4222]">
+                      <Icon className="w-6 h-6 stroke-[1.5]" />
+                    </div>
+                    <div className="space-y-2">
+                      <h3 className="font-editorial text-2xl sm:text-[1.65rem] text-[#1D1C19] font-normal">
+                        {step.num} {step.title}
+                      </h3>
+                      <p className="text-sm text-[#5F5950] leading-relaxed max-w-xs mx-auto">
+                        {step.desc}
+                      </p>
+                    </div>
+                    {idx < threeSteps.length - 1 && (
+                      <ArrowRight
+                        aria-hidden="true"
+                        className="hidden md:block w-5 h-5 text-[#A79E90] absolute -right-5 top-6"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* The Atelier — Philosophy, Material Integrity & Privacy */}
+        <section id="atelier" className="py-18 lg:py-24 bg-[#F7F3EC] border-b border-[#E3DBD0]/80">
+          <div className="max-w-7xl mx-auto px-6 lg:px-10 grid lg:grid-cols-12 gap-12 items-center">
+            <div className="lg:col-span-5">
+              <div className="rounded-2xl overflow-hidden border border-[#E3DBD0] bg-[#EFE9DE] aspect-[4/3]">
                 <StudioImage
-                  src={STUDIO_ASSETS.heroAtelier}
-                  alt={t.landing.heroTitle}
+                  src={STUDIO_ASSETS.editorialProcessFabric}
+                  alt={
+                    isEn
+                      ? 'Natural linen, indigo denim, and olive wool textile swatches with tailor chalk'
+                      : 'Amostras de linho natural, ganga índigo e lã verde-azeitona com giz de alfaiate'
+                  }
                   className="w-full h-full object-cover"
                 />
               </div>
             </div>
+
+            <div className="lg:col-span-7 space-y-8">
+              <div className="space-y-3">
+                <OliveSprigMark className="w-10 h-6 text-[#6B7349]" />
+                <h2 className="font-editorial text-3xl sm:text-4xl lg:text-[2.65rem] leading-tight text-[#1D1C19] font-normal">
+                  {isEn
+                    ? 'Designed with the calm discipline of an independent atelier.'
+                    : 'Pensado com o rigor sereno de um atelier independente.'}
+                </h2>
+                <p className="text-sm sm:text-base text-[#5F5950] leading-relaxed max-w-2xl">
+                  {isEn
+                    ? 'Most unworn garments still hold generous, structurally sound fabric. Atelier Reverie bridges creativity and real pattern geometry without outsourcing your photos or inventing impossible cuts.'
+                    : 'Grande parte da roupa esquecida ainda guarda tecidos íntegros e nobres. O Atelier Reverie une criatividade e geometria real de moldes sem guardar as suas fotografias originais nem prometer cortes impossíveis.'}
+                </p>
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-6 pt-2">
+                {editorialHighlights.map((item) => (
+                  <div key={item.num} className="border-t border-[#D8CFC2] pt-4 space-y-2">
+                    <span className="font-mono text-xs text-[#6B7349]">{item.num}</span>
+                    <h3 className="font-editorial text-xl text-[#1D1C19] leading-snug">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs text-[#5F5950] leading-relaxed">{item.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* Dedicated Section: The Textile Waste Problem */}
-        <section id="waste" className="border-t border-[#E5DFD5] bg-[#F2EDE6]/60 py-20">
-          <div className="max-w-7xl mx-auto px-6 lg:px-10 grid lg:grid-cols-12 gap-10 items-start">
-            <div className="lg:col-span-5 space-y-4">
-              <p className="inline-flex items-center gap-2 text-xs text-[#8C7355]">
-                <Leaf className="w-3.5 h-3.5" />
-                <span>{isEn ? 'WHY CIRCULAR RECONSTRUCTION MATTERS' : 'O PROBLEMA DO DESPERDÍCIO TÊXTIL'}</span>
-              </p>
-              <h2 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal leading-tight">
-                {isEn
-                  ? 'Most discarded clothing still holds structurally sound fabric.'
-                  : 'A maioria da roupa descartada ainda guarda tecido estruturalmente íntegro.'}
-              </h2>
-            </div>
-            <div className="lg:col-span-7 space-y-4 text-sm text-[#5C564F] leading-relaxed">
-              <p>
-                {isEn
-                  ? 'Every season, millions of garments are abandoned due to minor fit changes, localized wear, or shifting trends — even when large fabric panels across legs, backs, skirts, and bodices remain intact. Turning those existing materials into a new garment is rarely blocked by lack of cloth alone; it is blocked by the technical gap between imagination and real pattern geometry.'
-                  : 'Todos os anos, milhões de peças de vestuário são abandonadas por pequenas alterações de tamanho, desgaste localizado ou mudança de estilo — mesmo quando grandes painéis de tecido em pernas, costas, saias e corpos permanecem em excelente estado. Transformar essa roupa numa peça nova raramente falha por falta de intenção; falha pela distância técnica entre a ideia e a geometria real dos moldes.'}
-              </p>
-              <p>
-                {isEn
-                  ? 'Atelier Reverie bridges that gap honestly: instead of generating unrealistic fantasy images that ignore how much fabric a pair of jeans or two T-shirts actually provide, every proposal starts from real recovered panel areas, seam losses, and construction compatibility.'
-                  : 'O Atelier Reverie fecha essa lacuna com rigor técnico: em vez de gerar imagens de fantasia que ignoram quanto tecido existe realmente numas calças de ganga ou em duas T-shirts, cada proposta nasce da área real de painéis recuperáveis, perdas de costura e compatibilidade de confeção.'}
-              </p>
-            </div>
-          </div>
-        </section>
+        {/* Illustrative Transformation & Privacy Promise */}
+        <section id="exemplo" className="bg-[#FDFBF7] py-18 lg:py-22 border-b border-[#E3DBD0]/80">
+          <div className="max-w-7xl mx-auto px-6 lg:px-10 grid lg:grid-cols-12 gap-10 items-center">
+            <div className="lg:col-span-7 space-y-6">
+              <div className="space-y-2.5">
+                <p className="text-xs text-[#6B7349]">
+                  {isEn
+                    ? 'Illustrative atelier study · Material recovery to new garment'
+                    : 'Estudo ilustrativo de atelier · Da roupa original à nova criação'}
+                </p>
+                <h2 className="font-editorial text-3xl sm:text-4xl text-[#1D1C19] font-normal">
+                  {isEn
+                    ? 'Four forgotten garments, one sculpted evening silhouette.'
+                    : 'Quatro peças esquecidas, uma nova silhueta de atelier.'}
+                </h2>
+                <p className="text-sm text-[#5F5950] leading-relaxed max-w-xl">
+                  {isEn
+                    ? 'Indigo denim legs, a pleated wool skirt, cotton poplin panels, and ribbed knit trims are mapped component by component so you see usable areas, cutting plans, and indicative costs before touching scissors.'
+                    : 'Pernas de ganga índigo, painéis de lã plissada, popelina de algodão e acabamentos de malha são mapeados componente a componente para ver áreas úteis, plano de corte e custos indicativos antes de cortar.'}
+                </p>
+              </div>
 
-        {/* Dedicated Section: Proprietary Atelier Reverie Fashion-Design Intelligence */}
-        <section id="intelligence" className="border-t border-[#E5DFD5] bg-white py-20">
-          <div className="max-w-7xl mx-auto px-6 lg:px-10 space-y-12">
-            <div className="grid lg:grid-cols-12 gap-8 items-end">
-              <div className="lg:col-span-7 space-y-3">
-                <p className="inline-flex items-center gap-2 text-xs text-[#8C7355]">
-                  <Cpu className="w-3.5 h-3.5" />
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                {[
+                  {
+                    img: STUDIO_ASSETS.denimJeans,
+                    label: isEn ? 'Indigo Jeans' : 'Ganga Índigo',
+                    meta: isEn ? '7 panels' : '7 painéis',
+                  },
+                  {
+                    img: STUDIO_ASSETS.blackSkirt,
+                    label: isEn ? 'Wool Skirt' : 'Saia de Lã',
+                    meta: isEn ? '3 panels' : '3 painéis',
+                  },
+                  {
+                    img: STUDIO_ASSETS.whiteShirt,
+                    label: isEn ? 'Cotton Shirt' : 'Camisa Algodão',
+                    meta: isEn ? '7 panels' : '7 painéis',
+                  },
+                  {
+                    img: STUDIO_ASSETS.redSweater,
+                    label: isEn ? 'Merino Knit' : 'Malha Merino',
+                    meta: isEn ? 'Details' : 'Detalhes',
+                  },
+                ].map((item) => (
+                  <div key={item.label} className="space-y-2">
+                    <div className="aspect-[4/3] rounded-xl overflow-hidden border border-[#E3DBD0] bg-[#EFE9DE]">
+                      <StudioImage
+                        src={item.img}
+                        alt={item.label}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div>
+                      <p className="text-xs font-medium text-[#1D1C19]">{item.label}</p>
+                      <p className="text-[11px] text-[#7F776B]">{item.meta}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#5F5950]">
+                <div className="flex items-start gap-2.5">
+                  <Lock className="w-4 h-4 text-[#2F5A3B] shrink-0 mt-0.5" />
                   <span>
                     {isEn
-                      ? 'PROPRIETARY ATELIER REVERIE INTELLIGENCE'
-                      : 'INTELIGÊNCIA DE DESIGN PROPRIETÁRIA ATELIER REVERIE'}
+                      ? 'Privacy by design: uploaded source photographs remain temporary in browser memory and are never stored permanently.'
+                      : 'Privacidade por conceção: as fotografias carregadas permanecem temporárias no navegador e nunca ficam armazenadas permanentemente.'}
                   </span>
-                </p>
-                <h2 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
-                  {isEn
-                    ? 'An internal fashion-engineering engine — built for material reality, not external black boxes.'
-                    : 'Um motor interno de engenharia de moda — desenhado para a realidade têxtil, sem caixas negras externas.'}
-                </h2>
-              </div>
-              <div className="lg:col-span-5">
-                <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 text-xs text-[#5C564F] leading-relaxed">
-                  <span className="font-medium text-[#141413]">
-                    {isEn ? 'Visual transparency:' : 'Transparência visual:'}
-                  </span>{' '}
-                  {isEn
-                    ? 'All design reasoning, recovery calculations, and 2D cutting layouts run internally inside Atelier Reverie with zero third-party AI APIs. Current previews are procedural textile composites and technical flats; proprietary neural visual weights are architecturally specified for future training.'
-                    : 'Todo o raciocínio de design, cálculo de recuperação e encaixe 2D correm internamente no Atelier Reverie sem APIs de IA de terceiros. As vistas atuais são composições têxteis procedimentais e desenhos técnicos; os pesos neurais próprios encontram-se especificados em arquitetura para treino futuro.'}
                 </div>
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
-              {proprietaryCapabilities.map((cap) => (
-                <div key={cap.code} className="border-t border-[#E5DFD5] pt-5 space-y-2.5">
-                  <span className="font-mono text-xs text-[#8C7355]">{cap.code}.</span>
-                  <h3 className="font-editorial text-2xl text-[#141413]">{cap.title}</h3>
-                  <p className="text-sm text-[#5C564F] leading-relaxed">{cap.desc}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* 3-Step Creation Process & Material Feasibility */}
-        <section id="process" className="border-t border-[#E5DFD5] bg-[#FAF8F5] py-20">
-          <div className="max-w-7xl mx-auto px-6 lg:px-10">
-            <div className="max-w-2xl mb-12 space-y-2">
-              <p className="text-xs text-[#8C7355]">
-                {isEn
-                  ? '1. SOURCE CLOTHES → 2. TARGET GARMENT & SIZE → 3. 3 FEASIBILITY-CHECKED PROPOSALS'
-                  : '1. PEÇAS DE ORIGEM → 2. NOVA PEÇA E TAMANHO → 3. 3 PROPOSTAS VALIDADAS'}
-              </p>
-              <h2 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
-                {t.landing.journeyTitle}
-              </h2>
-            </div>
-
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-8">
-              {t.landing.journeySteps.map((item) => (
-                <div
-                  key={item.step}
-                  className="bg-white border border-[#E5DFD5] p-6 space-y-2.5"
+                <button
+                  type="button"
+                  onClick={onOpenPrivacy}
+                  className="text-[#3A4222] font-medium underline underline-offset-4 shrink-0 cursor-pointer"
                 >
-                  <span className="font-mono text-xs text-[#8C7355] tabular-nums">
-                    {item.step}.
-                  </span>
-                  <h3 className="font-editorial text-2xl text-[#141413]">{item.title}</h3>
-                  <p className="text-sm text-[#5C564F] leading-relaxed">{item.desc}</p>
-                </div>
-              ))}
+                  {t.landing.gdprLink}
+                </button>
+              </div>
             </div>
-          </div>
-        </section>
 
-        {/* Illustrative Transformation Showcase (Explicitly Labelled) */}
-        <section id="transformation" className="border-t border-[#E5DFD5] bg-white py-20">
-          <div className="max-w-7xl mx-auto px-6 lg:px-10">
-            <div className="grid lg:grid-cols-12 gap-12 items-start">
-              <div className="lg:col-span-7 space-y-8">
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2.5 py-0.5 border border-[#8C7355]/40 bg-[#F2EDE6] text-[#8C7355] font-mono text-[10px]">
-                      {isEn ? 'ILLUSTRATIVE EXAMPLE' : 'EXEMPLO ILUSTRATIVO'}
-                    </span>
-                    <p className="text-xs text-[#8C7355]">{t.landing.showcaseKicker}</p>
-                  </div>
-                  <h2 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
-                    {t.landing.showcaseTitle}
-                  </h2>
-                  <p className="text-sm text-[#5C564F] leading-relaxed max-w-2xl">
-                    {t.landing.showcaseDesc}
+            <div className="lg:col-span-5">
+              <div className="rounded-2xl overflow-hidden border border-[#E3DBD0] bg-[#F7F3EC]">
+                <div className="aspect-[4/5] overflow-hidden bg-[#EFE9DE]">
+                  <StudioImage
+                    src={STUDIO_ASSETS.rockEveningDress}
+                    alt={
+                      isEn
+                        ? 'Illustrative reconstructed evening dress'
+                        : 'Exemplo ilustrativo de vestido reconstruído'
+                    }
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="p-5 space-y-1.5">
+                  <p className="text-xs text-[#6B7349]">
+                    {isEn ? 'Illustrative study · Indicative estimates' : 'Exemplo ilustrativo · Estimativas indicativas'}
+                  </p>
+                  <h3 className="font-editorial text-2xl text-[#1D1C19] font-normal">
+                    {isEn ? 'Nocturne Reconstructed Dress' : 'Vestido Reconstruído Nocturne'}
+                  </h3>
+                  <p className="text-xs text-[#5F5950] font-mono tabular-nums">
+                    {isEn ? 'Recovered cloth €0 · DIY ~€22 · Atelier ~€183' : 'Tecido recuperado €0 · DIY ~€22 · Ateliê ~€183'}
                   </p>
                 </div>
-
-                <div>
-                  <p className="text-xs text-[#5C564F] mb-4">{t.landing.sourceGarmentsLabel}</p>
-                  <div className="grid sm:grid-cols-2 gap-5">
-                    {sourceShowcase.map((item) => (
-                      <div key={item.title} className="bg-[#FAF8F5] border border-[#E5DFD5]">
-                        <div className="aspect-[4/3] overflow-hidden bg-[#F2EDE6]">
-                          <StudioImage
-                            src={item.img}
-                            alt={item.title}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <div className="p-4">
-                          <h3 className="text-sm font-medium text-[#141413]">{item.title}</h3>
-                          <p className="text-xs font-mono text-[#5C564F] mt-1 tabular-nums">
-                            {item.meta}
-                          </p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="lg:col-span-5">
-                <div className="bg-[#FAF8F5] border border-[#E5DFD5]">
-                  <div className="aspect-[3/4] overflow-hidden bg-[#F2EDE6] relative">
-                    <StudioImage
-                      src={STUDIO_ASSETS.rockEveningDress}
-                      alt={t.landing.resultGarmentLabel}
-                      className="w-full h-full object-cover"
-                    />
-                    <span className="absolute top-3 left-3 px-2.5 py-1 bg-[#141413]/90 text-[#FAF8F5] font-mono text-[10px]">
-                      {isEn ? 'ILLUSTRATIVE CONCEPT' : 'EXEMPLO ILUSTRATIVO'}
-                    </span>
-                  </div>
-                  <div className="p-6 space-y-3">
-                    <div className="flex items-center justify-between text-xs text-[#5C564F]">
-                      <span>{t.landing.resultGarmentLabel}</span>
-                      <span className="font-mono text-[#1B6B4A] font-medium">
-                        {t.feasibilityStatuses.FEASIBLE}
-                      </span>
-                    </div>
-                    <h3 className="font-editorial text-2xl text-[#141413]">
-                      {isEn
-                        ? 'Nocturne Corset Rock Evening Dress'
-                        : 'Vestido de Noite Rock Corpete Nocturne'}
-                    </h3>
-                    <div className="pt-3 border-t border-[#E5DFD5] grid grid-cols-3 gap-4 text-xs">
-                      <div>
-                        <span className="text-[#5C564F] block">
-                          {isEn ? 'Recovered' : 'Recuperado'}
-                        </span>
-                        <span className="font-mono tabular-nums text-[#141413] font-medium">
-                          €0.00
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[#5C564F] block">
-                          {isEn ? 'DIY Ind. Est.' : 'Est. Ind. DIY'}
-                        </span>
-                        <span className="font-mono tabular-nums text-[#141413] font-medium">
-                          ~€22
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[#5C564F] block">
-                          {isEn ? 'Atelier Ind. Est.' : 'Est. Ind. Ateliê'}
-                        </span>
-                        <span className="font-mono tabular-nums text-[#141413] font-medium">
-                          ~€183
-                        </span>
-                      </div>
-                    </div>
-                    <p className="text-[11px] text-[#5C564F] pt-1">
-                      {isEn
-                        ? 'Illustrative studio reference values — indicative estimates only, not binding atelier quotations.'
-                        : 'Valores ilustrativos de referência — apenas estimativas indicativas, não constituem orçamento vinculativo.'}
-                    </p>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Circular Fashion Benefits & Privacy Guarantees */}
-        <section id="benefits" className="border-t border-[#E5DFD5] bg-[#FAF8F5] py-20">
-          <div className="max-w-7xl mx-auto px-6 lg:px-10 space-y-12">
-            <div className="max-w-2xl space-y-2">
-              <p className="text-xs text-[#8C7355]">
-                {isEn ? 'CIRCULAR FASHION & PRIVACY BY DESIGN' : 'MODA CIRCULAR E PRIVACIDADE POR CONCEÇÃO'}
-              </p>
-              <h2 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
-                {t.landing.pillarsTitle}
-              </h2>
-            </div>
-
-            <div className="grid md:grid-cols-3 gap-8">
-              {circularBenefits.map((benefit, idx) => (
-                <div key={benefit.title} className="bg-white border border-[#E5DFD5] p-6 space-y-3">
-                  <div className="flex items-center justify-between text-xs text-[#8C7355]">
-                    <span className="font-mono">0{idx + 1}.</span>
-                    {idx === 0 ? (
-                      <Leaf className="w-4 h-4 text-[#1B6B4A]" />
-                    ) : idx === 1 ? (
-                      <Scissors className="w-4 h-4 text-[#8C7355]" />
-                    ) : (
-                      <CheckCircle2 className="w-4 h-4 text-[#141413]" />
-                    )}
-                  </div>
-                  <h3 className="font-editorial text-2xl text-[#141413]">{benefit.title}</h3>
-                  <p className="text-sm text-[#5C564F] leading-relaxed">{benefit.desc}</p>
-                </div>
-              ))}
-            </div>
-
-            <div className="bg-white border border-[#E5DFD5] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-[#5C564F]">
-              <div className="flex items-start gap-3">
-                <Lock className="w-4 h-4 text-[#1B6B4A] shrink-0 mt-0.5" />
-                <p>
-                  {isEn
-                    ? 'Privacy guarantee: uploaded photographs stay exclusively in browser session memory and are never uploaded to third-party AI platforms or stored permanently in Firebase.'
-                    : 'Garantia de privacidade: as fotografias carregadas ficam exclusivamente na memória temporária da sessão no navegador e nunca são enviadas para plataformas de IA externas nem armazenadas permanentemente no Firebase.'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onOpenPrivacy}
-                className="text-[#141413] font-medium underline shrink-0 cursor-pointer"
-              >
-                {t.landing.gdprLink}
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* Final Atelier CTA Band */}
-        <section id="ateliers" className="border-t border-[#E5DFD5] bg-[#141413] text-[#FAF8F5] py-16">
+        {/* Deep Olive Editorial Closing Band */}
+        <section className="bg-[#292F17] text-[#FAF7F2] py-16">
           <div className="max-w-7xl mx-auto px-6 lg:px-10 flex flex-col md:flex-row md:items-center md:justify-between gap-8">
-            <div className="space-y-2 max-w-xl">
-              <p className="text-xs text-[#C7B8A1] inline-flex items-center gap-1.5">
+            <div className="space-y-2.5 max-w-xl">
+              <p className="inline-flex items-center gap-2 text-xs text-[#C9C1AD]">
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>
                   {isEn
-                    ? 'Proprietary Fashion Intelligence · Exportable Dossiers · Zero External AI'
-                    : 'Inteligência de Moda Própria · Dossiers Exportáveis · Sem IA Externa'}
+                    ? 'Atelier Reverie · Circular Design & Pattern Feasibility'
+                    : 'Atelier Reverie · Design Circular e Viabilidade de Moldes'}
                 </span>
               </p>
-              <h2 className="font-editorial text-3xl sm:text-4xl font-normal text-[#FAF8F5]">
+              <h2 className="font-editorial text-3xl sm:text-4xl font-normal text-[#FAF7F2]">
                 {isEn
-                  ? 'Ready to transform old clothes into a bespoke new creation?'
-                  : 'Pronta para transformar roupa antiga numa peça completamente nova?'}
+                  ? 'Ready to give your clothes a second life?'
+                  : 'Pronta para dar uma segunda vida às suas roupas?'}
               </h2>
             </div>
-            <div className="flex flex-wrap items-center gap-4">
+
+            <div className="flex flex-wrap items-center gap-3.5">
               <button
                 type="button"
-                onClick={onOpenAuth}
-                className="px-6 py-3.5 bg-[#FAF8F5] text-[#141413] text-sm font-medium hover:bg-[#E5DFD5] transition-colors whitespace-nowrap cursor-pointer"
+                onClick={() => onOpenAuth('signup')}
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-lg bg-[#FAF7F2] text-[#292F17] hover:bg-[#EFE9DE] text-sm font-medium transition-colors whitespace-nowrap cursor-pointer"
               >
-                {isEn ? 'Sign In / Register' : 'Entrar / Registar'}
+                <span>{isEn ? 'Create account' : 'Criar conta'}</span>
+                <ArrowRight className="w-4 h-4" />
               </button>
               <button
                 type="button"
-                onClick={enterDemoMode}
-                className="px-6 py-3.5 border border-[#5C564F] text-[#FAF8F5] text-sm hover:border-[#FAF8F5] transition-colors whitespace-nowrap cursor-pointer"
+                onClick={() => onOpenAuth('signin')}
+                className="px-6 py-3.5 rounded-lg border border-[#FAF7F2]/35 text-[#FAF7F2] hover:bg-[#FAF7F2]/10 text-sm transition-colors whitespace-nowrap cursor-pointer"
               >
-                {t.landing.ctaExploreDemo}
+                {isEn ? 'Sign in' : 'Iniciar sessão'}
               </button>
             </div>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-[#E5DFD5] bg-[#FAF8F5] py-8">
-        <div className="max-w-7xl mx-auto px-6 lg:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5C564F]">
+      <footer className="bg-[#F7F3EC] border-t border-[#E3DBD0] py-8">
+        <div className="max-w-7xl mx-auto px-6 lg:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5F5950]">
           <p>{t.landing.footerNote}</p>
           <div className="flex items-center gap-6">
             <button
               type="button"
               onClick={onOpenPrivacy}
-              className="hover:text-[#141413] underline-offset-4 hover:underline transition-colors cursor-pointer"
+              className="hover:text-[#1D1C19] underline-offset-4 hover:underline transition-colors cursor-pointer"
             >
               {t.landing.gdprLink}
             </button>
             <button
               type="button"
               onClick={() => setLanguage(language === 'pt-PT' ? 'en' : 'pt-PT')}
-              className="hover:text-[#141413] transition-colors cursor-pointer"
+              className="hover:text-[#1D1C19] transition-colors cursor-pointer"
             >
               {language === 'pt-PT' ? 'Switch to English' : 'Mudar para Português (PT)'}
             </button>

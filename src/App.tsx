@@ -6,21 +6,28 @@ import React, { useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { StudioProvider, useStudio } from './context/StudioContext';
 import { LandingPage } from './components/LandingPage';
-import { AuthModal } from './components/AuthModal';
+import { AuthPage, type AuthViewMode } from './components/AuthPage';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { StudioShell } from './components/studio/StudioShell';
 
 const AppRouter: React.FC = () => {
   const { isAuthenticated, authReady, t } = useStudio();
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [publicView, setPublicView] = useState<'landing' | 'auth'>('landing');
+  const [authInitialMode, setAuthInitialMode] = useState<AuthViewMode>('signin');
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+
+  const handleOpenAuth = (mode: AuthViewMode = 'signin') => {
+    setAuthInitialMode(mode);
+    setPublicView('auth');
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
 
   if (!authReady && !isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[#FAF8F5] flex items-center justify-center">
+      <div className="min-h-screen bg-[#F7F3EC] flex items-center justify-center">
         <div className="text-center space-y-2">
-          <p className="font-editorial text-2xl tracking-[0.16em] text-[#141413]">{t.brand}</p>
-          <p className="text-xs text-[#5C564F]">{t.common.loading}</p>
+          <p className="font-editorial text-2xl tracking-[0.2em] text-[#1D1C19]">{t.brand}</p>
+          <p className="text-xs text-[#5F5950]">{t.common.loading}</p>
         </div>
       </div>
     );
@@ -32,11 +39,21 @@ const AppRouter: React.FC = () => {
 
   return (
     <>
-      <LandingPage
-        onOpenAuth={() => setAuthModalOpen(true)}
-        onOpenPrivacy={() => setPrivacyModalOpen(true)}
-      />
-      <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      {publicView === 'auth' ? (
+        <AuthPage
+          initialMode={authInitialMode}
+          onBackToLanding={() => {
+            setPublicView('landing');
+            window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+          }}
+          onOpenPrivacy={() => setPrivacyModalOpen(true)}
+        />
+      ) : (
+        <LandingPage
+          onOpenAuth={handleOpenAuth}
+          onOpenPrivacy={() => setPrivacyModalOpen(true)}
+        />
+      )}
       <PrivacyPolicyModal open={privacyModalOpen} onClose={() => setPrivacyModalOpen(false)} />
     </>
   );

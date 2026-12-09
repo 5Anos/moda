@@ -1,18 +1,26 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Briefcase,
   Calculator,
+  Calendar,
+  Check,
   CheckCircle2,
+  Clock,
   CreditCard,
   Download,
   Heart,
   Layers,
+  LayoutGrid,
+  List,
   Lock,
   MapPin,
   Package,
+  Plus,
   Ruler,
   Scissors,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -27,6 +35,13 @@ import type {
 } from '../../types/studio';
 import { cm2ToM2 } from '../../engine/textileRecovery';
 import { createStripeCheckoutSession, requestAtelierProjectApproval } from '../../lib/aiClient';
+import {
+  classifyProjectLifecycleStatus,
+  filterAndSortProjects,
+  type ProjectLifecycleFilter,
+  type ProjectSortOrder,
+} from '../../lib/authValidation';
+import { STUDIO_ASSETS } from '../../data/seedStudio';
 import { StudioImage, TechnicalFlatIllustration } from '../GarmentIllustration';
 import { PatternsView } from './PatternsView';
 import { CostEstimatorView } from './CostEstimatorView';
@@ -92,6 +107,7 @@ export const CreationsView: React.FC = () => {
     approveQuotation,
     toggleFavoriteProject,
     removeProject,
+    startNewCreationSession,
   } = useStudio();
 
   const isEn = language === 'en';
@@ -99,6 +115,61 @@ export const CreationsView: React.FC = () => {
   const [submittingAtelierId, setSubmittingAtelierId] = useState<string | null>(null);
   const [checkoutBusyId, setCheckoutBusyId] = useState<string | null>(null);
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
+
+  // Reference 5: Filter, Search, Sort & Grid/List controls (backed by real project data)
+  const [filterTab, setFilterTab] = useState<ProjectLifecycleFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<ProjectSortOrder>('recent');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const workspaceRef = useRef<HTMLElement | null>(null);
+
+  const filterCounts = useMemo(() => {
+    let inProgress = 0;
+    let completed = 0;
+    let favorites = 0;
+    for (const p of projects) {
+      const status = classifyProjectLifecycleStatus(p, quotations, orders);
+      if (status === 'completed') completed += 1;
+      else inProgress += 1;
+      if (p.isFavorite) favorites += 1;
+    }
+    return {
+      all: projects.length,
+      in_progress: inProgress,
+      completed,
+      favorites,
+    };
+  }, [orders, projects, quotations]);
+
+  const filteredProjects = useMemo(
+    () =>
+      filterAndSortProjects({
+        projects,
+        quotations,
+        orders,
+        filter: filterTab,
+        query: searchQuery,
+        sort: sortBy,
+      }),
+    [filterTab, orders, projects, quotations, searchQuery, sortBy],
+  );
+
+  const formatProjectDate = (iso: string) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString(isEn ? 'en-GB' : 'pt-PT', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  };
+
+  const handleOpenProjectCard = (projectId: string) => {
+    setActiveProjectId(projectId);
+    setTimeout(() => {
+      workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
 
   const selectedConcept = useMemo(() => {
     if (!activeProject) return null;
@@ -185,64 +256,274 @@ export const CreationsView: React.FC = () => {
     }
   };
 
+  const filterTabs: Array<{ id: ProjectLifecycleFilter; label: string; count: number }> = [
+    { id: 'all', label: isEn ? 'All Projects' : 'Todos os Projetos', count: filterCounts.all },
+    { id: 'in_progress', label: isEn ? 'In progress' : 'Em criação', count: filterCounts.in_progress },
+    { id: 'completed', label: isEn ? 'Completed' : 'Concluídos', count: filterCounts.completed },
+    { id: 'favorites', label: isEn ? 'Favorites' : 'Favoritos', count: filterCounts.favorites },
+  ];
+
   return (
-    <div className="space-y-8">
-      {/* Page Header */}
-      <div className="pb-6 border-b border-[#E5DFD5] space-y-1.5">
-        <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
-          {t.creations.title}
-        </h1>
-        <p className="text-sm text-[#5C564F] max-w-2xl">{t.creations.subtitle}</p>
-      </div>
+    <div className="space-y-7">
+      {/* Editorial Archive Header Banner (Reference 5) */}
+      <section className="relative overflow-hidden rounded-2xl border border-[#E3DBD0] bg-[#F6F1E8] min-h-[192px] sm:min-h-[212px] flex items-center">
+        <img
+          src={STUDIO_ASSETS.editorialBannerProjects}
+          alt={isEn ? 'Natural linen, wooden thread spool, and measuring tape' : 'Linho natural, bobina de linha e fita métrica'}
+          className="absolute inset-0 w-full h-full object-cover object-right pointer-events-none select-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-b md:bg-gradient-to-r from-[#F6F1E8]/96 via-[#F6F1E8]/92 to-[#F6F1E8]/74 md:from-[#F6F1E8] md:via-[#F6F1E8]/95 md:via-54% md:to-[#F6F1E8]/12 pointer-events-none"
+        />
+        <div className="relative z-10 w-full px-6 sm:px-9 py-7 sm:py-8">
+          <div className="max-w-xl space-y-3">
+            <h1 className="font-editorial text-3xl sm:text-4xl lg:text-[2.75rem] text-[#1D1C19] font-normal leading-tight tracking-tight">
+              {isEn ? 'My Projects' : 'Os Meus Projetos'}
+            </h1>
+            <p className="text-sm sm:text-[15px] text-[#4E483F] leading-relaxed max-w-lg">
+              {isEn
+                ? 'Your creation archive. Find every saved project, follow its progress, and resume whenever you wish.'
+                : 'O seu arquivo de criações. Aqui encontra todos os projetos que guardou, acompanha o seu estado e retoma sempre que quiser.'}
+            </p>
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={startNewCreationSession}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{isEn ? 'Create new piece' : 'Criar nova peça'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {projects.length === 0 ? (
-        <div className="bg-white border border-[#E5DFD5] p-10 text-center space-y-3">
-          <h2 className="font-editorial text-2xl text-[#141413]">{t.creations.emptyTitle}</h2>
-          <p className="text-sm text-[#5C564F] max-w-xl mx-auto">{t.creations.emptyDesc}</p>
+        <div className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-12 text-center space-y-4">
+          <h2 className="font-editorial text-2xl sm:text-3xl text-[#1D1C19] font-normal">
+            {t.creations.emptyTitle}
+          </h2>
+          <p className="text-sm text-[#5F5950] max-w-xl mx-auto leading-relaxed">
+            {t.creations.emptyDesc}
+          </p>
+          <button
+            type="button"
+            onClick={startNewCreationSession}
+            className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] transition-colors cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>{isEn ? 'Start first creation' : 'Iniciar primeira criação'}</span>
+          </button>
         </div>
       ) : (
         <>
-          {/* Compact Saved Projects Selector Strip */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-[#5C564F]">
-                {isEn ? 'Select a saved project' : 'Selecionar projeto guardado'} ({projects.length})
-              </p>
+          {/* Filter Tabs + Search + Sort + Grid/List Controls (Reference 5) */}
+          <section className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-[#E3DBD0] pb-5">
+            <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={isEn ? 'Filter projects' : 'Filtrar projetos'}>
+              {filterTabs.map((tab) => {
+                const active = filterTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setFilterTab(tab.id)}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#3A4222] text-[#FAF7F2]'
+                        : 'text-[#5F5950] hover:text-[#1D1C19] hover:bg-[#EFE9DE]/70'
+                    }`}
+                  >
+                    {tab.label} ({tab.count})
+                  </button>
+                );
+              })}
             </div>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {projects.map((proj) => {
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Search */}
+              <div className="relative flex-1 sm:flex-initial min-w-[210px]">
+                <Search className="w-4 h-4 text-[#7A7368] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={isEn ? 'Search project...' : 'Pesquisar projeto...'}
+                  aria-label={isEn ? 'Search project' : 'Pesquisar projeto'}
+                  className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#FDFBF7] border border-[#DDD4C6] text-xs text-[#1D1C19] placeholder:text-[#9A9185] focus:border-[#3A4222] focus:outline-none"
+                />
+              </div>
+
+              {/* Sort */}
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as ProjectSortOrder)}
+                aria-label={isEn ? 'Sort projects' : 'Ordenar projetos'}
+                className="px-3 py-2 rounded-lg bg-[#FDFBF7] border border-[#DDD4C6] text-xs text-[#1D1C19] focus:border-[#3A4222] focus:outline-none cursor-pointer"
+              >
+                <option value="recent">
+                  {isEn ? 'Sort by: Most recent' : 'Ordenar por: Mais recentes'}
+                </option>
+                <option value="oldest">
+                  {isEn ? 'Sort by: Oldest' : 'Ordenar por: Mais antigos'}
+                </option>
+                <option value="title">
+                  {isEn ? 'Sort by: Name A–Z' : 'Ordenar por: Nome A–Z'}
+                </option>
+              </select>
+
+              {/* Grid / List Toggle */}
+              <div className="inline-flex rounded-lg border border-[#DDD4C6] overflow-hidden bg-[#FDFBF7]">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grid')}
+                  aria-label={isEn ? 'Grid view' : 'Vista em grelha'}
+                  aria-pressed={viewMode === 'grid'}
+                  className={`p-2 transition-colors cursor-pointer ${
+                    viewMode === 'grid'
+                      ? 'bg-[#3A4222] text-[#FAF7F2]'
+                      : 'text-[#5F5950] hover:text-[#1D1C19]'
+                  }`}
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  aria-label={isEn ? 'List view' : 'Vista em lista'}
+                  aria-pressed={viewMode === 'list'}
+                  className={`p-2 transition-colors cursor-pointer ${
+                    viewMode === 'list'
+                      ? 'bg-[#3A4222] text-[#FAF7F2]'
+                      : 'text-[#5F5950] hover:text-[#1D1C19]'
+                  }`}
+                >
+                  <List className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Editorial Project Cards Archive */}
+          {filteredProjects.length === 0 ? (
+            <div className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-8 text-center space-y-2">
+              <p className="font-editorial text-xl text-[#1D1C19]">
+                {isEn ? 'No projects match this filter.' : 'Nenhum projeto corresponde a este filtro.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterTab('all');
+                  setSearchQuery('');
+                }}
+                className="text-xs font-medium text-[#3A4222] underline cursor-pointer"
+              >
+                {isEn ? 'Show all projects' : 'Mostrar todos os projetos'}
+              </button>
+            </div>
+          ) : viewMode === 'grid' ? (
+            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+              {filteredProjects.map((proj) => {
                 const isSelected = activeProject?.id === proj.id;
+                const lifecycle = classifyProjectLifecycleStatus(proj, quotations, orders);
+                const projConcept =
+                  proj.concepts.find((c) => c.id === proj.selectedConceptId) ?? proj.concepts[0];
+                const sourceSummary =
+                  proj.sourceMaterials.length > 0
+                    ? isEn
+                      ? `From ${proj.sourceMaterials.length} ${
+                          proj.sourceMaterials.length === 1 ? 'piece' : 'pieces'
+                        }: ${proj.sourceMaterials
+                          .slice(0, 2)
+                          .map((m) => m.name)
+                          .join(' & ')}`
+                      : `A partir de ${proj.sourceMaterials.length} ${
+                          proj.sourceMaterials.length === 1 ? 'peça' : 'peças'
+                        }: ${proj.sourceMaterials
+                          .slice(0, 2)
+                          .map((m) => m.name)
+                          .join(' e ')}`
+                    : `${t.targetCategories[proj.brief.targetCategory]} · ${proj.brief.targetSize ?? 'M'}`;
+
                 return (
                   <article
                     key={proj.id}
-                    className={`min-w-0 overflow-hidden bg-white border p-4 space-y-3 transition-colors ${
-                      isSelected ? 'border-[#141413] ring-1 ring-[#141413]' : 'border-[#E5DFD5] hover:border-[#8C7355]'
+                    className={`group rounded-2xl bg-[#FDFBF7] border overflow-hidden flex flex-col transition-all ${
+                      isSelected
+                        ? 'border-[#3A4222] ring-2 ring-[#3A4222]/20 shadow-sm'
+                        : 'border-[#E3DBD0] hover:border-[#3A4222]/50 hover:shadow-sm'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveProjectId(proj.id)}
-                        className="text-left min-w-0 flex-1 cursor-pointer"
+                    {/* Tall Editorial Visual Preview */}
+                    <div
+                      onClick={() => handleOpenProjectCard(proj.id)}
+                      className="relative aspect-[4/4.1] bg-[#EFE9DE] overflow-hidden cursor-pointer flex items-center justify-center"
+                    >
+                      {proj.acceptedVisualUrl ? (
+                        <StudioImage
+                          src={proj.acceptedVisualUrl}
+                          alt={proj.title}
+                          className="w-full h-full object-cover object-top group-hover:scale-[1.02] transition-transform duration-300"
+                        />
+                      ) : projConcept ? (
+                        <div className="w-full h-full p-5 flex items-center justify-center bg-[#F4EFE6]">
+                          <TechnicalFlatIllustration
+                            concept={projConcept}
+                            view="front"
+                            targetCategory={proj.brief.targetCategory}
+                          />
+                        </div>
+                      ) : null}
+
+                      {/* Lifecycle Status Badge */}
+                      <span
+                        className={`absolute top-3 left-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium shadow-xs ${
+                          lifecycle === 'completed'
+                            ? 'bg-[#3A4222] text-[#FAF7F2]'
+                            : lifecycle === 'awaiting_quote'
+                              ? 'bg-[#FAF7F2]/95 text-[#3A4222] border border-[#E3DBD0]'
+                              : 'bg-[#FAF7F2]/95 text-[#1D1C19] border border-[#E3DBD0]'
+                        }`}
                       >
-                        <p className="text-[11px] text-[#8C7355] truncate">
-                          {t.targetCategories[proj.brief.targetCategory]} ({proj.brief.targetSize ?? 'M'}) ·{' '}
-                          {t.validationStages[proj.validationStage]}
-                        </p>
-                        <h2 className="font-editorial text-xl text-[#141413] truncate mt-0.5">
-                          {proj.title}
-                        </h2>
-                      </button>
-                      <div className="flex items-center gap-1 shrink-0">
+                        {lifecycle === 'completed' ? (
+                          <Check className="w-3 h-3" />
+                        ) : (
+                          <Clock className="w-3 h-3" />
+                        )}
+                        <span>
+                          {lifecycle === 'completed'
+                            ? isEn
+                              ? 'Completed'
+                              : 'Concluído'
+                            : lifecycle === 'awaiting_quote'
+                              ? isEn
+                                ? 'Awaiting quote'
+                                : 'A aguardar orçamento'
+                              : isEn
+                                ? 'In progress'
+                                : 'Em criação'}
+                        </span>
+                      </span>
+
+                      {/* Favorite & Delete Quick Controls */}
+                      <div
+                        className="absolute top-3 right-3 flex items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <button
                           type="button"
                           onClick={() => void toggleFavoriteProject(proj.id)}
                           aria-label={isEn ? 'Toggle favorite' : 'Marcar favorito'}
-                          className="p-1.5 border border-[#E5DFD5] hover:bg-[#FAF8F5] cursor-pointer"
+                          className="w-7 h-7 rounded-full bg-[#FDFBF7]/92 border border-[#E3DBD0] flex items-center justify-center hover:bg-white transition-colors cursor-pointer"
                         >
                           <Heart
                             className={`w-3.5 h-3.5 ${
-                              proj.isFavorite ? 'fill-[#8E1F2A] text-[#8E1F2A]' : 'text-[#5C564F]'
+                              proj.isFavorite
+                                ? 'fill-[#8E1F2A] text-[#8E1F2A]'
+                                : 'text-[#5F5950]'
                             }`}
                           />
                         </button>
@@ -250,40 +531,171 @@ export const CreationsView: React.FC = () => {
                           type="button"
                           onClick={() => void removeProject(proj.id)}
                           aria-label={`${t.common.delete} ${proj.title}`}
-                          className="p-1.5 border border-[#E5DFD5] text-[#5C564F] hover:text-[#A82424] cursor-pointer"
+                          className="w-7 h-7 rounded-full bg-[#FDFBF7]/92 border border-[#E3DBD0] flex items-center justify-center text-[#5F5950] hover:text-[#9E2A2B] hover:bg-white transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between text-[11px] text-[#5C564F] pt-2 border-t border-[#F2EDE6]">
-                      <span className="inline-flex items-center gap-1 text-[#1B6B4A]">
-                        <Lock className="w-3 h-3" />
-                        {proj.sourceMaterials.length} {isEn ? 'materials · 0 photos' : 'materiais · 0 fotos'}
-                      </span>
-                      <span className="font-mono text-[#141413]">
-                        €{(proj.costEstimateAtelier?.finalPriceEur ?? 0).toFixed(0)}
-                      </span>
+                    {/* Card Details */}
+                    <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+                      <div className="space-y-1.5">
+                        <h2 className="font-editorial text-xl text-[#1D1C19] leading-snug line-clamp-1">
+                          {proj.title}
+                        </h2>
+                        <p className="text-xs text-[#5F5950] leading-relaxed line-clamp-2">
+                          {sourceSummary}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#EFE9DE]">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-[#7A7368]">
+                          <Calendar className="w-3.5 h-3.5" />
+                          <span>{formatProjectDate(proj.createdAt)}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenProjectCard(proj.id)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#3A4222] text-[#FAF7F2] border-[#3A4222]'
+                              : 'bg-white text-[#1D1C19] border-[#DDD4C6] hover:border-[#3A4222] hover:text-[#3A4222]'
+                          }`}
+                        >
+                          <span>{isEn ? 'Open project' : 'Abrir projeto'}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );
               })}
-            </div>
-          </section>
+            </section>
+          ) : (
+            /* List View */
+            <section className="space-y-3">
+              {filteredProjects.map((proj) => {
+                const isSelected = activeProject?.id === proj.id;
+                const lifecycle = classifyProjectLifecycleStatus(proj, quotations, orders);
+                const projConcept =
+                  proj.concepts.find((c) => c.id === proj.selectedConceptId) ?? proj.concepts[0];
+
+                return (
+                  <article
+                    key={proj.id}
+                    className={`rounded-2xl bg-[#FDFBF7] border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+                      isSelected
+                        ? 'border-[#3A4222] ring-2 ring-[#3A4222]/20'
+                        : 'border-[#E3DBD0] hover:border-[#3A4222]/50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div className="w-16 h-16 rounded-xl bg-[#EFE9DE] border border-[#E3DBD0] overflow-hidden shrink-0 flex items-center justify-center">
+                        {proj.acceptedVisualUrl ? (
+                          <StudioImage
+                            src={proj.acceptedVisualUrl}
+                            alt={proj.title}
+                            className="w-full h-full object-cover object-top"
+                          />
+                        ) : projConcept ? (
+                          <div className="w-full h-full p-1.5">
+                            <TechnicalFlatIllustration
+                              concept={projConcept}
+                              view="front"
+                              targetCategory={proj.brief.targetCategory}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="font-editorial text-xl text-[#1D1C19] truncate">
+                            {proj.title}
+                          </h2>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium ${
+                              lifecycle === 'completed'
+                                ? 'bg-[#3A4222] text-[#FAF7F2]'
+                                : 'bg-[#EFE9DE] text-[#5F5950]'
+                            }`}
+                          >
+                            {lifecycle === 'completed'
+                              ? isEn
+                                ? 'Completed'
+                                : 'Concluído'
+                              : lifecycle === 'awaiting_quote'
+                                ? isEn
+                                  ? 'Awaiting quote'
+                                  : 'A aguardar orçamento'
+                                : isEn
+                                  ? 'In progress'
+                                  : 'Em criação'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#5F5950] truncate">
+                          {t.targetCategories[proj.brief.targetCategory]} ({proj.brief.targetSize ?? 'M'}) ·{' '}
+                          {proj.sourceMaterials.length} {isEn ? 'materials · 0 stored photos' : 'materiais · 0 fotos guardadas'} ·{' '}
+                          {formatProjectDate(proj.createdAt)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-mono text-[#5F5950] mr-1 tabular-nums">
+                        €{(proj.costEstimateAtelier?.finalPriceEur ?? 0).toFixed(0)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void toggleFavoriteProject(proj.id)}
+                        aria-label={isEn ? 'Toggle favorite' : 'Marcar favorito'}
+                        className="p-2 rounded-lg border border-[#DDD4C6] bg-white hover:bg-[#F7F3EC] cursor-pointer"
+                      >
+                        <Heart
+                          className={`w-3.5 h-3.5 ${
+                            proj.isFavorite ? 'fill-[#8E1F2A] text-[#8E1F2A]' : 'text-[#5F5950]'
+                          }`}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void removeProject(proj.id)}
+                        aria-label={`${t.common.delete} ${proj.title}`}
+                        className="p-2 rounded-lg border border-[#DDD4C6] bg-white text-[#5F5950] hover:text-[#9E2A2B] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenProjectCard(proj.id)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#3A4222] text-[#FAF7F2] border-[#3A4222]'
+                            : 'bg-white text-[#1D1C19] border-[#DDD4C6] hover:border-[#3A4222]'
+                        }`}
+                      >
+                        <span>{isEn ? 'Open project' : 'Abrir projeto'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </section>
+          )}
 
           {/* UNIFIED PROJECT WORKSPACE (5 Contextual Tabs) */}
           {activeProject && selectedConcept && (
-            <section className="space-y-6 pt-2">
-              <div className="bg-white border border-[#141413] p-5 space-y-4">
+            <section ref={workspaceRef} className="space-y-6 pt-4 scroll-mt-6">
+              <div className="rounded-2xl bg-[#FDFBF7] border border-[#3A4222]/35 p-5 sm:p-6 space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div>
-                    <p className="text-xs font-mono text-[#8C7355]">
+                    <p className="text-xs font-mono text-[#7A6347]">
                       {t.targetCategories[activeProject.brief.targetCategory]} ·{' '}
                       {isEn ? 'Target Size' : 'Tamanho Alvo'} {activeProject.brief.targetSize ?? 'M'} ·{' '}
                       {t.validationStages[activeProject.validationStage]}
                     </p>
-                    <h2 className="font-editorial text-2xl sm:text-3xl text-[#141413] mt-0.5 font-normal">
+                    <h2 className="font-editorial text-2xl sm:text-3xl text-[#1D1C19] mt-0.5 font-normal">
                       {activeProject.title}
                     </h2>
                   </div>
@@ -291,7 +703,7 @@ export const CreationsView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => downloadProjectPackage(activeProject)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#141413] text-xs text-[#141413] hover:bg-[#F2EDE6] cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#3A4222] bg-white text-xs font-medium text-[#3A4222] hover:bg-[#E9ECE0] transition-colors cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>{t.atelier.exportPackageBtn}</span>
@@ -303,7 +715,7 @@ export const CreationsView: React.FC = () => {
                 <div
                   role="tablist"
                   aria-label="Project workspace sections"
-                  className="flex flex-wrap gap-2 border-t border-[#E5DFD5] pt-4"
+                  className="flex flex-wrap gap-2 border-t border-[#E3DBD0] pt-4"
                 >
                   {workspaceTabs.map(({ id, label, icon: Icon }) => {
                     const active = activeProjectTab === id;
@@ -314,10 +726,10 @@ export const CreationsView: React.FC = () => {
                         aria-selected={active}
                         type="button"
                         onClick={() => setActiveProjectTab(id)}
-                        className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#141413] text-[#FAF8F5] border-[#141413]'
-                            : 'bg-[#FAF8F5] text-[#5C564F] border-[#E5DFD5] hover:text-[#141413] hover:border-[#8C7355]'
+                            ? 'bg-[#3A4222] text-[#FAF7F2] border-[#3A4222]'
+                            : 'bg-[#F7F3EC] text-[#5F5950] border-[#E3DBD0] hover:text-[#1D1C19] hover:border-[#3A4222]/50'
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5" />
@@ -331,8 +743,8 @@ export const CreationsView: React.FC = () => {
               {/* TAB 1: DESIGN OVERVIEW */}
               {activeProjectTab === 'design' && (
                 <div className="grid lg:grid-cols-12 gap-6 items-start">
-                  <div className="lg:col-span-5 min-w-0 bg-white border border-[#E5DFD5] p-5 space-y-4">
-                    <div className="border border-[#E5DFD5] bg-[#FAF8F5] min-h-[320px] flex items-center justify-center overflow-hidden">
+                  <div className="lg:col-span-5 min-w-0 rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-5 space-y-4">
+                    <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] min-h-[320px] flex items-center justify-center overflow-hidden">
                       {activeProject.acceptedVisualUrl ? (
                         <StudioImage
                           src={activeProject.acceptedVisualUrl}
@@ -353,65 +765,65 @@ export const CreationsView: React.FC = () => {
                       {selectedConcept.paletteHexes.map((hex, idx) => (
                         <span
                           key={idx}
-                          className="w-6 h-6 border border-[#E5DFD5]"
+                          className="w-6 h-6 rounded-md border border-[#E3DBD0]"
                           style={{ backgroundColor: hex }}
                         />
                       ))}
-                      <span className="text-xs text-[#5C564F] ml-1">
+                      <span className="text-xs text-[#5F5950] ml-1">
                         {selectedConcept.cutLabel}
                       </span>
                     </div>
                   </div>
 
-                  <div className="lg:col-span-7 min-w-0 bg-white border border-[#E5DFD5] p-6 space-y-5">
+                  <div className="lg:col-span-7 min-w-0 rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-6 space-y-5">
                     <div>
-                      <p className="text-xs text-[#8C7355]">
+                      <p className="text-xs text-[#7A6347]">
                         {t.styles[selectedConcept.style]} · {selectedConcept.silhouette}
                       </p>
-                      <h3 className="font-editorial text-2xl text-[#141413] mt-1">
+                      <h3 className="font-editorial text-2xl sm:text-3xl text-[#1D1C19] mt-1 font-normal">
                         {selectedConcept.name}
                       </h3>
-                      <p className="text-sm text-[#5C564F] mt-2 leading-relaxed">
+                      <p className="text-sm text-[#5F5950] mt-2 leading-relaxed">
                         {selectedConcept.description}
                       </p>
                     </div>
 
                     {selectedConcept.creativeEngine && (
-                      <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 text-xs space-y-1.5">
+                      <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-4 text-xs space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="font-medium text-[#141413]">
+                          <p className="font-medium text-[#1D1C19]">
                             {selectedConcept.creativeEngine.constructionTemplateName}
                           </p>
-                          <span className="font-mono text-[#1B6B4A]">
+                          <span className="font-mono font-semibold text-[#2F4F2F]">
                             {isEn ? 'Compatibility' : 'Compatibilidade'}:{' '}
                             {selectedConcept.creativeEngine.compatibilityScore}/100
                           </span>
                         </div>
-                        <p className="text-[#5C564F]">
+                        <p className="text-[#5F5950]">
                           {selectedConcept.creativeEngine.seamArchitecture} ·{' '}
                           {selectedConcept.creativeEngine.closureSpec}
                         </p>
                         {selectedConcept.creativeEngine.preservedSourceDetails.length > 0 && (
-                          <p className="text-[#5C564F]">
-                            <span className="text-[#141413] font-medium">
+                          <p className="text-[#5F5950]">
+                            <span className="text-[#1D1C19] font-medium">
                               {isEn ? 'Preserved details:' : 'Detalhes preservados:'}
                             </span>{' '}
                             {selectedConcept.creativeEngine.preservedSourceDetails.join(' · ')}
                           </p>
                         )}
-                        <p className="text-[11px] text-[#8C7355]">
+                        <p className="text-[11px] text-[#7A6347]">
                           {selectedConcept.creativeEngine.visualDisclosure}
                         </p>
                       </div>
                     )}
 
                     {selectedConcept.refinementHistory.length > 0 && (
-                      <div className="border border-[#E5DFD5] bg-white p-3.5 text-xs space-y-1">
-                        <p className="font-medium text-[#141413]">
+                      <div className="rounded-xl border border-[#E3DBD0] bg-white p-3.5 text-xs space-y-1">
+                        <p className="font-medium text-[#1D1C19]">
                           {isEn ? 'Design Refinement History' : 'Histórico de Refinamentos do Design'}
                         </p>
                         {selectedConcept.refinementHistory.map((step, i) => (
-                          <p key={i} className="text-[#5C564F]">
+                          <p key={i} className="text-[#5F5950]">
                             {i + 1}. {step}
                           </p>
                         ))}
@@ -457,8 +869,8 @@ export const CreationsView: React.FC = () => {
               {/* TAB 3: SOURCE MATERIALS & RECOVERY SUMMARY */}
               {activeProjectTab === 'materials' && (
                 <div className="space-y-5">
-                  <div className="bg-[#F2EDE6] border border-[#E5DFD5] p-4 flex items-start gap-2.5 text-xs text-[#5C564F]">
-                    <Lock className="w-4 h-4 text-[#1B6B4A] shrink-0 mt-0.5" />
+                  <div className="rounded-xl bg-[#EFE9DE] border border-[#E3DBD0] p-4 flex items-start gap-2.5 text-xs text-[#5F5950]">
+                    <Lock className="w-4 h-4 text-[#2F4F2F] shrink-0 mt-0.5" />
                     <span>
                       {isEn
                         ? 'Privacy guarantee: only sanitized textile summaries and dimensions are retained in this project. Zero original garment photographs are stored.'
@@ -468,27 +880,30 @@ export const CreationsView: React.FC = () => {
 
                   <div className="grid md:grid-cols-2 gap-5">
                     {activeProject.sourceMaterials.map((mat) => (
-                      <article key={mat.id} className="bg-white border border-[#E5DFD5] p-5 space-y-3">
+                      <article
+                        key={mat.id}
+                        className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-5 space-y-3"
+                      >
                         <div className="flex items-center gap-3">
                           <span
-                            className="w-9 h-9 border border-[#E5DFD5] shrink-0"
+                            className="w-9 h-9 rounded-lg border border-[#E3DBD0] shrink-0"
                             style={{ backgroundColor: mat.mainColorHex }}
                           />
                           <div>
-                            <h3 className="font-editorial text-xl text-[#141413]">{mat.name}</h3>
-                            <p className="text-xs text-[#5C564F]">
+                            <h3 className="font-editorial text-xl text-[#1D1C19]">{mat.name}</h3>
+                            <p className="text-xs text-[#5F5950]">
                               {t.categories[mat.category]} · {mat.commercialSize} · {t.fabrics[mat.fabricType]} ·{' '}
                               {t.conditions[mat.condition]}
                             </p>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-3 text-xs bg-[#FAF8F5] border border-[#E5DFD5] p-3">
+                        <div className="grid grid-cols-2 gap-3 text-xs rounded-xl bg-[#F7F3EC] border border-[#E3DBD0] p-3">
                           <div>
-                            <span className="text-[#5C564F] block">
+                            <span className="text-[#5F5950] block">
                               {isEn ? 'Usable Fabric' : 'Tecido Útil'}
                             </span>
-                            <span className="font-mono text-[#141413] font-medium">
+                            <span className="font-mono text-[#1D1C19] font-medium">
                               {mat.recoveryRange
                                 ? `${cm2ToM2(mat.recoveryRange.usableMinCm2).toFixed(2)}–${cm2ToM2(
                                     mat.recoveryRange.usableMaxCm2,
@@ -497,24 +912,24 @@ export const CreationsView: React.FC = () => {
                             </span>
                           </div>
                           <div>
-                            <span className="text-[#5C564F] block">
+                            <span className="text-[#5F5950] block">
                               {isEn ? 'Provenance' : 'Origem dos Dados'}
                             </span>
-                            <span className="font-mono text-[#8C7355]">
+                            <span className="font-mono text-[#7A6347]">
                               {t.provenance[mat.provenance]}
                             </span>
                           </div>
                         </div>
 
                         <div className="text-xs space-y-1">
-                          <p className="font-medium text-[#141413]">
+                          <p className="font-medium text-[#1D1C19]">
                             {isEn ? 'Recovered Panels' : 'Painéis Recuperados'} ({mat.recoveredPanels.length})
                           </p>
-                          <ul className="divide-y divide-[#F2EDE6]">
+                          <ul className="divide-y divide-[#EFE9DE]">
                             {mat.recoveredPanels.map((panel) => (
-                              <li key={panel.id} className="py-1.5 flex justify-between gap-2 text-[#5C564F]">
+                              <li key={panel.id} className="py-1.5 flex justify-between gap-2 text-[#5F5950]">
                                 <span className="truncate">{panel.name}</span>
-                                <span className="font-mono text-[#141413] shrink-0">
+                                <span className="font-mono text-[#1D1C19] shrink-0">
                                   {panel.lengthCm}×{panel.widthCm} cm · {t.provenance[panel.provenance]}
                                 </span>
                               </li>
@@ -562,8 +977,8 @@ export const CreationsView: React.FC = () => {
                   )}
 
                   {/* Tailoring Notes */}
-                  <div className="bg-white border border-[#E5DFD5] p-5 space-y-3">
-                    <label htmlFor="workspace-atelier-notes" className="block text-xs font-medium text-[#141413]">
+                  <div className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-5 space-y-3">
+                    <label htmlFor="workspace-atelier-notes" className="block text-xs font-medium text-[#1D1C19]">
                       {isEn
                         ? 'Tailoring Notes for Quotation Request (optional)'
                         : 'Notas de Confeção para o Pedido de Orçamento (opcional)'}
@@ -578,7 +993,7 @@ export const CreationsView: React.FC = () => {
                           ? 'e.g. Desired deadline, intermediate fitting, lining preference...'
                           : 'ex.: Prazo pretendido, prova intermédia, preferência de forro...'
                       }
-                      className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3.5 py-2 text-xs text-[#141413]"
+                      className="w-full rounded-lg border border-[#DDD4C6] bg-white px-3.5 py-2.5 text-xs text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                     />
                   </div>
 
@@ -587,15 +1002,15 @@ export const CreationsView: React.FC = () => {
                     {partnerAteliers.map((atelier) => (
                       <article
                         key={atelier.id}
-                        className="bg-white border border-[#E5DFD5] p-5 flex flex-col justify-between space-y-4"
+                        className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-5 flex flex-col justify-between space-y-4"
                       >
                         <div className="space-y-2.5">
-                          <div className="flex items-center justify-between text-xs text-[#5C564F]">
+                          <div className="flex items-center justify-between text-xs text-[#5F5950]">
                             <span className="inline-flex items-center gap-1">
-                              <MapPin className="w-3.5 h-3.5 text-[#8C7355]" />
+                              <MapPin className="w-3.5 h-3.5 text-[#3A4222]" />
                               {atelier.city}
                             </span>
-                            <span className="font-mono text-[10px] px-2 py-0.5 bg-[#F2EDE6] text-[#8C7355] border border-[#E5DFD5]">
+                            <span className="font-mono text-[10px] px-2.5 py-0.5 rounded-full bg-[#EFE9DE] text-[#7A6347] border border-[#E3DBD0]">
                               {atelier.isDemoExample || !platformConfig.partnerNetworkConfigured
                                 ? isEn
                                   ? 'DEMO EXAMPLE'
@@ -605,17 +1020,17 @@ export const CreationsView: React.FC = () => {
                                   : 'PARCEIRO VERIFICADO'}
                             </span>
                           </div>
-                          <h3 className="font-editorial text-2xl text-[#141413]">{atelier.name}</h3>
-                          <p className="text-xs text-[#5C564F] leading-relaxed">
+                          <h3 className="font-editorial text-2xl text-[#1D1C19]">{atelier.name}</h3>
+                          <p className="text-xs text-[#5F5950] leading-relaxed">
                             {isEn ? atelier.bioEn : atelier.bioPt}
                           </p>
-                          <p className="text-[11px] text-[#8C7355]">{atelier.specialties.join(' · ')}</p>
+                          <p className="text-[11px] text-[#7A6347]">{atelier.specialties.join(' · ')}</p>
                         </div>
 
-                        <div className="space-y-3 pt-3 border-t border-[#E5DFD5]">
+                        <div className="space-y-3 pt-3 border-t border-[#E3DBD0]">
                           <div className="flex justify-between text-xs font-mono tabular-nums">
-                            <span className="text-[#5C564F]">€{atelier.hourlyRateEur.toFixed(2)}/h</span>
-                            <span className="text-[#141413]">
+                            <span className="text-[#5F5950]">€{atelier.hourlyRateEur.toFixed(2)}/h</span>
+                            <span className="text-[#1D1C19]">
                               ~{atelier.leadTimeDays} {isEn ? 'days' : 'dias'}
                             </span>
                           </div>
@@ -623,7 +1038,7 @@ export const CreationsView: React.FC = () => {
                             type="button"
                             disabled={submittingAtelierId === atelier.id}
                             onClick={() => void handleRequestQuote(atelier.id)}
-                            className="w-full py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
+                            className="w-full py-2.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-xs font-medium hover:bg-[#2E351A] disabled:opacity-50 transition-colors cursor-pointer"
                           >
                             {submittingAtelierId === atelier.id
                               ? t.common.loading
@@ -636,20 +1051,20 @@ export const CreationsView: React.FC = () => {
 
                   {/* Project Quotations */}
                   <div className="space-y-3">
-                    <h3 className="font-editorial text-xl text-[#141413]">
+                    <h3 className="font-editorial text-xl text-[#1D1C19]">
                       {t.atelier.quotationsTitle} ({projectQuotations.length})
                     </h3>
                     {projectQuotations.length === 0 ? (
-                      <p className="text-xs text-[#5C564F] bg-white border border-[#E5DFD5] p-5">
+                      <p className="text-xs text-[#5F5950] rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-5">
                         {isEn
                           ? 'No quotation requests for this project yet.'
                           : 'Ainda não existem pedidos de orçamento para este projeto.'}
                       </p>
                     ) : (
-                      <div className="bg-white border border-[#E5DFD5] overflow-x-auto">
+                      <div className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] overflow-x-auto">
                         <table className="w-full text-left border-collapse text-xs">
                           <thead>
-                            <tr className="border-b border-[#E5DFD5] text-[#5C564F]">
+                            <tr className="border-b border-[#E3DBD0] text-[#5F5950]">
                               <th className="py-3 px-4 font-medium">Ateliê</th>
                               <th className="py-3 px-3 font-medium text-right">
                                 {isEn ? 'Indicative / Quoted' : 'Estimado / Proposto'}
@@ -658,26 +1073,26 @@ export const CreationsView: React.FC = () => {
                               <th className="py-3 px-4 font-medium text-right">{isEn ? 'Action' : 'Ação'}</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-[#F2EDE6]">
+                          <tbody className="divide-y divide-[#EFE9DE]">
                             {projectQuotations.map((q) => (
                               <tr key={q.id}>
-                                <td className="py-3 px-4 font-medium text-[#141413]">
+                                <td className="py-3 px-4 font-medium text-[#1D1C19]">
                                   {q.atelierName}
                                   {q.isDemoSimulation && (
-                                    <span className="ml-2 font-mono text-[10px] px-1.5 py-0.5 bg-[#F2EDE6] text-[#8C7355]">
+                                    <span className="ml-2 font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#EFE9DE] text-[#7A6347]">
                                       {isEn ? 'SIMULATION' : 'SIMULAÇÃO'}
                                     </span>
                                   )}
                                 </td>
-                                <td className="py-3 px-3 font-mono text-right text-[#141413]">
+                                <td className="py-3 px-3 font-mono text-right text-[#1D1C19]">
                                   {q.quotedTotalEur !== null
                                     ? `€${q.quotedTotalEur.toFixed(2)}`
                                     : `~€${q.estimatedTotalEur.toFixed(2)}`}
                                 </td>
-                                <td className="py-3 px-3 font-mono text-[#8C7355]">{q.status}</td>
+                                <td className="py-3 px-3 font-mono text-[#7A6347]">{q.status}</td>
                                 <td className="py-3 px-4 text-right">
                                   {q.status === 'approved' ? (
-                                    <span className="text-[#1B6B4A] inline-flex items-center gap-1">
+                                    <span className="text-[#2F4F2F] inline-flex items-center gap-1">
                                       <CheckCircle2 className="w-3.5 h-3.5" />
                                       {isEn ? 'Approved' : 'Aprovado'}
                                     </span>
@@ -685,7 +1100,7 @@ export const CreationsView: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => void approveQuotation(q.id)}
-                                      className="px-3 py-1.5 bg-[#141413] text-[#FAF8F5] text-xs hover:bg-[#2B2A27] cursor-pointer"
+                                      className="px-3.5 py-1.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-xs hover:bg-[#2E351A] transition-colors cursor-pointer"
                                     >
                                       {t.atelier.approveQuote}
                                     </button>

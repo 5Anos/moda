@@ -16,6 +16,12 @@ const BASE = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '
 
 export const STUDIO_ASSETS = {
   heroAtelier: `${BASE}src/assets/images/hero_atelier_upcycling_1796751266426.jpg`,
+  editorialHeroCircular: `${BASE}src/assets/images/editorial_hero_circular_1796834863603.jpg`,
+  editorialAuthMannequin: `${BASE}src/assets/images/editorial_auth_mannequin_1796834864194.jpg`,
+  editorialBannerAtelier: `${BASE}src/assets/images/editorial_banner_atelier_1796834865565.jpg`,
+  editorialBannerProjects: `${BASE}src/assets/images/editorial_banner_projects_1796834865240.jpg`,
+  editorialSidebarCraft: `${BASE}src/assets/images/editorial_sidebar_craft_1796834866799.jpg`,
+  editorialProcessFabric: `${BASE}src/assets/images/editorial_process_fabric_1796834867579.jpg`,
   denimJeans: `${BASE}src/assets/images/garment_denim_jeans_1796751268857.jpg`,
   blackSkirt: `${BASE}src/assets/images/garment_black_skirt_1796751268090.jpg`,
   whiteShirt: `${BASE}src/assets/images/garment_white_shirt_1796751268813.jpg`,

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  CloudUpload,
   Columns,
   Edit3,
   Lock,
@@ -19,6 +20,7 @@ import {
   Trash2,
   Upload,
   Wand2,
+  X,
 } from 'lucide-react';
 import { useStudio } from '../../context/StudioContext';
 import type {
@@ -47,6 +49,7 @@ import {
 import { AtelierReverieCreativeEngine } from '../../engine/creative/atelierCreativeEngine';
 import { sampleDominantColorFromPhotoUrl } from '../../engine/realisticGarmentCompositor';
 import { cm2ToM2 } from '../../engine/textileRecovery';
+import { STUDIO_ASSETS } from '../../data/seedStudio';
 import { StudioImage, TechnicalFlatIllustration } from '../GarmentIllustration';
 import { PanelInspectionDrawer } from './PanelInspectionDrawer';
 
@@ -227,6 +230,7 @@ export const CreationStudioView: React.FC = () => {
   const [draft, setDraft] = useState<DraftGarmentForm>(() => emptyDraft(language));
   const [editingGarmentId, setEditingGarmentId] = useState<string | null>(null);
   const [selectedAngle, setSelectedAngle] = useState<PhotoAngle>('front');
+  const [isDraggingPhotos, setIsDraggingPhotos] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [analyzingAi, setAnalyzingAi] = useState(false);
   const [aiAnalyzeError, setAiAnalyzeError] = useState<string | null>(null);
@@ -252,10 +256,25 @@ export const CreationStudioView: React.FC = () => {
   const [customTitle, setCustomTitle] = useState('');
   const [accepting, setAccepting] = useState(false);
 
-  const steps: Array<{ id: CreationStep; num: string; label: string }> = [
-    { id: 'sources', num: '1', label: t.create.stepSources },
-    { id: 'design_brief', num: '2', label: t.create.stepBrief },
-    { id: 'proposals', num: '3', label: t.create.stepProposals },
+  const steps: Array<{ id: CreationStep; num: string; title: string; subtitle: string }> = [
+    {
+      id: 'sources',
+      num: '1',
+      title: isEn ? 'Materials' : 'Materiais',
+      subtitle: isEn ? 'Your clothes & usable fabric' : 'As suas roupas e o tecido disponível',
+    },
+    {
+      id: 'design_brief',
+      num: '2',
+      title: isEn ? 'Preferences' : 'Preferências',
+      subtitle: isEn ? 'What you would like to create' : 'O que gostaria de criar',
+    },
+    {
+      id: 'proposals',
+      num: '3',
+      title: isEn ? 'Proposals' : 'Propostas',
+      subtitle: isEn ? 'Our 3 tailored suggestions' : 'As nossas 3 sugestões',
+    },
   ];
 
   // Live automatic recovery estimate for current draft garment (Module 2)
@@ -380,10 +399,8 @@ export const CreationStudioView: React.FC = () => {
   };
 
   // ==================== STEP 1 HANDLERS ====================
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const processPhotoFiles = async (files: File[]) => {
     setPhotoError(null);
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = '';
     if (files.length === 0) return;
 
     const remainingSlots = MAX_PHOTOS_PER_GARMENT - draft.tempPhotos.length;
@@ -426,6 +443,21 @@ export const CreationStudioView: React.FC = () => {
         }
       }
     }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    await processPhotoFiles(files);
+  };
+
+  const handleDropPhotos = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingPhotos(false);
+    const files = Array.from(e.dataTransfer.files ?? []).filter((f) =>
+      f.type.startsWith('image/'),
+    );
+    await processPhotoFiles(files);
   };
 
   const handleRemoveDraftPhoto = (photoId: string) => {
@@ -811,75 +843,117 @@ export const CreationStudioView: React.FC = () => {
     return isEn ? 'Lower confidence' : 'Confiança reduzida';
   };
 
+  const currentStepIndex = steps.findIndex((s) => s.id === session.step);
+
   return (
-    <div className="space-y-8">
-      {/* Header & Session Actions */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E5DFD5] pb-6">
-        <div className="space-y-1.5">
-          <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
-            {t.create.title}
-          </h1>
-          <p className="text-sm text-[#5C564F] max-w-2xl">{t.create.subtitle}</p>
-          <p className="text-xs text-[#1B6B4A] flex items-center gap-1.5 pt-1">
-            <Lock className="w-3.5 h-3.5 shrink-0" />
-            <span>{t.create.privacyBanner}</span>
-          </p>
-        </div>
+    <div className="space-y-6">
+      {/* Editorial Atelier Hero Banner (Reference 4) */}
+      <section className="relative overflow-hidden rounded-2xl border border-[#292F17]/20 bg-[#292F17] min-h-[168px] sm:min-h-[192px] flex items-center">
+        <img
+          src={STUDIO_ASSETS.editorialBannerAtelier}
+          alt={isEn ? 'Atelier Reverie dress form draped in olive linen' : 'Manequim do Atelier Reverie com linho verde-oliva'}
+          className="absolute inset-0 w-full h-full object-cover object-right opacity-95 pointer-events-none select-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-[#232914]/96 via-[#2A3117]/86 via-56% to-[#2A3117]/25 pointer-events-none"
+        />
+        <div className="relative z-10 w-full px-6 sm:px-9 py-6 sm:py-7 flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+          <div className="max-w-xl space-y-2">
+            <h1 className="font-editorial text-3xl sm:text-4xl lg:text-[2.65rem] text-[#FAF7F2] font-normal leading-tight tracking-tight">
+              {isEn ? 'Create a New Garment' : 'Criar uma Nova Peça'}
+            </h1>
+            <p className="text-sm text-[#E5DFD2] leading-relaxed max-w-lg">
+              {isEn
+                ? 'Transform your existing clothes into a unique, sustainable, made-to-measure design.'
+                : 'Transforme as suas roupas num design único, sustentável e feito à sua medida.'}
+            </p>
+            <p className="text-[11px] text-[#C7D2B3] flex items-center gap-1.5 pt-0.5">
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>{t.create.privacyBanner}</span>
+            </p>
+          </div>
 
-        <div className="flex flex-wrap gap-2 shrink-0">
-          {session.sourceGarments.length === 0 && (
-            <button
-              type="button"
-              onClick={loadDemoSessionGarments}
-              className="px-4 py-2.5 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] transition-colors cursor-pointer"
-            >
-              {t.create.loadDemoPack}
-            </button>
-          )}
-          {session.hasUnsavedChanges && (
-            <button
-              type="button"
-              onClick={discardCreationSession}
-              className="px-4 py-2.5 border border-[#E5DFD5] bg-white text-[#5C564F] text-xs hover:text-[#A82424] hover:border-[#A82424] transition-colors cursor-pointer"
-            >
-              {t.create.discardSession}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 3-Step Guided Stepper */}
-      <nav aria-label="Creation steps" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {steps.map((s) => {
-          const active = session.step === s.id;
-          const locked = s.id !== 'sources' && session.sourceGarments.length === 0;
-          return (
-            <button
-              key={s.id}
-              type="button"
-              disabled={locked}
-              onClick={() => setSessionStep(s.id)}
-              className={`flex items-center gap-3 px-4 py-3.5 border text-left transition-colors ${
-                active
-                  ? 'border-[#141413] bg-[#141413] text-[#FAF8F5]'
-                  : locked
-                    ? 'border-[#E5DFD5] bg-[#F2EDE6]/60 text-[#A8A095] cursor-not-allowed'
-                    : 'border-[#E5DFD5] bg-white text-[#141413] hover:border-[#8C7355] cursor-pointer'
-              }`}
-            >
-              <span
-                className={`w-6 h-6 flex items-center justify-center text-xs font-mono border shrink-0 ${
-                  active
-                    ? 'border-[#C7B8A1] bg-[#C7B8A1] text-[#141413] font-semibold'
-                    : 'border-[#E5DFD5] text-[#5C564F]'
-                }`}
+          <div className="flex flex-wrap gap-2.5 shrink-0">
+            {session.sourceGarments.length === 0 && (
+              <button
+                type="button"
+                onClick={loadDemoSessionGarments}
+                className="px-4 py-2.5 rounded-lg bg-[#FAF7F2] text-[#1D1C19] text-xs font-medium hover:bg-[#EFE9DE] transition-colors cursor-pointer"
               >
-                {s.num}
-              </span>
-              <span className="text-xs font-medium leading-snug">{s.label}</span>
-            </button>
-          );
-        })}
+                {t.create.loadDemoPack}
+              </button>
+            )}
+            {session.hasUnsavedChanges && (
+              <button
+                type="button"
+                onClick={discardCreationSession}
+                className="px-4 py-2.5 rounded-lg border border-[#FAF7F2]/30 bg-[#232914]/55 text-[#FAF7F2] text-xs hover:bg-[#9E2A2B]/80 hover:border-transparent transition-colors cursor-pointer"
+              >
+                {t.create.discardSession}
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Refined Horizontal Numbered Stepper (Reference 4) */}
+      <nav
+        aria-label={isEn ? 'Creation steps' : 'Passos de criação'}
+        className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl px-4 sm:px-6 py-4"
+      >
+        <ol className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4">
+          {steps.map((s, idx) => {
+            const active = session.step === s.id;
+            const completed = idx < currentStepIndex;
+            const locked = s.id !== 'sources' && session.sourceGarments.length === 0;
+            return (
+              <React.Fragment key={s.id}>
+                <li className="flex-1 min-w-0">
+                  <button
+                    type="button"
+                    disabled={locked}
+                    onClick={() => setSessionStep(s.id)}
+                    className={`w-full flex items-center gap-3 text-left rounded-xl px-2.5 py-2 transition-colors ${
+                      locked
+                        ? 'opacity-50 cursor-not-allowed'
+                        : active
+                          ? 'bg-[#F3EFE6] cursor-pointer'
+                          : 'hover:bg-[#F7F3EC] cursor-pointer'
+                    }`}
+                  >
+                    <span
+                      className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 transition-colors ${
+                        active
+                          ? 'bg-[#3A4222] text-[#FAF7F2]'
+                          : completed
+                            ? 'bg-[#E6EDE0] text-[#2F4F2F] border border-[#C9D8BE]'
+                            : 'bg-[#FDFBF7] text-[#5F5950] border border-[#D4CBBF]'
+                      }`}
+                    >
+                      {completed ? <Check className="w-4 h-4" /> : s.num}
+                    </span>
+                    <span className="min-w-0">
+                      <span
+                        className={`block text-sm font-medium leading-tight truncate ${
+                          active ? 'text-[#1D1C19]' : 'text-[#5F5950]'
+                        }`}
+                      >
+                        {s.title}
+                      </span>
+                      <span className="block text-[11px] text-[#7A7368] truncate mt-0.5">
+                        {s.subtitle}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+                {idx < steps.length - 1 && (
+                  <li aria-hidden="true" className="hidden md:block w-10 lg:w-16 h-px bg-[#E3DBD0] shrink-0" />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </ol>
       </nav>
 
       {/* ==================== STEP 1: SOURCE GARMENTS ==================== */}
@@ -888,21 +962,23 @@ export const CreationStudioView: React.FC = () => {
           {/* Left: Garment Form */}
           <form
             onSubmit={handleSaveGarmentToSession}
-            className="lg:col-span-7 bg-white border border-[#E5DFD5] p-6 space-y-6"
+            className="lg:col-span-7 bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 sm:p-7 space-y-6"
           >
-            <div className="flex items-center justify-between gap-3 border-b border-[#E5DFD5] pb-4">
+            <div className="flex items-start justify-between gap-3 border-b border-[#E3DBD0] pb-4">
               <div>
-                <h2 className="font-editorial text-2xl text-[#141413] font-normal">
+                <h2 className="font-editorial text-2xl sm:text-[1.75rem] text-[#1D1C19] font-normal">
                   {editingGarmentId
                     ? isEn
                       ? 'Edit Source Garment'
                       : 'Editar Peça de Origem'
-                    : t.create.addSourceGarment}
+                    : isEn
+                      ? '1. Your Materials'
+                      : '1. Os seus Materiais'}
                 </h2>
-                <p className="text-xs text-[#5C564F] mt-1">
+                <p className="text-xs text-[#5F5950] mt-1 leading-relaxed">
                   {isEn
-                    ? 'Select garment type and commercial size — we calculate a realistic usable fabric range automatically.'
-                    : 'Selecione o tipo de peça e o tamanho comercial — calculamos automaticamente um intervalo realista de tecido aproveitável.'}
+                    ? 'Add the clothes you want to reuse. We identify recoverable panels, assess fabric condition, and estimate realistic usable ranges automatically.'
+                    : 'Adicione as peças que gostaria de reutilizar. Identificamos os painéis recuperáveis, avaliamos o estado do tecido e estimamos o aproveitamento de forma realista.'}
                 </p>
               </div>
               {editingGarmentId && (
@@ -912,34 +988,63 @@ export const CreationStudioView: React.FC = () => {
                     setEditingGarmentId(null);
                     setDraft(emptyDraft(language));
                   }}
-                  className="text-xs text-[#5C564F] hover:text-[#141413] underline cursor-pointer"
+                  className="text-xs text-[#5F5950] hover:text-[#1D1C19] underline cursor-pointer shrink-0"
                 >
                   {t.common.cancel}
                 </button>
               )}
             </div>
 
-            {/* Temporary Photographs */}
+            {/* Warm Dashed Drag-and-Drop Photo Zone (Reference 4) */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-medium text-[#141413]">
+                <label className="text-xs font-medium text-[#1D1C19]">
                   {isEn ? 'Temporary Photographs (Optional)' : 'Fotografias Temporárias (Opcional)'}
                 </label>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={selectedAngle}
-                    onChange={(e) => setSelectedAngle(e.target.value as PhotoAngle)}
-                    className="bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-1.5 text-xs text-[#141413]"
-                  >
-                    {PHOTO_ANGLES.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {isEn ? a.en : a.pt}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] transition-colors cursor-pointer">
+                <select
+                  aria-label={isEn ? 'Photograph angle' : 'Ângulo da fotografia'}
+                  value={selectedAngle}
+                  onChange={(e) => setSelectedAngle(e.target.value as PhotoAngle)}
+                  className="bg-white border border-[#DDD4C6] rounded-lg px-2.5 py-1.5 text-xs text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
+                >
+                  {PHOTO_ANGLES.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {isEn ? a.en : a.pt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingPhotos(true);
+                }}
+                onDragLeave={() => setIsDraggingPhotos(false)}
+                onDrop={handleDropPhotos}
+                className={`rounded-2xl border-2 border-dashed p-5 sm:p-6 text-center transition-colors ${
+                  isDraggingPhotos
+                    ? 'border-[#3A4222] bg-[#E9ECE0]/50'
+                    : 'border-[#CFC5B5] bg-[#F7F3EC]/85 hover:border-[#3A4222]/55'
+                }`}
+              >
+                <div className="flex flex-col items-center gap-2.5">
+                  <div className="w-11 h-11 rounded-full bg-[#EFE9DE] flex items-center justify-center text-[#3A4222]">
+                    <CloudUpload className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="font-editorial text-lg text-[#1D1C19]">
+                      {isEn ? 'Upload your clothes' : 'Carregar as suas roupas'}
+                    </p>
+                    <p className="text-xs text-[#5F5950] mt-0.5">
+                      {isEn
+                        ? 'Drag and drop photographs here or select from your device'
+                        : 'Arraste e largue as fotografias aqui ou selecione no seu computador'}
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-xs font-medium hover:bg-[#2E351A] transition-colors cursor-pointer mt-1">
                     <Upload className="w-3.5 h-3.5" />
-                    {isEn ? 'Upload' : 'Carregar'}
+                    <span>{isEn ? 'Select photographs' : 'Selecionar fotografias'}</span>
                     <input
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
@@ -948,40 +1053,48 @@ export const CreationStudioView: React.FC = () => {
                       className="hidden"
                     />
                   </label>
+                  <p className="text-[11px] text-[#7A7368]">
+                    {isEn
+                      ? `Up to ${MAX_PHOTOS_PER_GARMENT} temporary photos per garment · Stay in browser memory only`
+                      : `Até ${MAX_PHOTOS_PER_GARMENT} fotografias temporárias por peça · Ficam apenas na memória da sessão`}
+                  </p>
                 </div>
               </div>
 
               {photoError && (
-                <p className="text-xs text-[#A82424] border border-[#A82424]/30 bg-[#FEF2F2] px-3 py-2">
+                <p className="text-xs text-[#9E2A2B] border border-[#9E2A2B]/30 bg-[#FBEAEA] rounded-lg px-3 py-2">
                   {photoError}
                 </p>
               )}
 
               {draft.tempPhotos.length > 0 && (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
                     {draft.tempPhotos.map((p) => (
-                      <div key={p.id} className="relative border border-[#E5DFD5] bg-[#FAF8F5]">
+                      <div
+                        key={p.id}
+                        className="relative rounded-xl overflow-hidden border border-[#E3DBD0] bg-[#F7F3EC] aspect-square"
+                      >
                         <img
                           src={p.objectUrl}
                           alt={p.caption || p.angle}
-                          className="w-full h-24 object-cover"
+                          className="w-full h-full object-cover"
                         />
                         <button
                           type="button"
                           onClick={() => handleRemoveDraftPhoto(p.id)}
                           aria-label={t.common.delete}
-                          className="absolute top-1 right-1 p-1 bg-white/90 text-[#141413] hover:text-[#A82424] cursor-pointer"
+                          className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[#1D1C19]/80 text-[#FAF7F2] hover:bg-[#9E2A2B] flex items-center justify-center transition-colors cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     ))}
                   </div>
 
                   {/* Local Proprietary Visual Analysis (Zero External AI) */}
-                  <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-3.5 space-y-2.5">
-                    <p className="text-xs text-[#5C564F]">
+                  <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-3.5 space-y-2.5">
+                    <p className="text-xs text-[#5F5950] leading-relaxed">
                       {isEn
                         ? 'Atelier Reverie analyzes dominant color tones and surface cues directly inside your browser — zero photographs are ever transmitted to external AI services.'
                         : 'O Atelier Reverie analisa tonalidades dominantes e pistas visuais diretamente no seu navegador — nenhuma fotografia é enviada para serviços de IA externos.'}
@@ -990,14 +1103,14 @@ export const CreationStudioView: React.FC = () => {
                       type="button"
                       disabled={analyzingAi}
                       onClick={handleAnalyzePhotosInternally}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#3A4222] bg-white text-[#3A4222] text-xs font-medium hover:bg-[#E9ECE0] disabled:opacity-50 transition-colors cursor-pointer"
                     >
-                      <Wand2 className="w-3.5 h-3.5 text-[#8C7355]" />
+                      <Wand2 className="w-3.5 h-3.5" />
                       {analyzingAi ? t.create.aiAnalyzing : t.create.aiAnalyzeBtn}
                     </button>
-                    {aiAnalyzeError && <p className="text-xs text-[#A82424]">{aiAnalyzeError}</p>}
+                    {aiAnalyzeError && <p className="text-xs text-[#9E2A2B]">{aiAnalyzeError}</p>}
                     {draft.aiAnalysis && (
-                      <p className="text-xs text-[#1B6B4A]">{draft.aiAnalysis.confidenceNote}</p>
+                      <p className="text-xs text-[#2F4F2F]">{draft.aiAnalysis.confidenceNote}</p>
                     )}
                   </div>
                 </div>
@@ -1007,7 +1120,7 @@ export const CreationStudioView: React.FC = () => {
             {/* Core Simple Fields */}
             <div className="grid sm:grid-cols-2 gap-4 text-xs">
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Garment Type' : 'Tipo de Peça'}
                 </label>
                 <select
@@ -1015,7 +1128,7 @@ export const CreationStudioView: React.FC = () => {
                   onChange={(e) =>
                     setDraft((prev) => ({ ...prev, category: e.target.value as GarmentCategory }))
                   }
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                 >
                   {SOURCE_CATEGORIES.map((cat) => (
                     <option key={cat} value={cat}>
@@ -1026,7 +1139,7 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Garment Name (Optional)' : 'Nome da Peça (Opcional)'}
                 </label>
                 <input
@@ -1034,12 +1147,12 @@ export const CreationStudioView: React.FC = () => {
                   value={draft.name}
                   onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
                   placeholder={isEn ? 'e.g. Vintage Indigo Jeans' : 'ex.: Calças de Ganga Índigo'}
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] placeholder:text-[#9A9185] focus:border-[#3A4222] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Commercial Size' : 'Tamanho Comercial'}
                 </label>
                 <select
@@ -1050,7 +1163,7 @@ export const CreationStudioView: React.FC = () => {
                       commercialSize: e.target.value as CommercialSize,
                     }))
                   }
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                 >
                   {COMMERCIAL_SIZES.map((sz) => (
                     <option key={sz} value={sz}>
@@ -1069,7 +1182,7 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'European Sizing Profile' : 'Perfil de Tamanhos (EU)'}
                 </label>
                 <select
@@ -1080,7 +1193,7 @@ export const CreationStudioView: React.FC = () => {
                       sizingProfile: e.target.value as SizingProfile,
                     }))
                   }
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                 >
                   {SIZING_PROFILES.map((sp) => (
                     <option key={sp.id} value={sp.id}>
@@ -1091,7 +1204,7 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Main Fabric' : 'Tecido Principal'}
                 </label>
                 <select
@@ -1099,7 +1212,7 @@ export const CreationStudioView: React.FC = () => {
                   onChange={(e) =>
                     setDraft((prev) => ({ ...prev, fabricType: e.target.value as FabricType }))
                   }
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                 >
                   {FABRIC_TYPES.map((f) => (
                     <option key={f} value={f}>
@@ -1110,7 +1223,7 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Condition' : 'Estado da Peça'}
                 </label>
                 <select
@@ -1121,7 +1234,7 @@ export const CreationStudioView: React.FC = () => {
                       condition: e.target.value as GarmentCondition,
                     }))
                   }
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                 >
                   {(['excellent', 'good', 'fair', 'worn'] as GarmentCondition[]).map((c) => (
                     <option key={c} value={c}>
@@ -1132,7 +1245,7 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Color & Swatch' : 'Cor Principal'}
                 </label>
                 <div className="flex items-center gap-2">
@@ -1142,19 +1255,19 @@ export const CreationStudioView: React.FC = () => {
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, mainColorHex: e.target.value }))
                     }
-                    className="w-10 h-9 bg-white border border-[#E5DFD5] cursor-pointer"
+                    className="w-11 h-10 bg-white border border-[#DDD4C6] rounded-lg p-0.5 cursor-pointer"
                   />
                   <input
                     type="text"
                     value={draft.mainColor}
                     onChange={(e) => setDraft((prev) => ({ ...prev, mainColor: e.target.value }))}
-                    className="flex-1 bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                    className="flex-1 bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Brand (Optional)' : 'Marca (Opcional)'}
                 </label>
                 <input
@@ -1162,28 +1275,28 @@ export const CreationStudioView: React.FC = () => {
                   value={draft.brand}
                   onChange={(e) => setDraft((prev) => ({ ...prev, brand: e.target.value }))}
                   placeholder={isEn ? 'e.g. Levi’s, Zara, Massimo Dutti' : 'ex.: Levi’s, Zara, Massimo Dutti'}
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] placeholder:text-[#9A9185] focus:border-[#3A4222] focus:outline-none"
                 />
               </div>
             </div>
 
             {/* Automatic Live Recovery Range Banner */}
-            <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 space-y-2">
+            <div className="rounded-xl border border-[#DDD4C6] bg-[#F7F3EC] p-4 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium text-[#141413]">
+                <p className="text-sm font-medium text-[#1D1C19]">
                   {isEn
                     ? draftRecoveryPreview.range.summaryEn
                     : draftRecoveryPreview.range.summaryPt}
                 </p>
                 <span
-                  className={`px-2 py-0.5 text-[10px] font-mono border ${confidenceStyle(
+                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium border ${confidenceStyle(
                     draftRecoveryPreview.range.confidence,
                   )}`}
                 >
                   {confidenceLabel(draftRecoveryPreview.range.confidence)}
                 </span>
               </div>
-              <p className="text-xs text-[#5C564F] leading-relaxed">
+              <p className="text-xs text-[#5F5950] leading-relaxed">
                 {isEn
                   ? draftRecoveryPreview.range.confidenceReasonEn
                   : draftRecoveryPreview.range.confidenceReasonPt}
@@ -1191,35 +1304,35 @@ export const CreationStudioView: React.FC = () => {
             </div>
 
             {/* Optional Collapsed Drawer: "Tenho as medidas exatas" */}
-            <div className="border border-[#E5DFD5] bg-[#FAF8F5]">
+            <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowExactMeasurementsDrawer((v) => !v)}
-                className="w-full flex items-center justify-between px-4 py-3 text-left text-xs font-medium text-[#141413] hover:bg-[#F2EDE6] cursor-pointer"
+                className="w-full flex items-center justify-between px-4 py-3 text-left text-xs font-medium text-[#1D1C19] hover:bg-[#EFE9DE] transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
-                  <Ruler className="w-4 h-4 text-[#8C7355]" />
+                  <Ruler className="w-4 h-4 text-[#3A4222]" />
                   {isEn
                     ? 'I know the exact garment measurements (Optional)'
                     : 'Tenho as medidas exatas da peça (Opcional)'}
                 </span>
                 {showExactMeasurementsDrawer ? (
-                  <ChevronUp className="w-4 h-4 text-[#5C564F]" />
+                  <ChevronUp className="w-4 h-4 text-[#5F5950]" />
                 ) : (
-                  <ChevronDown className="w-4 h-4 text-[#5C564F]" />
+                  <ChevronDown className="w-4 h-4 text-[#5F5950]" />
                 )}
               </button>
 
               {showExactMeasurementsDrawer && (
-                <div className="px-4 pb-4 pt-3 border-t border-[#E5DFD5] bg-white space-y-3">
-                  <p className="text-xs text-[#5C564F]">
+                <div className="px-4 pb-4 pt-3 border-t border-[#E3DBD0] bg-[#FDFBF7] space-y-3">
+                  <p className="text-xs text-[#5F5950]">
                     {isEn
                       ? 'Optional flat garment dimensions refine the recovery range estimate (tagged as user-reported flat dimensions, not disassembled panels).'
                       : 'Medidas opcionais da peça estendida afinam a estimativa (identificadas como medidas gerais informadas por si, distintas de painéis desmanchados).'}
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                     <div>
-                      <label className="block text-[#5C564F] mb-1">
+                      <label className="block text-[#5F5950] mb-1">
                         {isEn ? 'Length (cm)' : 'Comprimento (cm)'}
                       </label>
                       <input
@@ -1229,11 +1342,11 @@ export const CreationStudioView: React.FC = () => {
                         value={draft.lengthCm}
                         onChange={(e) => setDraft((prev) => ({ ...prev, lengthCm: e.target.value }))}
                         placeholder="—"
-                        className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 font-mono text-[#141413]"
+                        className="w-full bg-white border border-[#DDD4C6] rounded-lg px-2.5 py-2 font-mono text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-[#5C564F] mb-1">
+                      <label className="block text-[#5F5950] mb-1">
                         {isEn ? 'Width (cm)' : 'Largura (cm)'}
                       </label>
                       <input
@@ -1243,11 +1356,11 @@ export const CreationStudioView: React.FC = () => {
                         value={draft.widthCm}
                         onChange={(e) => setDraft((prev) => ({ ...prev, widthCm: e.target.value }))}
                         placeholder="—"
-                        className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 font-mono text-[#141413]"
+                        className="w-full bg-white border border-[#DDD4C6] rounded-lg px-2.5 py-2 font-mono text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-[#5C564F] mb-1">
+                      <label className="block text-[#5F5950] mb-1">
                         {isEn ? 'Waist (cm)' : 'Cintura (cm)'}
                       </label>
                       <input
@@ -1257,11 +1370,11 @@ export const CreationStudioView: React.FC = () => {
                         value={draft.waistCm}
                         onChange={(e) => setDraft((prev) => ({ ...prev, waistCm: e.target.value }))}
                         placeholder="—"
-                        className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 font-mono text-[#141413]"
+                        className="w-full bg-white border border-[#DDD4C6] rounded-lg px-2.5 py-2 font-mono text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-[#5C564F] mb-1">
+                      <label className="block text-[#5F5950] mb-1">
                         {isEn ? 'Chest (cm)' : 'Peito (cm)'}
                       </label>
                       <input
@@ -1271,7 +1384,7 @@ export const CreationStudioView: React.FC = () => {
                         value={draft.chestCm}
                         onChange={(e) => setDraft((prev) => ({ ...prev, chestCm: e.target.value }))}
                         placeholder="—"
-                        className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 font-mono text-[#141413]"
+                        className="w-full bg-white border border-[#DDD4C6] rounded-lg px-2.5 py-2 font-mono text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1281,7 +1394,7 @@ export const CreationStudioView: React.FC = () => {
 
             <button
               type="submit"
-              className="w-full py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-3 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               {editingGarmentId
@@ -1294,52 +1407,62 @@ export const CreationStudioView: React.FC = () => {
             </button>
           </form>
 
-          {/* Right: Session Garments Summary */}
+          {/* Right: Session Garments Summary + Material Analysis Cards */}
           <div className="lg:col-span-5 space-y-5">
-            <div className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-editorial text-xl text-[#141413] font-normal">
+            <div className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-editorial text-2xl text-[#1D1C19] font-normal">
                   {isEn ? 'Selected Clothes' : 'Roupa Selecionada'} ({session.sourceGarments.length})
                 </h2>
                 {session.sourceGarments.length > 0 && (
-                  <span className="text-xs font-mono text-[#8C7355] tabular-nums">
+                  <span className="text-xs font-mono font-medium px-2.5 py-1 rounded-full bg-[#E9ECE0] text-[#2F4F2F] tabular-nums">
                     {formatM2(sessionRecoveryTotals.minCm2)}–{formatM2(sessionRecoveryTotals.maxCm2)} m²
                   </span>
                 )}
               </div>
 
               {session.sourceGarments.length === 0 ? (
-                <div className="border border-dashed border-[#E5DFD5] bg-[#FAF8F5] p-6 text-center space-y-2">
-                  <p className="text-xs text-[#5C564F]">
+                <div className="rounded-xl border border-dashed border-[#CFC5B5] bg-[#F7F3EC] p-6 text-center space-y-3">
+                  <p className="text-xs text-[#5F5950] leading-relaxed">
                     {isEn
-                      ? 'Add 1 or more garments on the left, or load 4 example garments to test immediately.'
-                      : 'Adicione 1 ou mais peças à esquerda, ou carregue 4 peças de exemplo para experimentar de imediato.'}
+                      ? 'Add 1 or more garments on the left, or load 4 example garments to test the Material Analysis immediately.'
+                      : 'Adicione 1 ou mais peças à esquerda, ou carregue 4 peças de exemplo para experimentar a Análise do Material de imediato.'}
                   </p>
+                  <button
+                    type="button"
+                    onClick={loadDemoSessionGarments}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#3A4222] bg-white text-[#3A4222] text-xs font-medium hover:bg-[#E9ECE0] transition-colors cursor-pointer"
+                  >
+                    {t.create.loadDemoPack}
+                  </button>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                   {session.sourceGarments.map((g) => (
-                    <div key={g.id} className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 space-y-3">
+                    <div
+                      key={g.id}
+                      className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-4 space-y-3"
+                    >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
                           {g.tempPhotos[0]?.objectUrl ? (
                             <img
                               src={g.tempPhotos[0].objectUrl}
                               alt={g.name}
-                              className="w-12 h-12 object-cover border border-[#E5DFD5] shrink-0"
+                              className="w-12 h-12 rounded-lg object-cover border border-[#E3DBD0] shrink-0"
                             />
                           ) : (
                             <span
-                              className="w-10 h-10 border border-[#E5DFD5] shrink-0"
+                              className="w-11 h-11 rounded-lg border border-[#E3DBD0] shrink-0"
                               style={{ backgroundColor: g.mainColorHex }}
                             />
                           )}
                           <div className="min-w-0">
-                            <p className="text-sm font-medium text-[#141413] truncate">{g.name}</p>
-                            <p className="text-[11px] text-[#5C564F]">
+                            <p className="text-sm font-medium text-[#1D1C19] truncate">{g.name}</p>
+                            <p className="text-[11px] text-[#5F5950]">
                               {t.categories[g.category]} · {g.commercialSize} · {t.fabrics[g.fabricType]}
                             </p>
-                            <p className="text-[11px] font-mono text-[#8C7355] mt-0.5">
+                            <p className="text-[11px] font-mono text-[#3A4222] mt-0.5 tabular-nums">
                               {g.recoveryRange
                                 ? `${isEn ? 'Approx.' : 'Aprox.'} ${formatM2(
                                     g.recoveryRange.usableMinCm2,
@@ -1353,7 +1476,7 @@ export const CreationStudioView: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleEditExistingGarment(g)}
-                            className="p-1.5 text-[#5C564F] hover:text-[#141413] cursor-pointer"
+                            className="p-1.5 rounded-md text-[#5F5950] hover:text-[#1D1C19] hover:bg-white cursor-pointer transition-colors"
                             title={t.common.edit}
                           >
                             <Edit3 className="w-4 h-4" />
@@ -1361,7 +1484,7 @@ export const CreationStudioView: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => removeSessionSourceGarment(g.id)}
-                            className="p-1.5 text-[#5C564F] hover:text-[#A82424] cursor-pointer"
+                            className="p-1.5 rounded-md text-[#5F5950] hover:text-[#9E2A2B] hover:bg-white cursor-pointer transition-colors"
                             title={t.common.delete}
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1369,7 +1492,7 @@ export const CreationStudioView: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Expandable Component-Level Usability, Damage & Optional Measurement Drawer */}
+                      {/* Editorial Visual Material Analysis + Expandable Panel Editor */}
                       <PanelInspectionDrawer
                         garment={g}
                         isExpanded={editingPanelsGarmentId === g.id}
@@ -1389,9 +1512,9 @@ export const CreationStudioView: React.FC = () => {
                 type="button"
                 disabled={session.sourceGarments.length === 0}
                 onClick={() => setSessionStep('design_brief')}
-                className="w-full py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-3.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span>{isEn ? 'Continue to Step 2' : 'Avançar para o Passo 2'}</span>
+                <span>{isEn ? 'Continue to Preferences' : 'Continuar'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -1403,21 +1526,21 @@ export const CreationStudioView: React.FC = () => {
       {session.step === 'design_brief' && (
         <div className="grid lg:grid-cols-12 gap-6 items-start">
           {/* Left: Target Garment, Independent Target Size, Cut & Styles */}
-          <div className="lg:col-span-8 bg-white border border-[#E5DFD5] p-6 space-y-6">
+          <div className="lg:col-span-8 bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 sm:p-7 space-y-6">
             <div>
-              <h2 className="font-editorial text-2xl text-[#141413] font-normal">
-                {t.create.stepBrief}
+              <h2 className="font-editorial text-2xl sm:text-[1.75rem] text-[#1D1C19] font-normal">
+                {isEn ? '2. What would you like to create?' : '2. O que gostaria de criar?'}
               </h2>
-              <p className="text-xs text-[#5C564F] mt-1">
+              <p className="text-xs text-[#5F5950] mt-1 leading-relaxed">
                 {isEn
-                  ? 'Choose the new garment type, its independent target size and fit, cut, and style.'
-                  : 'Escolha o tipo de nova peça, o tamanho e caimento pretendidos (independentes das peças de origem), o corte e o estilo.'}
+                  ? 'Define the new garment type, its independent target size and fit, cut, and aesthetic style.'
+                  : 'Defina o tipo de peça, o tamanho e caimento pretendidos (independentes das peças de origem), o corte e o estilo.'}
               </p>
             </div>
 
             {/* Target Category */}
             <div className="space-y-2.5">
-              <label className="block text-xs font-medium text-[#141413]">
+              <label className="block text-xs font-medium text-[#1D1C19]">
                 {t.create.targetCategoryLabel}
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1428,13 +1551,14 @@ export const CreationStudioView: React.FC = () => {
                       key={cat}
                       type="button"
                       onClick={() => handleSelectTargetCategory(cat)}
-                      className={`px-3 py-2.5 text-xs border text-left transition-colors cursor-pointer ${
+                      className={`px-3 py-2.5 rounded-lg text-xs border text-left transition-colors cursor-pointer flex items-center justify-between gap-1.5 ${
                         active
-                          ? 'border-[#141413] bg-[#141413] text-[#FAF8F5] font-medium'
-                          : 'border-[#E5DFD5] bg-[#FAF8F5] text-[#141413] hover:border-[#8C7355]'
+                          ? 'border-[#3A4222] bg-[#3A4222] text-[#FAF7F2] font-medium'
+                          : 'border-[#DDD4C6] bg-white text-[#1D1C19] hover:border-[#3A4222]/60'
                       }`}
                     >
-                      {t.targetCategories[cat]}
+                      <span className="truncate">{t.targetCategories[cat]}</span>
+                      {active && <Check className="w-3.5 h-3.5 shrink-0" />}
                     </button>
                   );
                 })}
@@ -1442,17 +1566,17 @@ export const CreationStudioView: React.FC = () => {
             </div>
 
             {/* Independent Target Size, Profile & Fit */}
-            <div className="grid sm:grid-cols-3 gap-4 border-t border-[#E5DFD5] pt-5 text-xs">
+            <div className="grid sm:grid-cols-3 gap-4 border-t border-[#E3DBD0] pt-5 text-xs">
               <div>
-                <label className="block text-[#5C564F] mb-1">
-                  {isEn ? 'Target Size (New Garment)' : 'Tamanho da Nova Peça'}
+                <label className="block text-[#5F5950] font-medium mb-1.5">
+                  {isEn ? 'Target Size (EU)' : 'Tamanho (EU)'}
                 </label>
                 <select
                   value={session.brief.targetSize || 'M'}
                   onChange={(e) =>
                     updateSessionBrief({ targetSize: e.target.value as CommercialSize })
                   }
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                 >
                   {TARGET_SIZES.map((sz) => (
                     <option key={sz} value={sz}>
@@ -1463,7 +1587,7 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Target Sizing Profile' : 'Perfil de Tamanhos Alvo'}
                 </label>
                 <select
@@ -1473,7 +1597,7 @@ export const CreationStudioView: React.FC = () => {
                       targetSizingProfile: e.target.value as SizingProfile,
                     })
                   }
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                 >
                   {SIZING_PROFILES.map((sp) => (
                     <option key={sp.id} value={sp.id}>
@@ -1484,7 +1608,7 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Desired Fit' : 'Caimento Pretendido'}
                 </label>
                 <select
@@ -1492,7 +1616,7 @@ export const CreationStudioView: React.FC = () => {
                   onChange={(e) =>
                     updateSessionBrief({ targetFit: e.target.value as TargetFit })
                   }
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                 >
                   {TARGET_FITS.map((fit) => (
                     <option key={fit.id} value={fit.id}>
@@ -1504,9 +1628,9 @@ export const CreationStudioView: React.FC = () => {
             </div>
 
             {/* Dynamic Cut Catalog */}
-            <div className="space-y-2.5 border-t border-[#E5DFD5] pt-5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-medium text-[#141413]">
+            <div className="space-y-2.5 border-t border-[#E3DBD0] pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-medium text-[#1D1C19]">
                   {t.create.dynamicCutLabel}
                 </label>
                 <button
@@ -1521,10 +1645,10 @@ export const CreationStudioView: React.FC = () => {
                       ),
                     })
                   }
-                  className={`px-3 py-1 text-xs border cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
                     session.brief.targetCutId === AI_RECOMMEND_CUT_ID
-                      ? 'border-[#141413] bg-[#141413] text-[#FAF8F5]'
-                      : 'border-[#E5DFD5] bg-[#FAF8F5] text-[#5C564F] hover:text-[#141413]'
+                      ? 'border-[#3A4222] bg-[#3A4222] text-[#FAF7F2] font-medium'
+                      : 'border-[#DDD4C6] bg-white text-[#5F5950] hover:text-[#1D1C19] hover:border-[#3A4222]/50'
                   }`}
                 >
                   {t.create.aiRecommendCutLabel}
@@ -1543,14 +1667,14 @@ export const CreationStudioView: React.FC = () => {
                           targetCutLabel: isEn ? cut.labelEn : cut.labelPt,
                         })
                       }
-                      className={`p-3 border text-left transition-colors cursor-pointer ${
+                      className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
                         active
-                          ? 'border-[#141413] bg-[#F2EDE6] text-[#141413]'
-                          : 'border-[#E5DFD5] bg-white text-[#141413] hover:border-[#8C7355]'
+                          ? 'border-[#3A4222] bg-[#E9ECE0]/70 text-[#1D1C19]'
+                          : 'border-[#E3DBD0] bg-white text-[#1D1C19] hover:border-[#3A4222]/50'
                       }`}
                     >
                       <p className="text-xs font-medium">{isEn ? cut.labelEn : cut.labelPt}</p>
-                      <p className="text-[11px] text-[#5C564F] mt-0.5 leading-snug">
+                      <p className="text-[11px] text-[#5F5950] mt-0.5 leading-snug">
                         {isEn ? cut.descriptionEn : cut.descriptionPt}
                       </p>
                     </button>
@@ -1559,9 +1683,9 @@ export const CreationStudioView: React.FC = () => {
               </div>
             </div>
 
-            {/* Aesthetic Styles */}
-            <div className="space-y-2.5 border-t border-[#E5DFD5] pt-5">
-              <label className="block text-xs font-medium text-[#141413]">
+            {/* Aesthetic Styles (Reference 4 tactile olive chips) */}
+            <div className="space-y-2.5 border-t border-[#E3DBD0] pt-5">
+              <label className="block text-xs font-medium text-[#1D1C19]">
                 {t.create.stylesLabel}
               </label>
               <div className="flex flex-wrap gap-2">
@@ -1572,13 +1696,14 @@ export const CreationStudioView: React.FC = () => {
                       key={style}
                       type="button"
                       onClick={() => handleToggleStyle(style)}
-                      className={`px-3 py-1.5 text-xs border transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs border transition-colors cursor-pointer ${
                         active
-                          ? 'border-[#141413] bg-[#141413] text-[#FAF8F5] font-medium'
-                          : 'border-[#E5DFD5] bg-[#FAF8F5] text-[#5C564F] hover:border-[#8C7355] hover:text-[#141413]'
+                          ? 'border-[#3A4222] bg-[#3A4222] text-[#FAF7F2] font-medium'
+                          : 'border-[#DDD4C6] bg-white text-[#5F5950] hover:border-[#3A4222]/60 hover:text-[#1D1C19]'
                       }`}
                     >
-                      {t.styles[style]}
+                      <span>{t.styles[style]}</span>
+                      {active && <Check className="w-3.5 h-3.5" />}
                     </button>
                   );
                 })}
@@ -1586,9 +1711,9 @@ export const CreationStudioView: React.FC = () => {
             </div>
 
             {/* Length, Complexity & Description */}
-            <div className="grid sm:grid-cols-2 gap-4 border-t border-[#E5DFD5] pt-5 text-xs">
+            <div className="grid sm:grid-cols-2 gap-4 border-t border-[#E3DBD0] pt-5 text-xs">
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Garment Length' : 'Comprimento'}
                 </label>
                 <select
@@ -1598,7 +1723,7 @@ export const CreationStudioView: React.FC = () => {
                       length: e.target.value as 'mini' | 'midi' | 'maxi' | 'cropped' | 'standard',
                     })
                   }
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                 >
                   <option value="cropped">{isEn ? 'Cropped' : 'Curto (Cropped)'}</option>
                   <option value="mini">Mini</option>
@@ -1609,7 +1734,7 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5C564F] mb-1">
+                <label className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Construction Complexity' : 'Complexidade de Construção'}
                 </label>
                 <select
@@ -1619,7 +1744,7 @@ export const CreationStudioView: React.FC = () => {
                       complexity: e.target.value as 'simple' | 'intermediate' | 'couture',
                     })
                   }
-                  className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                  className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                 >
                   <option value="simple">{isEn ? 'Simple / DIY' : 'Simples / DIY'}</option>
                   <option value="intermediate">{isEn ? 'Tailored Atelier' : 'Ateliê Intermédio'}</option>
@@ -1629,38 +1754,40 @@ export const CreationStudioView: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs text-[#5C564F] mb-1">{t.create.dreamLabel}</label>
+              <label className="block text-xs font-medium text-[#5F5950] mb-1.5">
+                {t.create.dreamLabel}
+              </label>
               <textarea
                 rows={3}
                 value={session.brief.dreamDescription}
                 onChange={(e) => updateSessionBrief({ dreamDescription: e.target.value })}
                 placeholder={t.create.dreamPlaceholder}
-                className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3.5 py-2.5 text-sm text-[#1D1C19] placeholder:text-[#9A9185] focus:border-[#3A4222] focus:outline-none"
               />
             </div>
 
             {/* Optional Personal Body Measurements Drawer */}
-            <div className="border border-[#E5DFD5] bg-[#FAF8F5]">
+            <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowBodyMeasurementsDrawer((v) => !v)}
-                className="w-full flex items-center justify-between px-4 py-3 text-left text-xs font-medium text-[#141413] hover:bg-[#F2EDE6] cursor-pointer"
+                className="w-full flex items-center justify-between px-4 py-3 text-left text-xs font-medium text-[#1D1C19] hover:bg-[#EFE9DE] transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
-                  <Ruler className="w-4 h-4 text-[#8C7355]" />
+                  <Ruler className="w-4 h-4 text-[#3A4222]" />
                   {isEn
                     ? 'Personalize with body measurements (Optional)'
                     : 'Personalizar com medidas corporais (Opcional)'}
                 </span>
                 {showBodyMeasurementsDrawer ? (
-                  <ChevronUp className="w-4 h-4 text-[#5C564F]" />
+                  <ChevronUp className="w-4 h-4 text-[#5F5950]" />
                 ) : (
-                  <ChevronDown className="w-4 h-4 text-[#5C564F]" />
+                  <ChevronDown className="w-4 h-4 text-[#5F5950]" />
                 )}
               </button>
 
               {showBodyMeasurementsDrawer && (
-                <div className="px-4 pb-4 pt-3 border-t border-[#E5DFD5] bg-white space-y-3 text-xs">
+                <div className="px-4 pb-4 pt-3 border-t border-[#E3DBD0] bg-[#FDFBF7] space-y-3 text-xs">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {(
                       [
@@ -1671,7 +1798,7 @@ export const CreationStudioView: React.FC = () => {
                       ] as const
                     ).map(([field, label]) => (
                       <div key={field}>
-                        <label className="block text-[#5C564F] mb-1">{label}</label>
+                        <label className="block text-[#5F5950] mb-1">{label}</label>
                         <input
                           type="number"
                           value={session.bodyMeasurements[field] ?? ''}
@@ -1683,17 +1810,17 @@ export const CreationStudioView: React.FC = () => {
                             })
                           }
                           placeholder="—"
-                          className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 font-mono text-[#141413]"
+                          className="w-full bg-white border border-[#DDD4C6] rounded-lg px-2.5 py-2 font-mono text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                         />
                       </div>
                     ))}
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-[#5C564F] cursor-pointer">
+                  <label className="flex items-center gap-2 text-xs text-[#5F5950] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={session.saveBodyToProfile}
                       onChange={(e) => setSessionSaveBodyToProfile(e.target.checked)}
-                      className="accent-[#141413]"
+                      className="accent-[#3A4222]"
                     />
                     <span>{t.create.saveBodyToProfileLabel}</span>
                   </label>
@@ -1704,48 +1831,48 @@ export const CreationStudioView: React.FC = () => {
 
           {/* Right: Live Target Size vs Available Source Fabric Comparison */}
           <div className="lg:col-span-4 space-y-5">
-            <div className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-              <p className="text-xs font-medium text-[#8C7355]">
+            <div className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 space-y-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#3A4222]">
                 {isEn ? 'Target vs. Source Fabric Check' : 'Verificação de Tecido Alvo vs. Origem'}
               </p>
 
               <div className="space-y-3 text-xs">
-                <div className="flex items-center justify-between border-b border-[#F2EDE6] pb-2">
-                  <span className="text-[#5C564F]">
+                <div className="flex items-center justify-between border-b border-[#EFE9DE] pb-2.5">
+                  <span className="text-[#5F5950]">
                     {isEn ? 'Available source fabric' : 'Tecido de origem estimado'}
                   </span>
-                  <span className="font-mono text-[#141413] font-medium tabular-nums">
+                  <span className="font-mono text-[#1D1C19] font-semibold tabular-nums">
                     {formatM2(sessionRecoveryTotals.minCm2)}–{formatM2(sessionRecoveryTotals.maxCm2)} m²
                   </span>
                 </div>
-                <div className="flex items-center justify-between border-b border-[#F2EDE6] pb-2">
-                  <span className="text-[#5C564F]">
+                <div className="flex items-center justify-between border-b border-[#EFE9DE] pb-2.5">
+                  <span className="text-[#5F5950]">
                     {isEn ? 'Estimated target need' : 'Necessidade da nova peça'}
                   </span>
-                  <span className="font-mono text-[#8C7355] font-medium tabular-nums">
+                  <span className="font-mono text-[#3A4222] font-semibold tabular-nums">
                     {formatM2(targetRequirement.requiredAreaMinCm2)}–
                     {formatM2(targetRequirement.requiredAreaMaxCm2)} m²
                   </span>
                 </div>
               </div>
 
-              <div className="bg-[#FAF8F5] border border-[#E5DFD5] p-3.5 space-y-1.5 text-xs text-[#5C564F]">
-                <p className="text-[11px] font-medium text-[#141413]">
+              <div className="rounded-xl bg-[#F7F3EC] border border-[#E3DBD0] p-3.5 space-y-1.5 text-xs text-[#5F5950]">
+                <p className="text-[11px] font-semibold text-[#1D1C19]">
                   {isEn ? 'Estimated Finished Dimensions' : 'Dimensões Acabadas Estimadas'}
                 </p>
                 <p>
                   {isEn ? 'Chest/Bust' : 'Peito/Busto'}:{' '}
-                  <span className="font-mono text-[#141413]">{targetRequirement.finishedBustOrChestCm} cm</span> ·{' '}
+                  <span className="font-mono text-[#1D1C19]">{targetRequirement.finishedBustOrChestCm} cm</span> ·{' '}
                   {isEn ? 'Waist' : 'Cintura'}:{' '}
-                  <span className="font-mono text-[#141413]">{targetRequirement.finishedWaistCm} cm</span>
+                  <span className="font-mono text-[#1D1C19]">{targetRequirement.finishedWaistCm} cm</span>
                 </p>
                 <p>
                   {isEn ? 'Hips' : 'Anca'}:{' '}
-                  <span className="font-mono text-[#141413]">{targetRequirement.finishedHipsCm} cm</span> ·{' '}
+                  <span className="font-mono text-[#1D1C19]">{targetRequirement.finishedHipsCm} cm</span> ·{' '}
                   {isEn ? 'Length' : 'Comprimento'}:{' '}
-                  <span className="font-mono text-[#141413]">{targetRequirement.finishedLengthCm} cm</span>
+                  <span className="font-mono text-[#1D1C19]">{targetRequirement.finishedLengthCm} cm</span>
                 </p>
-                <p className="text-[11px] text-[#5C564F] pt-1">
+                <p className="text-[11px] text-[#5F5950] pt-1 leading-relaxed">
                   {isEn ? targetRequirement.explanationEn : targetRequirement.explanationPt}
                 </p>
               </div>
@@ -1755,7 +1882,7 @@ export const CreationStudioView: React.FC = () => {
                   briefFeasibilityAssessment.tier === 'feasible_with_additional_materials') && (
                   <div
                     role="status"
-                    className="border border-[#A15C07]/40 bg-[#FEF6EC] p-3.5 text-xs text-[#A15C07] space-y-1.5"
+                    className="rounded-xl border border-[#EAD3AC] bg-[#FBF1DF] p-3.5 text-xs text-[#8A4F0B] space-y-1.5"
                   >
                     <div className="flex items-start gap-2 font-medium">
                       <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -1775,7 +1902,7 @@ export const CreationStudioView: React.FC = () => {
                         : briefFeasibilityAssessment.summaryPt}
                     </p>
                     {briefFeasibilityAssessment.recommendedAdaptedCategory && (
-                      <p className="font-medium text-[#141413]">
+                      <p className="font-medium text-[#1D1C19]">
                         {isEn
                           ? `In Step 3, Proposal 1 will be adapted into a feasible ${t.targetCategories[briefFeasibilityAssessment.recommendedAdaptedCategory]}, while Proposal 2 specifies the exact extra fabric (+${briefFeasibilityAssessment.shortfallM2.toFixed(2)} m²).`
                           : `No Passo 3, a Proposta 1 será adaptada para um(a) ${t.targetCategories[briefFeasibilityAssessment.recommendedAdaptedCategory]} exequível, enquanto a Proposta 2 indica o tecido complementar exato (+${briefFeasibilityAssessment.shortfallM2.toFixed(2)} m²).`}
@@ -1786,31 +1913,31 @@ export const CreationStudioView: React.FC = () => {
 
               {/* Proprietary Module 6: Live Textile & Construction Compatibility Preview */}
               {session.sourceGarments.length > 0 && (
-                <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-3.5 space-y-2 text-xs">
+                <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-3.5 space-y-2 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-[#141413]">
+                    <span className="font-medium text-[#1D1C19]">
                       {isEn ? 'Atelier Textile Compatibility' : 'Compatibilidade Têxtil Atelier'}
                     </span>
                     <span
                       className={`font-mono font-semibold ${
                         briefCompatibilityPreview.overallScore >= 80
-                          ? 'text-[#1B6B4A]'
+                          ? 'text-[#2F4F2F]'
                           : briefCompatibilityPreview.overallScore >= 60
-                            ? 'text-[#8C7355]'
-                            : 'text-[#A15C07]'
+                            ? 'text-[#7A6347]'
+                            : 'text-[#8A4F0B]'
                       }`}
                     >
                       {briefCompatibilityPreview.overallScore}/100
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#5C564F] leading-relaxed">
+                  <p className="text-[11px] text-[#5F5950] leading-relaxed">
                     {isEn
                       ? briefCompatibilityPreview.summaryEn
                       : briefCompatibilityPreview.summaryPt}
                   </p>
                   {briefCompatibilityPreview.preservedSourceDetails.length > 0 && (
-                    <p className="text-[11px] text-[#141413]">
-                      <span className="text-[#8C7355]">
+                    <p className="text-[11px] text-[#1D1C19]">
+                      <span className="text-[#7A6347] font-medium">
                         {isEn ? 'Preservable details:' : 'Detalhes preserváveis:'}
                       </span>{' '}
                       {briefCompatibilityPreview.preservedSourceDetails.slice(0, 2).join(' · ')}
@@ -1823,18 +1950,18 @@ export const CreationStudioView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setSessionStep('proposals')}
-                  className="w-full py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-3.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <span>{isEn ? 'Continue to Step 3' : 'Avançar para o Passo 3'}</span>
+                  <span>{isEn ? 'Continue to Proposals' : 'Continuar para Propostas'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setSessionStep('sources')}
-                  className="w-full py-2.5 border border-[#E5DFD5] bg-white text-[#5C564F] text-xs hover:text-[#141413] flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-2.5 rounded-lg border border-[#DDD4C6] bg-white text-[#5F5950] text-xs font-medium hover:text-[#1D1C19] hover:border-[#3A4222]/50 flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Back to Source Clothes' : 'Voltar à Roupa de Origem'}</span>
+                  <span>{isEn ? 'Back to Materials' : 'Voltar aos Materiais'}</span>
                 </button>
               </div>
             </div>
@@ -1846,18 +1973,18 @@ export const CreationStudioView: React.FC = () => {
       {session.step === 'proposals' && (
         <div className="space-y-6">
           {/* Unified Proprietary Atelier Reverie Creative Engine Bar */}
-          <div className="bg-white border border-[#E5DFD5] p-6 space-y-4">
+          <div className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div>
-                <p className="text-[11px] font-mono text-[#8C7355]">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-[#3A4222]">
                   {isEn
-                    ? 'ATELIER REVERIE CREATIVE ENGINE · 3 DISTINCT PROPOSALS'
-                    : 'MOTOR CRIATIVO ATELIER REVERIE · 3 PROPOSTAS DISTINTAS'}
+                    ? 'Atelier Reverie Creative Engine · 3 Distinct Proposals'
+                    : 'Motor Criativo Atelier Reverie · 3 Propostas Distintas'}
                 </p>
-                <h2 className="font-editorial text-2xl text-[#141413] font-normal mt-0.5">
+                <h2 className="font-editorial text-2xl sm:text-[1.75rem] text-[#1D1C19] font-normal mt-0.5">
                   {t.create.proposalsTitle}
                 </h2>
-                <p className="text-xs text-[#5C564F] mt-1">
+                <p className="text-xs text-[#5F5950] mt-1">
                   {t.targetCategories[session.brief.targetCategory]} ·{' '}
                   {isEn ? 'Target Size' : 'Tamanho Alvo'} {session.brief.targetSize} ·{' '}
                   {session.brief.targetCutLabel} · {session.sourceGarments.length}{' '}
@@ -1870,9 +1997,9 @@ export const CreationStudioView: React.FC = () => {
                   type="button"
                   disabled={generatingProposals}
                   onClick={() => handleRunProprietaryEngine({ nextSeedOffset: 0 })}
-                  className="px-5 py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
+                  className="px-5 py-3 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] disabled:opacity-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
                 >
-                  <Sparkles className="w-4 h-4 text-[#C7B8A1]" />
+                  <Sparkles className="w-4 h-4 text-[#DCE3C8]" />
                   <span>
                     {generatingProposals ? t.create.generating : t.create.generateLocalBtn}
                   </span>
@@ -1883,7 +2010,7 @@ export const CreationStudioView: React.FC = () => {
                     type="button"
                     disabled={generatingProposals}
                     onClick={() => handleRunProprietaryEngine({ nextSeedOffset: 1 })}
-                    className="px-5 py-3 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
+                    className="px-4 py-3 rounded-lg border border-[#3A4222] bg-white text-[#3A4222] text-xs font-medium hover:bg-[#E9ECE0] disabled:opacity-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
                   >
                     <RefreshCw className={`w-4 h-4 ${generatingProposals ? 'animate-spin' : ''}`} />
                     <span>{t.create.regenerateVariationsBtn}</span>
@@ -1895,7 +2022,7 @@ export const CreationStudioView: React.FC = () => {
             {generationError && (
               <div
                 role="alert"
-                className="border border-[#A82424]/35 bg-[#FEF2F2] px-4 py-3 text-xs text-[#A82424] flex items-start gap-2.5"
+                className="rounded-xl border border-[#ECCACA] bg-[#FBEAEA] px-4 py-3 text-xs text-[#9E2A2B] flex items-start gap-2.5"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{generationError}</span>
@@ -1908,7 +2035,7 @@ export const CreationStudioView: React.FC = () => {
                 briefFeasibilityAssessment.tier === 'feasible_with_additional_materials') && (
                 <div
                   role="status"
-                  className="border border-[#A15C07]/40 bg-[#FEF6EC] px-4 py-3 text-xs text-[#A15C07] space-y-1"
+                  className="rounded-xl border border-[#EAD3AC] bg-[#FBF1DF] px-4 py-3 text-xs text-[#8A4F0B] space-y-1"
                 >
                   <p className="font-medium flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -1918,7 +2045,7 @@ export const CreationStudioView: React.FC = () => {
                         : 'A Viabilidade Têxtil Controla o Design — Propostas Adaptadas com Rigor'}
                     </span>
                   </p>
-                  <p className="text-[#5C564F]">
+                  <p className="text-[#5F5950]">
                     {isEn
                       ? briefFeasibilityAssessment.summaryEn
                       : briefFeasibilityAssessment.summaryPt}
@@ -1927,16 +2054,16 @@ export const CreationStudioView: React.FC = () => {
               )}
 
             {session.generationMode && (
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5DFD5] pt-3 text-xs text-[#5C564F]">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E3DBD0] pt-3.5 text-xs text-[#5F5950]">
                 <div className="space-y-0.5">
-                  <span className="inline-flex items-center gap-2 text-[#141413]">
-                    <ShieldCheck className="w-4 h-4 text-[#1B6B4A] shrink-0" />
+                  <span className="inline-flex items-center gap-2 text-[#1D1C19]">
+                    <ShieldCheck className="w-4 h-4 text-[#2F4F2F] shrink-0" />
                     {isEn
                       ? 'Atelier Reverie Proprietary Intelligence (12 Internal Modules · 0 External AI Calls · Procedural Visual Previews)'
                       : 'Inteligência Proprietária Atelier Reverie (12 Módulos Internos · 0 Chamadas IA Externas · Pré-visualizações Procedimentais)'}
                   </span>
                   {selectedProposal?.creativeEngine?.differentiationSummary && (
-                    <p className="text-[11px] text-[#8C7355] pl-6">
+                    <p className="text-[11px] text-[#7A6347] pl-6">
                       {selectedProposal.creativeEngine.differentiationSummary}
                     </p>
                   )}
@@ -1945,7 +2072,7 @@ export const CreationStudioView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowCompareModal(true)}
-                    className="inline-flex items-center gap-1.5 text-[#141413] font-medium underline cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-[#3A4222] font-medium underline cursor-pointer"
                   >
                     <Columns className="w-3.5 h-3.5" />
                     {t.create.compareBtn}
@@ -1972,13 +2099,13 @@ export const CreationStudioView: React.FC = () => {
                       setCustomTitle(proposal.name);
                       setVisualNote(null);
                     }}
-                    className={`text-left border transition-colors bg-white flex flex-col overflow-hidden cursor-pointer ${
+                    className={`text-left border rounded-2xl transition-all bg-[#FDFBF7] flex flex-col overflow-hidden cursor-pointer ${
                       isSelected
-                        ? 'border-[#141413] ring-1 ring-[#141413]'
-                        : 'border-[#E5DFD5] hover:border-[#8C7355]'
+                        ? 'border-[#3A4222] ring-2 ring-[#3A4222]/25 shadow-sm'
+                        : 'border-[#E3DBD0] hover:border-[#3A4222]/55'
                     }`}
                   >
-                    <div className="relative h-64 bg-[#F2EDE6] overflow-hidden">
+                    <div className="relative h-64 bg-[#EFE9DE] overflow-hidden">
                       {proposal.previewImageUrl ? (
                         <StudioImage
                           src={proposal.previewImageUrl}
@@ -1986,7 +2113,7 @@ export const CreationStudioView: React.FC = () => {
                           className="w-full h-full object-cover object-top"
                         />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center p-4 bg-[#FAF8F5]">
+                        <div className="w-full h-full flex items-center justify-center p-4 bg-[#F7F3EC]">
                           <TechnicalFlatIllustration
                             concept={proposal}
                             view="front"
@@ -1994,16 +2121,16 @@ export const CreationStudioView: React.FC = () => {
                           />
                         </div>
                       )}
-                      <span className="absolute top-3 left-3 px-2.5 py-1 bg-[#141413]/90 text-[#FAF8F5] text-[10px] font-mono">
+                      <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[#292F17]/90 text-[#FAF7F2] text-[10px] font-mono">
                         {isEn ? `Option 0${index + 1}` : `Proposta 0${index + 1}`}
                       </span>
-                      <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-white/90 border border-[#E5DFD5] text-[#5C564F] text-[9px] font-mono">
+                      <span className="absolute bottom-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-[#FDFBF7]/92 border border-[#E3DBD0] text-[#5F5950] text-[9px] font-mono">
                         {isEn
                           ? 'Procedural Preview (Not Generative AI)'
                           : 'Pré-visualização Procedimental'}
                       </span>
                       {isSelected && (
-                        <span className="absolute top-3 right-3 px-2 py-1 bg-[#1B6B4A] text-white text-[10px] font-medium inline-flex items-center gap-1">
+                        <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-[#3A4222] text-[#FAF7F2] text-[10px] font-medium inline-flex items-center gap-1">
                           <Check className="w-3 h-3" />
                           {isEn ? 'Selected' : 'Selecionada'}
                         </span>
@@ -2013,16 +2140,16 @@ export const CreationStudioView: React.FC = () => {
                     <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                       <div>
                         {adaptedFrom && (
-                          <span className="inline-block mb-1.5 px-2 py-0.5 bg-[#FEF6EC] border border-[#A15C07]/35 text-[#A15C07] font-mono text-[10px]">
+                          <span className="inline-block mb-1.5 px-2 py-0.5 rounded-md bg-[#FBF1DF] border border-[#EAD3AC] text-[#8A4F0B] font-mono text-[10px]">
                             {isEn
                               ? `Adapted: ${t.targetCategories[adaptedFrom]} → ${t.targetCategories[proposal.targetCategory]}`
                               : `Adaptada: ${t.targetCategories[adaptedFrom]} → ${t.targetCategories[proposal.targetCategory]}`}
                           </span>
                         )}
-                        <h3 className="font-editorial text-xl text-[#141413] leading-snug">
+                        <h3 className="font-editorial text-xl text-[#1D1C19] leading-snug">
                           {proposal.name}
                         </h3>
-                        <p className="text-xs text-[#5C564F] mt-1 line-clamp-2">
+                        <p className="text-xs text-[#5F5950] mt-1 line-clamp-2 leading-relaxed">
                           {proposal.description}
                         </p>
                       </div>
@@ -2031,15 +2158,15 @@ export const CreationStudioView: React.FC = () => {
                           {proposal.paletteHexes.slice(0, 4).map((hex, i) => (
                             <span
                               key={`${proposal.id}-hex-${i}`}
-                              className="w-4 h-4 border border-[#E5DFD5]"
+                              className="w-4 h-4 rounded-sm border border-[#E3DBD0]"
                               style={{ backgroundColor: hex }}
                             />
                           ))}
-                          <span className="text-[11px] text-[#5C564F] ml-1 truncate">
+                          <span className="text-[11px] text-[#5F5950] ml-1 truncate">
                             {proposal.cutLabel}
                           </span>
                         </div>
-                        <p className="text-[10px] font-mono text-[#8C7355]">{stageLabel}</p>
+                        <p className="text-[10px] font-mono text-[#7A6347]">{stageLabel}</p>
                       </div>
                     </div>
                   </button>
@@ -2052,7 +2179,7 @@ export const CreationStudioView: React.FC = () => {
           {selectedProposal && (
             <div className="grid lg:grid-cols-12 gap-6 items-start">
               {/* Visual Inspector */}
-              <div className="lg:col-span-5 bg-white border border-[#E5DFD5] p-5 space-y-4">
+              <div className="lg:col-span-5 bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-5 space-y-4">
                 <div className="flex flex-wrap gap-1.5">
                   {(
                     [
@@ -2067,10 +2194,10 @@ export const CreationStudioView: React.FC = () => {
                       key={tabId}
                       type="button"
                       onClick={() => setPreviewTab(tabId)}
-                      className={`px-2.5 py-1.5 text-xs border cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
                         previewTab === tabId
-                          ? 'border-[#141413] bg-[#141413] text-[#FAF8F5]'
-                          : 'border-[#E5DFD5] bg-[#FAF8F5] text-[#5C564F] hover:text-[#141413]'
+                          ? 'border-[#3A4222] bg-[#3A4222] text-[#FAF7F2] font-medium'
+                          : 'border-[#DDD4C6] bg-white text-[#5F5950] hover:text-[#1D1C19]'
                       }`}
                     >
                       {label}
@@ -2078,31 +2205,31 @@ export const CreationStudioView: React.FC = () => {
                   ))}
                 </div>
 
-                <div className="border border-[#E5DFD5] bg-[#FAF8F5] min-h-[360px] flex items-center justify-center overflow-hidden">
+                <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] min-h-[360px] flex items-center justify-center overflow-hidden">
                   {previewTab === 'realistic' && selectedProposal.previewImageUrl ? (
                     <StudioImage
                       src={selectedProposal.previewImageUrl}
                       alt={selectedProposal.name}
-                      className="w-full max-h-[460px] object-contain bg-[#F2EDE6]"
+                      className="w-full max-h-[460px] object-contain bg-[#EFE9DE]"
                     />
                   ) : previewTab === 'swatches' ? (
                     <div className="p-5 w-full space-y-3">
-                      <p className="text-xs font-medium text-[#8C7355]">
+                      <p className="text-xs font-medium text-[#3A4222]">
                         {isEn ? 'Source Fabric Allocation' : 'Alocação dos Tecidos de Origem'}
                       </p>
                       {selectedProposal.fabricAllocations.map((alloc, i) => (
                         <div
                           key={`${alloc.garmentId}-${i}`}
-                          className="flex items-start gap-3 border border-[#E5DFD5] p-3 bg-white"
+                          className="flex items-start gap-3 rounded-xl border border-[#E3DBD0] p-3 bg-white"
                         >
                           <span
-                            className="w-8 h-8 border border-[#E5DFD5] shrink-0 mt-0.5"
+                            className="w-8 h-8 rounded-md border border-[#E3DBD0] shrink-0 mt-0.5"
                             style={{ backgroundColor: alloc.colorHex }}
                           />
                           <div className="text-xs">
-                            <p className="font-medium text-[#141413]">{alloc.garmentName}</p>
-                            <p className="text-[#5C564F] mt-0.5">{alloc.roleInDesign}</p>
-                            <p className="text-[11px] font-mono text-[#8C7355] mt-0.5">
+                            <p className="font-medium text-[#1D1C19]">{alloc.garmentName}</p>
+                            <p className="text-[#5F5950] mt-0.5">{alloc.roleInDesign}</p>
+                            <p className="text-[11px] font-mono text-[#7A6347] mt-0.5">
                               {alloc.estimatedAreaCm2 !== null
                                 ? `${cm2ToM2(alloc.estimatedAreaCm2)} m²`
                                 : isEn
@@ -2124,23 +2251,23 @@ export const CreationStudioView: React.FC = () => {
                   )}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-[11px] bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-[#5C564F]">
-                  <span className="font-mono text-[#141413]">
+                <div className="flex items-center justify-between gap-2 text-[11px] rounded-lg bg-[#F7F3EC] border border-[#E3DBD0] px-3 py-2 text-[#5F5950]">
+                  <span className="font-mono text-[#1D1C19]">
                     {isEn
                       ? 'Procedural Preview (Not Generative AI)'
                       : 'Pré-visualização Procedimental (Não é IA Generativa)'}
                   </span>
-                  <span className="text-[#8C7355] font-mono">Atelier Engine</span>
+                  <span className="text-[#3A4222] font-mono">Atelier Engine</span>
                 </div>
 
                 {selectedProposal.visualSourceNote && (
-                  <p className="text-[11px] text-[#5C564F] leading-relaxed">
+                  <p className="text-[11px] text-[#5F5950] leading-relaxed">
                     {selectedProposal.visualSourceNote}
                   </p>
                 )}
 
                 {/* Internal Procedural Studio View Controls */}
-                <div className="border-t border-[#E5DFD5] pt-4 space-y-2.5">
+                <div className="border-t border-[#E3DBD0] pt-4 space-y-2.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <select
                       aria-label={isEn ? 'Select studio preview angle' : 'Selecionar ângulo da vista'}
@@ -2148,7 +2275,7 @@ export const CreationStudioView: React.FC = () => {
                       onChange={(e) =>
                         setVisualView(e.target.value as 'front' | 'back' | 'side' | 'detail')
                       }
-                      className="bg-[#FAF8F5] border border-[#E5DFD5] px-2.5 py-2 text-xs text-[#141413]"
+                      className="bg-white border border-[#DDD4C6] rounded-lg px-2.5 py-2 text-xs text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                     >
                       <option value="front">{isEn ? 'Front studio view' : 'Vista frontal'}</option>
                       <option value="back">{isEn ? 'Back view' : 'Vista traseira'}</option>
@@ -2159,7 +2286,7 @@ export const CreationStudioView: React.FC = () => {
                       type="button"
                       disabled={generatingVisual}
                       onClick={handleSynthesizeStudioView}
-                      className="flex-1 px-3.5 py-2 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
+                      className="flex-1 px-3.5 py-2 rounded-lg border border-[#3A4222] bg-white text-[#3A4222] text-xs font-medium hover:bg-[#E9ECE0] disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       {generatingVisual
                         ? isEn
@@ -2169,31 +2296,31 @@ export const CreationStudioView: React.FC = () => {
                     </button>
                   </div>
                   {visualNote && (
-                    <p className="text-[11px] text-[#5C564F] leading-relaxed">{visualNote}</p>
+                    <p className="text-[11px] text-[#5F5950] leading-relaxed">{visualNote}</p>
                   )}
                 </div>
               </div>
 
               {/* Specification, Proprietary Engine Audit, Refinement & Accept */}
-              <div className="lg:col-span-7 bg-white border border-[#E5DFD5] p-6 space-y-5">
+              <div className="lg:col-span-7 bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 space-y-5">
                 <div>
-                  <p className="text-xs font-mono text-[#8C7355]">
+                  <p className="text-xs font-mono text-[#7A6347]">
                     {t.validationStages[selectedProposal.validationStage] ??
                       selectedProposal.validationStage}
                     {selectedProposal.creativeEngine
                       ? ` · ${isEn ? 'Compatibility' : 'Compatibilidade'} ${selectedProposal.creativeEngine.compatibilityScore}/100`
                       : ''}
                   </p>
-                  <h3 className="font-editorial text-2xl text-[#141413] mt-1 font-normal">
+                  <h3 className="font-editorial text-2xl sm:text-3xl text-[#1D1C19] mt-1 font-normal">
                     {selectedProposal.name}
                   </h3>
-                  <p className="text-sm text-[#5C564F] mt-2 leading-relaxed">
+                  <p className="text-sm text-[#5F5950] mt-2 leading-relaxed">
                     {selectedProposal.description}
                   </p>
                 </div>
 
                 {selectedProposal.creativeEngine?.adaptationNotice && (
-                  <div className="border border-[#A15C07]/35 bg-[#FEF6EC] p-3.5 text-xs text-[#A15C07] flex items-start gap-2">
+                  <div className="rounded-xl border border-[#EAD3AC] bg-[#FBF1DF] p-3.5 text-xs text-[#8A4F0B] flex items-start gap-2">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{selectedProposal.creativeEngine.adaptationNotice}</span>
                   </div>
@@ -2201,38 +2328,38 @@ export const CreationStudioView: React.FC = () => {
 
                 {/* Proprietary Atelier Reverie Construction & Compatibility Breakdown */}
                 {selectedProposal.creativeEngine && (
-                  <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 space-y-2.5 text-xs">
+                  <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-4 space-y-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-medium text-[#141413]">
+                      <p className="font-medium text-[#1D1C19]">
                         {selectedProposal.creativeEngine.constructionTemplateName}
                       </p>
-                      <span className="font-mono text-[11px] text-[#1B6B4A]">
+                      <span className="font-mono text-[11px] font-semibold text-[#2F4F2F]">
                         {isEn ? 'Textile Match' : 'Compatibilidade'}:{' '}
                         {selectedProposal.creativeEngine.compatibilityScore}/100
                       </span>
                     </div>
-                    <p className="text-[#5C564F]">
-                      <span className="text-[#141413] font-medium">
+                    <p className="text-[#5F5950]">
+                      <span className="text-[#1D1C19] font-medium">
                         {isEn ? 'Seam architecture:' : 'Costuras:'}
                       </span>{' '}
                       {selectedProposal.creativeEngine.seamArchitecture}
                     </p>
-                    <p className="text-[#5C564F]">
-                      <span className="text-[#141413] font-medium">
+                    <p className="text-[#5F5950]">
+                      <span className="text-[#1D1C19] font-medium">
                         {isEn ? 'Closure & hardware:' : 'Fechos e ferragens:'}
                       </span>{' '}
                       {selectedProposal.creativeEngine.closureSpec}
                     </p>
                     {selectedProposal.creativeEngine.preservedSourceDetails.length > 0 && (
-                      <p className="text-[#5C564F]">
-                        <span className="text-[#141413] font-medium">
+                      <p className="text-[#5F5950]">
+                        <span className="text-[#1D1C19] font-medium">
                           {isEn ? 'Preserved source details:' : 'Detalhes preservados:'}
                         </span>{' '}
                         {selectedProposal.creativeEngine.preservedSourceDetails.join(' · ')}
                       </p>
                     )}
                     {selectedProposal.creativeEngine.compatibilityMitigations.length > 0 && (
-                      <p className="text-[#8C7355]">
+                      <p className="text-[#7A6347]">
                         <span className="font-medium">
                           {isEn ? 'Atelier textile adaptation:' : 'Adaptação técnica recomendada:'}
                         </span>{' '}
@@ -2244,22 +2371,22 @@ export const CreationStudioView: React.FC = () => {
 
                 {/* Honest Feasibility Summary */}
                 {selectedProposal.feasibilityReport && (
-                  <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 space-y-2 text-xs">
-                    <p className="text-[#141413] font-medium">
+                  <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-4 space-y-2 text-xs">
+                    <p className="text-[#1D1C19] font-medium">
                       {selectedProposal.feasibilityReport.summary}
                     </p>
-                    <p className="text-[#5C564F]">
+                    <p className="text-[#5F5950]">
                       {isEn ? '2D Rectangular Utilization' : 'Aproveitamento 2D Preliminar'}:{' '}
-                      <span className="font-mono text-[#141413] font-medium">
+                      <span className="font-mono text-[#1D1C19] font-medium">
                         {selectedProposal.feasibilityReport.utilizationPercent}%
                       </span>{' '}
                       · {isEn ? 'Pattern Pieces' : 'Peças de Molde'}:{' '}
-                      <span className="font-mono text-[#141413]">
+                      <span className="font-mono text-[#1D1C19]">
                         {selectedProposal.patternPieces.length}
                       </span>
                     </p>
                     {selectedProposal.additionalMaterials.length > 0 && (
-                      <p className="text-[#8C7355]">
+                      <p className="text-[#7A6347]">
                         {isEn ? 'Additional findings/materials' : 'Materiais adicionais sugeridos'}:{' '}
                         {selectedProposal.additionalMaterials.join(', ')}
                       </p>
@@ -2269,13 +2396,13 @@ export const CreationStudioView: React.FC = () => {
 
                 {/* Sewing Sequence Preview */}
                 <div className="space-y-2">
-                  <p className="text-xs font-medium text-[#141413]">
+                  <p className="text-xs font-medium text-[#1D1C19]">
                     {isEn ? 'Construction Sequence' : 'Sequência de Confeção'}
                   </p>
-                  <ol className="space-y-1.5 text-xs text-[#5C564F]">
+                  <ol className="space-y-1.5 text-xs text-[#5F5950]">
                     {selectedProposal.sewingSequence.slice(0, 6).map((step, i) => (
                       <li key={i} className="flex gap-2">
-                        <Scissors className="w-3.5 h-3.5 text-[#8C7355] shrink-0 mt-0.5" />
+                        <Scissors className="w-3.5 h-3.5 text-[#3A4222] shrink-0 mt-0.5" />
                         <span>{step}</span>
                       </li>
                     ))}
@@ -2285,10 +2412,12 @@ export const CreationStudioView: React.FC = () => {
                 {/* Conversational Refinement (Module 10 — Context-Preserving) */}
                 <form
                   onSubmit={handleRefineSelected}
-                  className="border-t border-[#E5DFD5] pt-4 space-y-2.5"
+                  className="border-t border-[#E3DBD0] pt-4 space-y-2.5"
                 >
-                  <label className="block text-xs font-medium text-[#141413]">
-                    {isEn ? 'Refine This Proposal (Preserves Project Context)' : 'Refinar Esta Proposta (Preserva o Contexto)'}
+                  <label className="block text-xs font-medium text-[#1D1C19]">
+                    {isEn
+                      ? 'Refine This Proposal (Preserves Project Context)'
+                      : 'Refinar Esta Proposta (Preserva o Contexto)'}
                   </label>
                   <div className="flex gap-2">
                     <input
@@ -2296,22 +2425,22 @@ export const CreationStudioView: React.FC = () => {
                       value={refinementInput}
                       onChange={(e) => setRefinementInput(e.target.value)}
                       placeholder={t.create.refinePlaceholder}
-                      className="flex-1 bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-xs text-[#141413]"
+                      className="flex-1 bg-white border border-[#DDD4C6] rounded-lg px-3 py-2 text-xs text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                     />
                     <button
                       type="submit"
                       disabled={refining || !refinementInput.trim()}
-                      className="px-4 py-2 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-40 cursor-pointer"
+                      className="px-4 py-2 rounded-lg border border-[#3A4222] bg-white text-[#3A4222] text-xs font-medium hover:bg-[#E9ECE0] disabled:opacity-40 transition-colors cursor-pointer"
                     >
                       {refining ? t.create.refining : t.create.refineBtn}
                     </button>
                   </div>
                   {refinementMessage && (
-                    <p className="text-xs text-[#1B6B4A]">{refinementMessage}</p>
+                    <p className="text-xs text-[#2F4F2F]">{refinementMessage}</p>
                   )}
                   {selectedProposal.refinementHistory.length > 0 && (
-                    <div className="text-[11px] text-[#5C564F] pt-1 space-y-0.5">
-                      <p className="font-medium text-[#141413]">
+                    <div className="text-[11px] text-[#5F5950] pt-1 space-y-0.5">
+                      <p className="font-medium text-[#1D1C19]">
                         {isEn ? 'Applied Refinements:' : 'Refinamentos Aplicados:'}
                       </p>
                       {selectedProposal.refinementHistory.map((item, idx) => (
@@ -2322,25 +2451,25 @@ export const CreationStudioView: React.FC = () => {
                 </form>
 
                 {/* Accept & Save to Unified Project Workspace */}
-                <div className="border-t border-[#E5DFD5] pt-5 space-y-3">
+                <div className="border-t border-[#E3DBD0] pt-5 space-y-3">
                   <div>
-                    <label className="block text-xs text-[#5C564F] mb-1">
+                    <label className="block text-xs font-medium text-[#5F5950] mb-1.5">
                       {isEn ? 'Project Title' : 'Título do Projeto'}
                     </label>
                     <input
                       type="text"
                       value={customTitle || selectedProposal.name}
                       onChange={(e) => setCustomTitle(e.target.value)}
-                      className="w-full bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-sm text-[#141413]"
+                      className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3.5 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                     />
                   </div>
 
-                  <label className="flex items-start gap-2.5 text-xs text-[#5C564F] cursor-pointer">
+                  <label className="flex items-start gap-2.5 text-xs text-[#5F5950] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={saveVisualWithConsent}
                       onChange={(e) => setSaveVisualWithConsent(e.target.checked)}
-                      className="mt-0.5 accent-[#141413]"
+                      className="mt-0.5 accent-[#3A4222]"
                     />
                     <span>{t.create.saveVisualConsentLabel}</span>
                   </label>
@@ -2349,9 +2478,9 @@ export const CreationStudioView: React.FC = () => {
                     type="button"
                     disabled={accepting}
                     onClick={handleAcceptProposal}
-                    className="w-full py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-3.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <CheckCircle2 className="w-4 h-4 text-[#C7B8A1]" />
+                    <CheckCircle2 className="w-4 h-4 text-[#DCE3C8]" />
                     <span>
                       {accepting
                         ? t.common.loading
@@ -2370,10 +2499,10 @@ export const CreationStudioView: React.FC = () => {
             <button
               type="button"
               onClick={() => setSessionStep('design_brief')}
-              className="px-4 py-2.5 border border-[#E5DFD5] bg-white text-[#5C564F] text-xs hover:text-[#141413] inline-flex items-center gap-2 cursor-pointer"
+              className="px-4 py-2.5 rounded-lg border border-[#DDD4C6] bg-[#FDFBF7] text-[#5F5950] text-xs font-medium hover:text-[#1D1C19] hover:border-[#3A4222]/50 inline-flex items-center gap-2 transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{isEn ? 'Back to Step 2' : 'Voltar ao Passo 2'}</span>
+              <span>{isEn ? 'Back to Preferences' : 'Voltar às Preferências'}</span>
             </button>
           </div>
         </div>
@@ -2386,23 +2515,26 @@ export const CreationStudioView: React.FC = () => {
           aria-modal="true"
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-5xl max-h-[88vh] overflow-y-auto border border-[#E5DFD5] bg-[#FAF8F5] p-6 space-y-5">
-            <div className="flex items-center justify-between border-b border-[#E5DFD5] pb-3">
-              <h3 className="font-editorial text-2xl text-[#141413] font-normal">
+          <div className="w-full max-w-5xl max-h-[88vh] overflow-y-auto rounded-2xl border border-[#E3DBD0] bg-[#F7F3EC] p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-[#E3DBD0] pb-3">
+              <h3 className="font-editorial text-2xl text-[#1D1C19] font-normal">
                 {isEn ? 'Compare 3 Proposals' : 'Comparação das 3 Propostas'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowCompareModal(false)}
-                className="px-3 py-1.5 border border-[#E5DFD5] bg-white text-xs text-[#141413] cursor-pointer"
+                className="px-3.5 py-1.5 rounded-lg border border-[#DDD4C6] bg-white text-xs text-[#1D1C19] hover:bg-[#EFE9DE] cursor-pointer"
               >
                 {t.common.close}
               </button>
             </div>
             <div className="grid md:grid-cols-3 gap-4">
               {session.proposals.map((p, idx) => (
-                <div key={p.id} className="border border-[#E5DFD5] bg-white p-4 space-y-3">
-                  <div className="h-44 bg-[#F2EDE6] border border-[#E5DFD5] overflow-hidden flex items-center justify-center">
+                <div
+                  key={p.id}
+                  className="rounded-2xl border border-[#E3DBD0] bg-[#FDFBF7] p-4 space-y-3"
+                >
+                  <div className="h-44 rounded-xl bg-[#EFE9DE] border border-[#E3DBD0] overflow-hidden flex items-center justify-center">
                     {p.previewImageUrl ? (
                       <StudioImage
                         src={p.previewImageUrl}
@@ -2419,25 +2551,25 @@ export const CreationStudioView: React.FC = () => {
                       </div>
                     )}
                   </div>
-                  <p className="text-[11px] font-mono text-[#8C7355]">
+                  <p className="text-[11px] font-mono text-[#7A6347]">
                     0{idx + 1} · {p.cutLabel}
                   </p>
-                  <h4 className="font-editorial text-xl text-[#141413]">{p.name}</h4>
-                  <p className="text-xs text-[#5C564F] leading-relaxed">{p.description}</p>
-                  <div className="text-xs space-y-1 border-t border-[#F2EDE6] pt-3 text-[#5C564F]">
+                  <h4 className="font-editorial text-xl text-[#1D1C19]">{p.name}</h4>
+                  <p className="text-xs text-[#5F5950] leading-relaxed">{p.description}</p>
+                  <div className="text-xs space-y-1 border-t border-[#EFE9DE] pt-3 text-[#5F5950]">
                     <p>
                       {isEn ? 'Pieces' : 'Peças de molde'}:{' '}
-                      <span className="font-mono text-[#141413]">{p.patternPieces.length}</span>
+                      <span className="font-mono text-[#1D1C19]">{p.patternPieces.length}</span>
                     </p>
                     <p>
                       {isEn ? '2D Utilization' : 'Aproveitamento 2D'}:{' '}
-                      <span className="font-mono text-[#1B6B4A]">
+                      <span className="font-mono text-[#2F4F2F]">
                         {p.feasibilityReport?.utilizationPercent ?? 0}%
                       </span>
                     </p>
                     <p>
                       {isEn ? 'Status' : 'Estado'}:{' '}
-                      <span className="text-[#141413]">
+                      <span className="text-[#1D1C19]">
                         {t.validationStages[p.validationStage] ?? p.validationStage}
                       </span>
                     </p>
@@ -2448,7 +2580,7 @@ export const CreationStudioView: React.FC = () => {
                       selectSessionProposal(p.id);
                       setShowCompareModal(false);
                     }}
-                    className="w-full py-2 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] cursor-pointer"
+                    className="w-full py-2.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-xs font-medium hover:bg-[#2E351A] transition-colors cursor-pointer"
                   >
                     {isEn ? 'Select This Option' : 'Selecionar Esta Proposta'}
                   </button>

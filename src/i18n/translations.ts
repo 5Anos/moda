@@ -295,8 +295,8 @@ export const TRANSLATIONS: Record<
     },
     nav: {
       dashboard: 'O Meu Atelier',
-      create: 'Criar peça',
-      creations: 'Os meus projetos',
+      create: 'Criar Peça',
+      creations: 'Os Meus Projetos',
       account: 'Conta',
       partner: 'Portal de Ateliê',
       admin: 'Administração',

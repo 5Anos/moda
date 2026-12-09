@@ -7,8 +7,21 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  setPersistence,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile as updateFirebaseAuthProfile,
+  type User,
+} from 'firebase/auth';
 import { auth, googleProvider, testFirestoreConnection } from '../lib/firebase';
+import { mapFirebaseAuthError } from '../lib/authValidation';
 import { fetchVerifiedSessionRole } from '../lib/aiClient';
 import {
   type CloudDeletionReport,
@@ -142,6 +155,17 @@ interface StudioContextValue {
   toast: { type: 'info' | 'success' | 'warning'; text: string } | null;
   clearToast: () => void;
   signInWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  signInWithEmail: (params: {
+    email: string;
+    password: string;
+    rememberMe?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  signUpWithEmail: (params: {
+    displayName: string;
+    email: string;
+    password: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  sendPasswordReset: (email: string) => Promise<{ ok: boolean; error?: string }>;
   enterDemoMode: () => void;
   signOutUser: () => Promise<void>;
   saveProject: (project: DesignProject) => Promise<void>;
@@ -396,38 +420,91 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       return { ok: true };
     } catch (error: any) {
-      const code = String(error?.code || '');
-      const host = typeof window !== 'undefined' ? window.location.hostname : '';
-      let msg: string;
-      if (
-        code === 'auth/unauthorized-domain' ||
-        String(error?.message || '').includes('unauthorized-domain')
-      ) {
-        msg =
-          language === 'en'
-            ? `Sign-in is blocked on "${host}" (unauthorized Firebase domain). Add this domain in Firebase Console → Authentication → Authorized domains, or open the published Cloud Run app URL.`
-            : `O login está bloqueado em "${host}" (domínio não autorizado no Firebase). Adicione este domínio na Consola Firebase → Authentication → Domínios autorizados, ou abra o endereço publicado no Cloud Run.`;
-      } else if (code === 'auth/popup-blocked') {
-        msg =
-          language === 'en'
-            ? 'The Google sign-in popup was blocked by your browser. Allow popups for this site and try again.'
-            : 'A janela de início de sessão Google foi bloqueada pelo navegador. Permita popups para este site e tente novamente.';
-      } else if (code === 'auth/popup-closed-by-user') {
-        msg =
-          language === 'en'
-            ? 'Google sign-in was cancelled before completing.'
-            : 'O início de sessão com Google foi cancelado antes de concluir.';
-      } else {
-        msg =
-          error?.message ||
-          (language === 'en'
-            ? 'Google sign-in failed. Please try again.'
-            : 'O início de sessão com Google falhou. Tente novamente.');
-      }
+      const msg = mapFirebaseAuthError(error?.code, error?.message, language);
       showToast('warning', msg);
       return { ok: false, error: msg };
     }
   }, [language, showToast]);
+
+  const signInWithEmail = useCallback(
+    async (params: {
+      email: string;
+      password: string;
+      rememberMe?: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        await setPersistence(
+          auth,
+          params.rememberMe === false ? browserSessionPersistence : browserLocalPersistence,
+        );
+        await signInWithEmailAndPassword(auth, params.email.trim(), params.password);
+        setActiveSection('dashboard');
+        showToast(
+          'success',
+          language === 'en'
+            ? 'Welcome back to Atelier Reverie.'
+            : 'Bem-vinda de volta ao Atelier Reverie.',
+        );
+        return { ok: true };
+      } catch (error: any) {
+        const msg = mapFirebaseAuthError(error?.code, error?.message, language);
+        return { ok: false, error: msg };
+      }
+    },
+    [language, showToast],
+  );
+
+  const signUpWithEmail = useCallback(
+    async (params: {
+      displayName: string;
+      email: string;
+      password: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const cred = await createUserWithEmailAndPassword(
+          auth,
+          params.email.trim(),
+          params.password,
+        );
+        if (params.displayName.trim()) {
+          await updateFirebaseAuthProfile(cred.user, {
+            displayName: params.displayName.trim(),
+          });
+        }
+        setActiveSection('dashboard');
+        showToast(
+          'success',
+          language === 'en'
+            ? 'Your Atelier Reverie account is ready.'
+            : 'A sua conta Atelier Reverie foi criada com sucesso.',
+        );
+        return { ok: true };
+      } catch (error: any) {
+        const msg = mapFirebaseAuthError(error?.code, error?.message, language);
+        return { ok: false, error: msg };
+      }
+    },
+    [language, showToast],
+  );
+
+  const sendPasswordReset = useCallback(
+    async (email: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        await sendPasswordResetEmail(auth, email.trim());
+        showToast(
+          'success',
+          language === 'en'
+            ? 'Password reset instructions have been sent to your email.'
+            : 'Enviámos as instruções de recuperação para o seu email.',
+        );
+        return { ok: true };
+      } catch (error: any) {
+        const msg = mapFirebaseAuthError(error?.code, error?.message, language);
+        return { ok: false, error: msg };
+      }
+    },
+    [language, showToast],
+  );
 
   const enterDemoMode = useCallback(() => {
     setIsDemoMode(true);
@@ -1349,6 +1426,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     toast,
     clearToast,
     signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    sendPasswordReset,
     enterDemoMode,
     signOutUser,
     saveProject,
