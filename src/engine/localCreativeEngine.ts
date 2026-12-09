@@ -611,6 +611,12 @@ export function generateLocalCreativeProposals(params: {
   language: Language;
   variationIndex?: number;
   blueprints?: Array<{
+    effectiveCategory?: TargetGarmentCategory;
+    adaptedFromCategory?: TargetGarmentCategory;
+    adaptationNoticePt?: string;
+    adaptationNoticeEn?: string;
+    extraAdditionalMaterialsPt?: string[];
+    extraAdditionalMaterialsEn?: string[];
     targetCutId: string;
     targetCutLabel: string;
     focusStyle: FashionStyle;
@@ -642,31 +648,26 @@ export function generateLocalCreativeProposals(params: {
 
   if (garments.length === 0) return [];
   const isEn = language === 'en';
-  const availableCuts = getCutsForCategory(brief.targetCategory);
   const seedBase = hashString(
     `${brief.targetCategory}|${brief.targetCutId}|${brief.styles.join(',')}|${brief.length}|${brief.fit}|${brief.dreamDescription}|${garments.map((g) => g.id).join(',')}`,
   );
-
-  // Determine the 3 cuts: prefer blueprint-selected cuts when provided, or pick 3 genuinely different cuts when "ai_recommend"
-  const chosenCuts = [0, 1, 2].map((idx) => {
-    const bp = blueprints?.[idx];
-    if (bp) {
-      const matched = availableCuts.find((c) => c.id === bp.targetCutId);
-      if (matched) return matched;
-    }
-    if (brief.targetCutId === AI_RECOMMEND_CUT_ID) {
-      return pick(availableCuts, seedBase + variationIndex * 2 + idx);
-    }
-    const exact = availableCuts.find((c) => c.id === brief.targetCutId);
-    return exact ?? pick(availableCuts, idx);
-  });
 
   const primaryStyles: FashionStyle[] =
     brief.styles.length > 0 ? brief.styles : ['minimalist', 'elegant', 'avant_garde'];
 
   return DIRECTIONS.map((dir, idx) => {
     const bp = blueprints?.[idx];
-    const cut = chosenCuts[idx];
+    const effectiveCategory: TargetGarmentCategory = bp?.effectiveCategory ?? brief.targetCategory;
+    const categoryCuts = getCutsForCategory(effectiveCategory);
+
+    let cut = pick(categoryCuts, seedBase + variationIndex * 2 + idx);
+    if (bp) {
+      const matched = categoryCuts.find((c) => c.id === bp.targetCutId);
+      if (matched) cut = matched;
+    } else if (effectiveCategory === brief.targetCategory && brief.targetCutId !== AI_RECOMMEND_CUT_ID) {
+      cut = categoryCuts.find((c) => c.id === brief.targetCutId) ?? cut;
+    }
+
     const cutLabel = bp?.targetCutLabel || (isEn ? cut.labelEn : cut.labelPt);
     const styleForProposal =
       bp?.focusStyle ??
@@ -702,13 +703,23 @@ export function generateLocalCreativeProposals(params: {
       seedBase + variationIndex + idx,
     );
 
+    const effectiveBrief: DesignBrief =
+      effectiveCategory === brief.targetCategory
+        ? brief
+        : {
+            ...brief,
+            targetCategory: effectiveCategory,
+            length: 'standard',
+          };
+
     const pieces = buildPatternPiecesForCategory({
-      category: brief.targetCategory,
+      category: effectiveCategory,
       cutId: cut.id,
       roles,
-      brief,
+      brief: effectiveBrief,
       bodyMeasurements,
-      finalGarmentMeasurements,
+      finalGarmentMeasurements:
+        effectiveCategory === brief.targetCategory ? finalGarmentMeasurements : undefined,
       proposalIndex: idx,
       variationIndex,
       language,
@@ -725,11 +736,11 @@ export function generateLocalCreativeProposals(params: {
     ).slice(0, 4);
 
     const baseHours =
-      brief.targetCategory === 'coat'
+      effectiveCategory === 'coat'
         ? 7.5
-        : brief.targetCategory === 'jacket' || brief.targetCategory === 'two_piece'
+        : effectiveCategory === 'jacket' || effectiveCategory === 'two_piece'
           ? 6.5
-          : brief.targetCategory === 'dress' || brief.targetCategory === 'corset'
+          : effectiveCategory === 'dress' || effectiveCategory === 'corset'
             ? 5.5
             : 4.0;
     const estimatedLaborHours = Math.round(baseHours * dir.laborMultiplier * 2) / 2;
@@ -759,20 +770,31 @@ export function generateLocalCreativeProposals(params: {
           : ` Preserva ${bp.preservedSourceDetails.slice(0, 2).join('; ')}.`
         : '';
 
+    const adaptationHint = bp?.adaptationNoticeEn || bp?.adaptationNoticePt
+      ? isEn
+        ? ` ${bp.adaptationNoticeEn ?? ''}`
+        : ` ${bp.adaptationNoticePt ?? ''}`
+      : '';
+
     const description = isEn
-      ? `${prefix} ${motifWord} interpretation of ${cutLabel}: ${dir.panelStrategyEn}, combining ${roles.primary.name} with ${roles.secondary.name}.${necklineText}${decorativeText}. Highlighted by ${trimSignature} and ${motif.detailEn}.${preservedHint}${dreamEcho}`
-      : `Interpretação ${prefix} ${motifWord} do corte ${cutLabel}: ${dir.panelStrategyPt}, combinando ${roles.primary.name} com ${roles.secondary.name}.${necklineText}${decorativeText}. Destaca-se por ${trimSignature} e ${motif.detailPt}.${preservedHint}${dreamEcho}`;
+      ? `${prefix} ${motifWord} interpretation of ${cutLabel}: ${dir.panelStrategyEn}, combining ${roles.primary.name} with ${roles.secondary.name}.${necklineText}${decorativeText}. Highlighted by ${trimSignature} and ${motif.detailEn}.${preservedHint}${adaptationHint}${dreamEcho}`
+      : `Interpretação ${prefix} ${motifWord} do corte ${cutLabel}: ${dir.panelStrategyPt}, combinando ${roles.primary.name} com ${roles.secondary.name}.${necklineText}${decorativeText}. Destaca-se por ${trimSignature} e ${motif.detailPt}.${preservedHint}${adaptationHint}${dreamEcho}`;
 
-    const name = `${prefix} ${motifWord} · ${cutLabel}`;
+    const adaptedBadge = bp?.adaptedFromCategory
+      ? isEn
+        ? ' (Material-Adapted)'
+        : ' (Adaptado ao Material)'
+      : '';
+    const name = `${prefix} ${motifWord} · ${cutLabel}${adaptedBadge}`;
 
-    const additionalMaterials = isEn
+    const baseAdditionalMaterials = isEn
       ? [
           idx === 0 ? 'Medium fusible interfacing (0.4 m)' : 'Lightweight stay tape (1 m)',
           bp
             ? bp.template.closureSpecEn
-            : brief.targetCategory === 'corset'
+            : effectiveCategory === 'corset'
               ? 'Spiral steel boning & lacing grommets'
-              : brief.targetCategory === 'jacket' || brief.targetCategory === 'coat'
+              : effectiveCategory === 'jacket' || effectiveCategory === 'coat'
                 ? 'Matching recycled buttons & lining remnant'
                 : 'Concealed zipper (35–40 cm) + matching thread',
         ]
@@ -780,12 +802,17 @@ export function generateLocalCreativeProposals(params: {
           idx === 0 ? 'Entretela termocolante média (0,4 m)' : 'Fita de reforço de costuras (1 m)',
           bp
             ? bp.template.closureSpecPt
-            : brief.targetCategory === 'corset'
+            : effectiveCategory === 'corset'
               ? 'Barbatanas flexíveis e ilhoses para atacador'
-              : brief.targetCategory === 'jacket' || brief.targetCategory === 'coat'
+              : effectiveCategory === 'jacket' || effectiveCategory === 'coat'
                 ? 'Botões reaproveitados e retalho de forro'
                 : 'Fecho invisível (35–40 cm) + linha resistente',
         ];
+
+    const extraMaterials = isEn
+      ? (bp?.extraAdditionalMaterialsEn ?? [])
+      : (bp?.extraAdditionalMaterialsPt ?? []);
+    const additionalMaterials = [...extraMaterials, ...baseAdditionalMaterials];
 
     const cuttingInstructions = isEn
       ? [
@@ -827,7 +854,7 @@ export function generateLocalCreativeProposals(params: {
       id: `atelier-engine-${variationIndex}-${idx + 1}-${seedBase % 10000}`,
       name,
       description,
-      targetCategory: brief.targetCategory,
+      targetCategory: effectiveCategory,
       cutId: cut.id,
       cutLabel,
       style: styleForProposal,
@@ -854,8 +881,8 @@ export function generateLocalCreativeProposals(params: {
       originalGarmentIds: garments.map((g) => g.id),
       visualKind: 'schematic_flat',
       visualSourceNote: isEn
-        ? `Atelier Reverie Creative Engine (Offline) · Variation #${variationIndex + 1}`
-        : `Motor Criativo Atelier Reverie (Offline) · Variação #${variationIndex + 1}`,
+        ? `Atelier Reverie Proprietary Engine · Procedural Preview (Not Generative AI) · Variation #${variationIndex + 1}`
+        : `Motor Próprio Atelier Reverie · Pré-visualização Procedural (Não é IA Generativa) · Variação #${variationIndex + 1}`,
       refinementHistory: [],
       isDemoConcept: false,
     };

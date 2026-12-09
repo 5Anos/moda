@@ -203,8 +203,6 @@ export const CreationStudioView: React.FC = () => {
   const {
     t,
     language,
-    firebaseUser,
-    profile,
     session,
     setSessionStep,
     discardCreationSession,
@@ -219,8 +217,6 @@ export const CreationStudioView: React.FC = () => {
     selectSessionProposal,
     updateSessionProposal,
     acceptAndSaveSessionProposal,
-    grantAiProcessingConsent,
-    recordLocalCreditUsage,
     openProjectWorkspace,
   } = useStudio();
 
@@ -240,15 +236,14 @@ export const CreationStudioView: React.FC = () => {
   const [showBodyMeasurementsDrawer, setShowBodyMeasurementsDrawer] = useState(false);
 
   // Step 3 — Proposal generation, visuals & refinement state
-  const [generatingLiveAi, setGeneratingLiveAi] = useState(false);
-  const [generatingOffline, setGeneratingOffline] = useState(false);
+  const [generatingProposals, setGeneratingProposals] = useState(false);
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [variationCounter, setVariationCounter] = useState(0);
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [previewTab, setPreviewTab] = useState<'realistic' | 'front' | 'back' | 'side' | 'swatches'>('realistic');
   const [visualView, setVisualView] = useState<'front' | 'back' | 'side' | 'detail'>('front');
-  const [generatingAiVisual, setGeneratingAiVisual] = useState(false);
-  const [aiVisualNote, setAiVisualNote] = useState<string | null>(null);
+  const [generatingVisual, setGeneratingVisual] = useState(false);
+  const [visualNote, setVisualNote] = useState<string | null>(null);
   const [refinementInput, setRefinementInput] = useState('');
   const [refining, setRefining] = useState(false);
   const [refinementMessage, setRefinementMessage] = useState<string | null>(null);
@@ -343,7 +338,7 @@ export const CreationStudioView: React.FC = () => {
     ],
   );
 
-  // Live Step-2 Material & Construction Compatibility Preview (Module 6)
+  // Live Step-2 Material & Construction Compatibility Preview (Module 7)
   const briefCompatibilityPreview = useMemo(
     () =>
       AtelierReverieCreativeEngine.previewBriefCompatibility({
@@ -353,6 +348,17 @@ export const CreationStudioView: React.FC = () => {
       }),
     [session.sourceGarments, session.brief.targetCategory, language],
   );
+
+  // Live Pre-Design Material Feasibility Gate (Module 9: Feasibility Controls Design)
+  const briefFeasibilityAssessment = useMemo(() => {
+    if (session.sourceGarments.length === 0) return null;
+    return AtelierReverieCreativeEngine.assessDesignBriefFeasibility({
+      garments: session.sourceGarments,
+      brief: session.brief,
+      bodyMeasurements: session.bodyMeasurements,
+      language,
+    });
+  }, [session.sourceGarments, session.brief, session.bodyMeasurements, language]);
 
   const availableCuts = useMemo(
     () => getCutsForCategory(session.brief.targetCategory),
@@ -432,27 +438,11 @@ export const CreationStudioView: React.FC = () => {
     }));
   };
 
-  const handleAnalyzePhotosWithGemini = async () => {
+  const handleAnalyzePhotosInternally = async () => {
     setAiAnalyzeError(null);
-    if (!firebaseUser) {
-      setAiAnalyzeError(
-        isEn
-          ? 'Sign in with Google to run live Google Gemini photo analysis.'
-          : 'Inicie sessão com Google para analisar fotografias com o Google Gemini em direto.',
-      );
-      return;
-    }
-    if (!profile.aiProcessingConsent) {
-      setAiAnalyzeError(
-        isEn
-          ? 'Please enable explicit AI photo processing consent below before sending temporary photos to Google Gemini.'
-          : 'Por favor ative o consentimento explícito de processamento IA abaixo antes de enviar fotografias temporárias ao Google Gemini.',
-      );
-      return;
-    }
     const sendablePhotos = draft.tempPhotos
-      .filter((p) => Boolean(p.transientDataUrl))
-      .map((p) => ({ dataUrl: p.transientDataUrl!, angle: p.angle }));
+      .filter((p) => Boolean(p.transientDataUrl || p.objectUrl))
+      .map((p) => ({ dataUrl: p.transientDataUrl || p.objectUrl, angle: p.angle }));
     if (sendablePhotos.length === 0) {
       setAiAnalyzeError(
         isEn
@@ -466,8 +456,7 @@ export const CreationStudioView: React.FC = () => {
     try {
       const analysis = await AtelierReverieCreativeEngine.analyzeSourceGarment({
         photos: sendablePhotos,
-        notes: draft.comments,
-        aiProcessingConsent: true,
+        notes: `${draft.name} ${draft.comments}`.trim(),
         language,
       });
       setDraft((prev) => ({
@@ -514,8 +503,8 @@ export const CreationStudioView: React.FC = () => {
         err instanceof Error
           ? err.message
           : isEn
-            ? 'Gemini photo analysis failed.'
-            : 'Falha na análise de fotografias com Google Gemini.',
+            ? 'Internal visual analysis failed.'
+            : 'Falha na análise visual interna.',
       );
     } finally {
       setAnalyzingAi(false);
@@ -683,13 +672,10 @@ export const CreationStudioView: React.FC = () => {
     updateSessionBrief({ styles: next });
   };
 
-  // ==================== STEP 3 HANDLERS (UNIFIED ATELIER REVERIE CREATIVE ENGINE) ====================
-  const handleRunProprietaryEngine = async (options: {
-    preferGoogleAi: boolean;
-    nextSeedOffset?: number;
-  }) => {
+  // ==================== STEP 3 HANDLERS (100% PROPRIETARY ATELIER REVERIE ENGINE) ====================
+  const handleRunProprietaryEngine = async (options?: { nextSeedOffset?: number }) => {
     setGenerationError(null);
-    setAiVisualNote(null);
+    setVisualNote(null);
     if (session.sourceGarments.length === 0) {
       setGenerationError(
         isEn
@@ -699,24 +685,9 @@ export const CreationStudioView: React.FC = () => {
       return;
     }
 
-    const useGoogleAi = options.preferGoogleAi && Boolean(firebaseUser);
-    if (options.preferGoogleAi && !firebaseUser) {
-      setGenerationError(
-        isEn
-          ? 'AI-assisted reasoning requires signing in with Google. Running Atelier Reverie Creative Engine in internal offline mode below, or sign in to activate Google Gemini reasoning.'
-          : 'O raciocínio assistido por Google Gemini requer início de sessão com Google. Pode utilizar o Modo Interno Offline do Motor Criativo Atelier Reverie abaixo sem iniciar sessão.',
-      );
-      return;
-    }
-
-    if (useGoogleAi) {
-      setGeneratingLiveAi(true);
-    } else {
-      setGeneratingOffline(true);
-    }
-
+    setGeneratingProposals(true);
     try {
-      const seed = variationCounter + (options.nextSeedOffset ?? 0) + 1;
+      const seed = variationCounter + (options?.nextSeedOffset ?? 0) + 1;
       setVariationCounter(seed);
 
       const result = await AtelierReverieCreativeEngine.generateThreeProposals({
@@ -725,22 +696,11 @@ export const CreationStudioView: React.FC = () => {
         bodyMeasurements: session.bodyMeasurements,
         finalGarmentMeasurements: session.finalGarmentMeasurements,
         language,
-        preferGoogleAi: useGoogleAi,
-        isAuthenticated: Boolean(firebaseUser),
-        aiProcessingConsent: profile.aiProcessingConsent,
         variationIndex: seed,
         renderVisuals: true,
       });
 
       setSessionProposals(result.proposals, result.mode);
-      if (result.mode === 'live_ai') {
-        recordLocalCreditUsage(
-          1,
-          isEn
-            ? '3 proposals — Atelier Reverie Creative Engine (Google Gemini assisted)'
-            : '3 propostas — Motor Criativo Atelier Reverie (assistido por Google Gemini)',
-        );
-      }
       setPreviewTab('realistic');
     } catch (err) {
       setGenerationError(
@@ -751,42 +711,34 @@ export const CreationStudioView: React.FC = () => {
             : 'O Motor Criativo Atelier Reverie encontrou um erro.',
       );
     } finally {
-      setGeneratingLiveAi(false);
-      setGeneratingOffline(false);
+      setGeneratingProposals(false);
     }
   };
 
   const handleSynthesizeStudioView = async () => {
     if (!selectedProposal) return;
-    setAiVisualNote(null);
+    setVisualNote(null);
     const proposalIdx = Math.max(
       0,
       session.proposals.findIndex((p) => p.id === selectedProposal.id),
     );
 
-    setGeneratingAiVisual(true);
+    setGeneratingVisual(true);
     try {
       const result = await AtelierReverieCreativeEngine.generateProposalVisual({
         concept: selectedProposal,
         garments: session.sourceGarments,
         proposalIndex: proposalIdx,
         view: visualView,
-        preferGoogleAiVisual: Boolean(firebaseUser),
-        isAuthenticated: Boolean(firebaseUser),
-        aiProcessingConsent: profile.aiProcessingConsent,
         language,
         variationSeed: variationCounter,
       });
 
       updateSessionProposal(result.concept);
       setPreviewTab('realistic');
-      if (result.fallbackReason) {
-        setAiVisualNote(result.fallbackReason);
-      } else {
-        setAiVisualNote(result.disclosure);
-      }
+      setVisualNote(result.disclosure);
     } finally {
-      setGeneratingAiVisual(false);
+      setGeneratingVisual(false);
     }
   };
 
@@ -808,9 +760,6 @@ export const CreationStudioView: React.FC = () => {
         garments: session.sourceGarments,
         brief: session.brief,
         proposalIndex: proposalIdx,
-        useGoogleAi: session.generationMode === 'live_ai' && Boolean(firebaseUser),
-        isAuthenticated: Boolean(firebaseUser),
-        aiProcessingConsent: profile.aiProcessingConsent,
         language,
         reRenderVisual: true,
       });
@@ -1028,25 +977,17 @@ export const CreationStudioView: React.FC = () => {
                     ))}
                   </div>
 
-                  {/* Explicit AI Photo Consent + Gemini Analysis Button */}
+                  {/* Local Proprietary Visual Analysis (Zero External AI) */}
                   <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-3.5 space-y-2.5">
-                    <label className="flex items-start gap-2.5 text-xs text-[#5C564F] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={profile.aiProcessingConsent}
-                        onChange={() => {
-                          if (!profile.aiProcessingConsent) {
-                            void grantAiProcessingConsent();
-                          }
-                        }}
-                        className="mt-0.5 accent-[#141413]"
-                      />
-                      <span>{t.create.aiConsentLabel}</span>
-                    </label>
+                    <p className="text-xs text-[#5C564F]">
+                      {isEn
+                        ? 'Atelier Reverie analyzes dominant color tones and surface cues directly inside your browser — zero photographs are ever transmitted to external AI services.'
+                        : 'O Atelier Reverie analisa tonalidades dominantes e pistas visuais diretamente no seu navegador — nenhuma fotografia é enviada para serviços de IA externos.'}
+                    </p>
                     <button
                       type="button"
                       disabled={analyzingAi}
-                      onClick={handleAnalyzePhotosWithGemini}
+                      onClick={handleAnalyzePhotosInternally}
                       className="inline-flex items-center gap-2 px-3.5 py-2 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
                     >
                       <Wand2 className="w-3.5 h-3.5 text-[#8C7355]" />
@@ -1869,16 +1810,39 @@ export const CreationStudioView: React.FC = () => {
                 </p>
               </div>
 
-              {sessionRecoveryTotals.maxCm2 < targetRequirement.requiredAreaMinCm2 && (
-                <div className="border border-[#A15C07]/35 bg-[#FEF6EC] p-3 text-xs text-[#A15C07] flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>
-                    {isEn
-                      ? 'Your source clothes may have less fabric than needed for this target size. Proposals may suggest an additional panel or shorter silhouette.'
-                      : 'As peças selecionadas podem ter menos tecido do que o necessário para este tamanho alvo. As propostas poderão sugerir um painel adicional ou uma silhueta mais curta.'}
-                  </span>
-                </div>
-              )}
+              {briefFeasibilityAssessment &&
+                (briefFeasibilityAssessment.tier === 'not_feasible_as_requested' ||
+                  briefFeasibilityAssessment.tier === 'feasible_with_additional_materials') && (
+                  <div
+                    role="status"
+                    className="border border-[#A15C07]/40 bg-[#FEF6EC] p-3.5 text-xs text-[#A15C07] space-y-1.5"
+                  >
+                    <div className="flex items-start gap-2 font-medium">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>
+                        {briefFeasibilityAssessment.tier === 'not_feasible_as_requested'
+                          ? isEn
+                            ? 'Material Feasibility Gate: Insufficient fabric for full requested garment'
+                            : 'Controlo de Viabilidade Têxtil: Tecido insuficiente para a peça pedida'
+                          : isEn
+                            ? 'Additional Complementary Fabric Needed'
+                            : 'Necessário Tecido Complementar'}
+                      </span>
+                    </div>
+                    <p className="leading-relaxed">
+                      {isEn
+                        ? briefFeasibilityAssessment.summaryEn
+                        : briefFeasibilityAssessment.summaryPt}
+                    </p>
+                    {briefFeasibilityAssessment.recommendedAdaptedCategory && (
+                      <p className="font-medium text-[#141413]">
+                        {isEn
+                          ? `In Step 3, Proposal 1 will be adapted into a feasible ${t.targetCategories[briefFeasibilityAssessment.recommendedAdaptedCategory]}, while Proposal 2 specifies the exact extra fabric (+${briefFeasibilityAssessment.shortfallM2.toFixed(2)} m²).`
+                          : `No Passo 3, a Proposta 1 será adaptada para um(a) ${t.targetCategories[briefFeasibilityAssessment.recommendedAdaptedCategory]} exequível, enquanto a Proposta 2 indica o tecido complementar exato (+${briefFeasibilityAssessment.shortfallM2.toFixed(2)} m²).`}
+                      </p>
+                    )}
+                  </div>
+                )}
 
               {/* Proprietary Module 6: Live Textile & Construction Compatibility Preview */}
               {session.sourceGarments.length > 0 && (
@@ -1964,53 +1928,27 @@ export const CreationStudioView: React.FC = () => {
               <div className="flex flex-wrap gap-3">
                 <button
                   type="button"
-                  disabled={generatingLiveAi || generatingOffline}
-                  onClick={() =>
-                    handleRunProprietaryEngine({
-                      preferGoogleAi: Boolean(firebaseUser),
-                      nextSeedOffset: 0,
-                    })
-                  }
+                  disabled={generatingProposals}
+                  onClick={() => handleRunProprietaryEngine({ nextSeedOffset: 0 })}
                   className="px-5 py-3 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
                 >
                   <Sparkles className="w-4 h-4 text-[#C7B8A1]" />
                   <span>
-                    {generatingLiveAi || generatingOffline
-                      ? t.create.generating
-                      : firebaseUser
-                        ? isEn
-                          ? 'Generate 3 Proposals (Atelier Engine + Google AI)'
-                          : 'Gerar 3 Propostas (Motor Atelier + IA Google)'
-                        : isEn
-                          ? 'Generate 3 Proposals (Atelier Creative Engine)'
-                          : 'Gerar 3 Propostas (Motor Criativo Atelier)'}
+                    {generatingProposals ? t.create.generating : t.create.generateLocalBtn}
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  disabled={generatingLiveAi || generatingOffline}
-                  onClick={() =>
-                    handleRunProprietaryEngine({
-                      preferGoogleAi: false,
-                      nextSeedOffset: 1,
-                    })
-                  }
-                  className="px-5 py-3 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <RefreshCw className={`w-4 h-4 ${generatingOffline ? 'animate-spin' : ''}`} />
-                  <span>
-                    {generatingOffline
-                      ? isEn
-                        ? 'Building 3 New Variations...'
-                        : 'A gerar 3 Novas Variações...'
-                      : session.proposals.length > 0
-                        ? t.create.regenerateVariationsBtn
-                        : isEn
-                          ? 'Run Offline Atelier Engine'
-                          : 'Executar Modo Interno Offline'}
-                  </span>
-                </button>
+                {session.proposals.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={generatingProposals}
+                    onClick={() => handleRunProprietaryEngine({ nextSeedOffset: 1 })}
+                    className="px-5 py-3 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${generatingProposals ? 'animate-spin' : ''}`} />
+                    <span>{t.create.regenerateVariationsBtn}</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2024,18 +1962,38 @@ export const CreationStudioView: React.FC = () => {
               </div>
             )}
 
+            {/* Feasibility-Driven Design Adaptation Banner */}
+            {briefFeasibilityAssessment &&
+              (briefFeasibilityAssessment.tier === 'not_feasible_as_requested' ||
+                briefFeasibilityAssessment.tier === 'feasible_with_additional_materials') && (
+                <div
+                  role="status"
+                  className="border border-[#A15C07]/40 bg-[#FEF6EC] px-4 py-3 text-xs text-[#A15C07] space-y-1"
+                >
+                  <p className="font-medium flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isEn
+                        ? 'Material Feasibility Controls Design — Proposals Adapted Honestly'
+                        : 'A Viabilidade Têxtil Controla o Design — Propostas Adaptadas com Rigor'}
+                    </span>
+                  </p>
+                  <p className="text-[#5C564F]">
+                    {isEn
+                      ? briefFeasibilityAssessment.summaryEn
+                      : briefFeasibilityAssessment.summaryPt}
+                  </p>
+                </div>
+              )}
+
             {session.generationMode && (
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5DFD5] pt-3 text-xs text-[#5C564F]">
                 <div className="space-y-0.5">
                   <span className="inline-flex items-center gap-2 text-[#141413]">
                     <ShieldCheck className="w-4 h-4 text-[#1B6B4A] shrink-0" />
-                    {session.generationMode === 'live_ai'
-                      ? isEn
-                        ? `Atelier Reverie Creative Engine · Assisted by Google AI (${selectedProposal?.creativeEngine?.underlyingReasoningModel ?? 'Google Gemini'})`
-                        : `Motor Criativo Atelier Reverie · Raciocínio assistido por Google AI (${selectedProposal?.creativeEngine?.underlyingReasoningModel ?? 'Google Gemini'})`
-                      : isEn
-                        ? 'Atelier Reverie Creative Engine · Internal Offline Mode (proprietary libraries, compatibility & textile compositor)'
-                        : 'Motor Criativo Atelier Reverie · Modo Interno Offline (bibliotecas próprias de construção, compatibilidade e compositor têxtil)'}
+                    {isEn
+                      ? 'Atelier Reverie Proprietary Intelligence (12 Internal Modules · 0 External AI Calls · Procedural Visual Previews)'
+                      : 'Inteligência Proprietária Atelier Reverie (12 Módulos Internos · 0 Chamadas IA Externas · Pré-visualizações Procedimentais)'}
                   </span>
                   {selectedProposal?.creativeEngine?.differentiationSummary && (
                     <p className="text-[11px] text-[#8C7355] pl-6">
@@ -2064,6 +2022,7 @@ export const CreationStudioView: React.FC = () => {
                 const isSelected = selectedProposal?.id === proposal.id;
                 const stageLabel =
                   t.validationStages[proposal.validationStage] ?? proposal.validationStage;
+                const adaptedFrom = proposal.creativeEngine?.adaptedFromCategory;
                 return (
                   <button
                     key={proposal.id}
@@ -2071,7 +2030,7 @@ export const CreationStudioView: React.FC = () => {
                     onClick={() => {
                       selectSessionProposal(proposal.id);
                       setCustomTitle(proposal.name);
-                      setAiVisualNote(null);
+                      setVisualNote(null);
                     }}
                     className={`text-left border transition-colors bg-white flex flex-col overflow-hidden cursor-pointer ${
                       isSelected
@@ -2091,12 +2050,17 @@ export const CreationStudioView: React.FC = () => {
                           <TechnicalFlatIllustration
                             concept={proposal}
                             view="front"
-                            targetCategory={session.brief.targetCategory}
+                            targetCategory={proposal.targetCategory ?? session.brief.targetCategory}
                           />
                         </div>
                       )}
                       <span className="absolute top-3 left-3 px-2.5 py-1 bg-[#141413]/90 text-[#FAF8F5] text-[10px] font-mono">
                         {isEn ? `Option 0${index + 1}` : `Proposta 0${index + 1}`}
+                      </span>
+                      <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-white/90 border border-[#E5DFD5] text-[#5C564F] text-[9px] font-mono">
+                        {isEn
+                          ? 'Procedural Preview (Not Generative AI)'
+                          : 'Pré-visualização Procedimental'}
                       </span>
                       {isSelected && (
                         <span className="absolute top-3 right-3 px-2 py-1 bg-[#1B6B4A] text-white text-[10px] font-medium inline-flex items-center gap-1">
@@ -2108,6 +2072,13 @@ export const CreationStudioView: React.FC = () => {
 
                     <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                       <div>
+                        {adaptedFrom && (
+                          <span className="inline-block mb-1.5 px-2 py-0.5 bg-[#FEF6EC] border border-[#A15C07]/35 text-[#A15C07] font-mono text-[10px]">
+                            {isEn
+                              ? `Adapted: ${t.targetCategories[adaptedFrom]} → ${t.targetCategories[proposal.targetCategory]}`
+                              : `Adaptada: ${t.targetCategories[adaptedFrom]} → ${t.targetCategories[proposal.targetCategory]}`}
+                          </span>
+                        )}
                         <h3 className="font-editorial text-xl text-[#141413] leading-snug">
                           {proposal.name}
                         </h3>
@@ -2213,16 +2184,26 @@ export const CreationStudioView: React.FC = () => {
                   )}
                 </div>
 
+                <div className="flex items-center justify-between gap-2 text-[11px] bg-[#FAF8F5] border border-[#E5DFD5] px-3 py-2 text-[#5C564F]">
+                  <span className="font-mono text-[#141413]">
+                    {isEn
+                      ? 'Procedural Preview (Not Generative AI)'
+                      : 'Pré-visualização Procedimental (Não é IA Generativa)'}
+                  </span>
+                  <span className="text-[#8C7355] font-mono">Atelier Engine</span>
+                </div>
+
                 {selectedProposal.visualSourceNote && (
                   <p className="text-[11px] text-[#5C564F] leading-relaxed">
                     {selectedProposal.visualSourceNote}
                   </p>
                 )}
 
-                {/* Unified Visual Synthesis Controls (Multi-view Google AI or Internal Textile Compositor) */}
+                {/* Internal Procedural Studio View Controls */}
                 <div className="border-t border-[#E5DFD5] pt-4 space-y-2.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <select
+                      aria-label={isEn ? 'Select studio preview angle' : 'Selecionar ângulo da vista'}
                       value={visualView}
                       onChange={(e) =>
                         setVisualView(e.target.value as 'front' | 'back' | 'side' | 'detail')
@@ -2236,21 +2217,19 @@ export const CreationStudioView: React.FC = () => {
                     </select>
                     <button
                       type="button"
-                      disabled={generatingAiVisual}
+                      disabled={generatingVisual}
                       onClick={handleSynthesizeStudioView}
                       className="flex-1 px-3.5 py-2 border border-[#141413] bg-white text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] disabled:opacity-50 cursor-pointer"
                     >
-                      {generatingAiVisual
+                      {generatingVisual
                         ? isEn
-                          ? 'Synthesizing Studio View...'
-                          : 'A sintetizar Vista de Estúdio...'
-                        : isEn
-                          ? 'Render Studio View'
-                          : 'Gerar Vista de Estúdio'}
+                          ? 'Rendering Procedural View...'
+                          : 'A gerar Vista Procedimental...'
+                        : t.create.generateVisualBtn}
                     </button>
                   </div>
-                  {aiVisualNote && (
-                    <p className="text-[11px] text-[#5C564F] leading-relaxed">{aiVisualNote}</p>
+                  {visualNote && (
+                    <p className="text-[11px] text-[#5C564F] leading-relaxed">{visualNote}</p>
                   )}
                 </div>
               </div>
@@ -2272,6 +2251,13 @@ export const CreationStudioView: React.FC = () => {
                     {selectedProposal.description}
                   </p>
                 </div>
+
+                {selectedProposal.creativeEngine?.adaptationNotice && (
+                  <div className="border border-[#A15C07]/35 bg-[#FEF6EC] p-3.5 text-xs text-[#A15C07] flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{selectedProposal.creativeEngine.adaptationNotice}</span>
+                  </div>
+                )}
 
                 {/* Proprietary Atelier Reverie Construction & Compatibility Breakdown */}
                 {selectedProposal.creativeEngine && (
@@ -2476,6 +2462,23 @@ export const CreationStudioView: React.FC = () => {
             <div className="grid md:grid-cols-3 gap-4">
               {session.proposals.map((p, idx) => (
                 <div key={p.id} className="border border-[#E5DFD5] bg-white p-4 space-y-3">
+                  <div className="h-44 bg-[#F2EDE6] border border-[#E5DFD5] overflow-hidden flex items-center justify-center">
+                    {p.previewImageUrl ? (
+                      <StudioImage
+                        src={p.previewImageUrl}
+                        alt={p.name}
+                        className="w-full h-full object-cover object-top"
+                      />
+                    ) : (
+                      <div className="p-2 w-full h-full flex items-center justify-center">
+                        <TechnicalFlatIllustration
+                          concept={p}
+                          view="front"
+                          targetCategory={p.targetCategory ?? session.brief.targetCategory}
+                        />
+                      </div>
+                    )}
+                  </div>
                   <p className="text-[11px] font-mono text-[#8C7355]">
                     0{idx + 1} · {p.cutLabel}
                   </p>

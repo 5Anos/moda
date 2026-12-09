@@ -8,7 +8,8 @@ import React, {
   useState,
 } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../lib/firebase';
+import { auth, googleProvider, testFirestoreConnection } from '../lib/firebase';
+import { fetchVerifiedSessionRole } from '../lib/aiClient';
 import {
   type CloudDeletionReport,
   deleteAllUserCloudData,
@@ -45,6 +46,7 @@ import type {
   DesignProject,
   FashionConcept,
   FinalGarmentMeasurements,
+  FirestoreConnectionReport,
   Language,
   NotificationItem,
   Order,
@@ -90,6 +92,7 @@ interface StudioContextValue {
   isPartner: boolean;
   isAdmin: boolean;
   syncingCloud: boolean;
+  firestoreConnection: FirestoreConnectionReport | null;
   activeSection: StudioSection;
   setActiveSection: (s: StudioSection) => void;
   activeProjectTab: ProjectWorkspaceTab;
@@ -115,7 +118,7 @@ interface StudioContextValue {
   updateSessionBrief: (updates: Partial<DesignBrief>) => void;
   setSessionProposals: (
     proposals: FashionConcept[],
-    mode: 'local_engine' | 'live_ai' | 'demo_example',
+    mode: 'proprietary_engine' | 'demo_example',
   ) => void;
   selectSessionProposal: (proposalId: string) => void;
   updateSessionProposal: (proposal: FashionConcept) => void;
@@ -195,6 +198,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return new URLSearchParams(window.location.search).get('autostart') === '1';
   });
   const [syncingCloud, setSyncingCloud] = useState(false);
+  const [firestoreConnection, setFirestoreConnection] = useState<FirestoreConnectionReport | null>(null);
+  const [verifiedServerRole, setVerifiedServerRole] = useState<'customer' | 'partner' | 'admin' | null>(null);
   const [activeSection, setActiveSection] = useState<StudioSection>('dashboard');
   const [activeProjectTab, setActiveProjectTab] = useState<ProjectWorkspaceTab>('design');
 
@@ -297,14 +302,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setAuthReady(true);
 
       if (!user) {
+        setVerifiedServerRole(null);
         return;
       }
 
       setIsDemoMode(false);
       setSyncingCloud(true);
       try {
-        const isBootstrappedAdmin =
-          Boolean(user.emailVerified) && user.email === BOOTSTRAPPED_ADMIN_EMAIL;
+        const [sessionRoleRes, connReport] = await Promise.all([
+          fetchVerifiedSessionRole(language),
+          testFirestoreConnection(),
+        ]);
+        setFirestoreConnection(connReport);
+        const resolvedRole = sessionRoleRes?.role ?? 'customer';
+        setVerifiedServerRole(resolvedRole);
 
         let loadedProfile = await loadUserProfile(user.uid);
         if (!loadedProfile) {
@@ -316,7 +327,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             displayName: user.displayName || 'Membro Atelier',
             photoURL: user.photoURL || undefined,
             preferredLanguage: language,
-            role: isBootstrappedAdmin ? 'admin' : 'customer',
+            role: resolvedRole === 'admin' ? 'admin' : 'customer',
             aiCredits: 15,
             planId: 'free',
             gdprConsent: false,
@@ -595,7 +606,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const setSessionProposals = useCallback(
-    (proposals: FashionConcept[], mode: 'local_engine' | 'live_ai' | 'demo_example') => {
+    (proposals: FashionConcept[], mode: 'proprietary_engine' | 'demo_example') => {
       setSession((prev) => {
         const allPanels = prev.sourceGarments.flatMap((g) => g.recoveredPanels);
         const evaluated = proposals.slice(0, 3).map((proposal) => {
@@ -1272,10 +1283,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const isAuthenticated = Boolean(firebaseUser) || isDemoMode;
   const isAdmin =
-    isDemoMode ||
-    profile.role === 'admin' ||
-    (Boolean(firebaseUser?.emailVerified) && firebaseUser?.email === BOOTSTRAPPED_ADMIN_EMAIL);
-  const isPartner = isAdmin || profile.role === 'partner';
+    Boolean(firebaseUser) &&
+    (verifiedServerRole === 'admin' || profile.role === 'admin');
+  const isPartner =
+    Boolean(firebaseUser) &&
+    (isAdmin || verifiedServerRole === 'partner' || profile.role === 'partner');
 
   const partnerAteliers = useMemo(
     () => (realPartners.length > 0 ? realPartners : DEMO_EXAMPLE_ATELIERS),
@@ -1293,6 +1305,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     isPartner,
     isAdmin,
     syncingCloud,
+    firestoreConnection,
     activeSection,
     setActiveSection,
     activeProjectTab,

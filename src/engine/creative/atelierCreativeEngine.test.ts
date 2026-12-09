@@ -16,9 +16,7 @@ import {
   buildHonestVisualDisclosure,
   buildProprietaryDesignBlueprints,
   evaluateProposalDifferentiation,
-  serializeBlueprintsForAi,
 } from './designReasoningEngine';
-import { extractConsentedReferencePhotos } from './visualGenerationPipeline';
 import { AtelierReverieCreativeEngine } from './atelierCreativeEngine';
 import { stripSourcePhotosForPersistence } from '../../lib/imagePrivacy';
 import { decomposeGarmentWithRange, summarizeGarmentRecovery } from '../textileRecovery';
@@ -223,41 +221,27 @@ test('Modules 4 & 8: Proprietary design blueprints and differentiation engine gu
   const templateIds = new Set(blueprints.map((b) => b.template.id));
   assert.equal(templateIds.size, 3);
 
-  const serialized = serializeBlueprintsForAi(blueprints, 'pt-PT');
-  assert.equal(serialized.length, 3);
-  assert.ok(typeof serialized[0].seamArchitecture === 'string');
+  assert.ok(typeof blueprints[0].template.seamArchitecturePt === 'string');
+  assert.ok(blueprints[0].template.seamArchitecturePt.length > 10);
 });
 
-test('Module 9: Reference photo extraction strictly honors explicit AI processing consent & honest visual disclosure', () => {
-  const withPhoto = makeSourceGarment({
-    id: 'g-photo',
-    tempPhotos: [
-      {
-        id: 'p1',
-        angle: 'front',
-        objectUrl: 'blob:demo',
-        transientDataUrl: 'data:image/jpeg;base64,AAAA',
-        mimeType: 'image/jpeg',
-        sizeBytes: 1200,
-        addedAt: new Date().toISOString(),
-      },
-    ],
-  });
-
-  assert.equal(extractConsentedReferencePhotos([withPhoto], false).length, 0);
-  const consented = extractConsentedReferencePhotos([withPhoto], true);
-  assert.equal(consented.length, 1);
-  assert.equal(consented[0].garmentId, 'g-photo');
-
-  const googleDisclosure = buildHonestVisualDisclosure({
-    visualEngineKind: 'google_ai_image_conditioned',
-    underlyingVisualModel: 'gemini-3.1-flash-lite-image',
+test('Module 11: Honest visual disclosure distinguishes procedural composites from generative AI', () => {
+  const proceduralDisclosure = buildHonestVisualDisclosure({
+    visualEngineKind: 'atelier_procedural_compositor',
     usedSourceReferencePhotos: 2,
     language: 'en',
   });
-  assert.ok(googleDisclosure.includes('Atelier Reverie Creative Engine'));
-  assert.ok(googleDisclosure.includes('Google AI'));
-  assert.ok(!/banana|midjourney|dall-e|replicate/i.test(googleDisclosure));
+  assert.ok(proceduralDisclosure.includes('Procedural Preview'));
+  assert.ok(proceduralDisclosure.includes('Not Generative AI'));
+  assert.ok(!/gemini|banana|midjourney|dall-e|replicate|google ai/i.test(proceduralDisclosure));
+
+  const flatDisclosure = buildHonestVisualDisclosure({
+    visualEngineKind: 'atelier_technical_flat',
+    usedSourceReferencePhotos: 0,
+    language: 'pt-PT',
+  });
+  assert.match(flatDisclosure, /desenho técnico/i);
+  assert.ok(!/gemini|google ai/i.test(flatDisclosure));
 });
 
 test('Master Orchestrator (Modules 1-10): generates exactly 3 distinct proposals and preserves full context across multi-turn refinement', async () => {
@@ -277,19 +261,18 @@ test('Master Orchestrator (Modules 1-10): generates exactly 3 distinct proposals
     garments: [g1, g2],
     brief,
     language: 'pt-PT',
-    preferGoogleAi: false,
-    isAuthenticated: false,
-    aiProcessingConsent: false,
     variationIndex: 1,
     renderVisuals: false,
   });
 
   assert.equal(gen.proposals.length, 3);
+  assert.equal(gen.externalAiCalls, 0);
+  assert.equal(gen.isGenerativeAiVisual, false);
   assert.equal(gen.differentiation.isSufficientlyDistinct, true);
   assert.ok(gen.differentiation.score >= 70);
 
   for (const prop of gen.proposals) {
-    assert.ok(prop.feasibilityReport, 'Every proposal must include Module 7 2D feasibility report');
+    assert.ok(prop.feasibilityReport, 'Every proposal must include Module 8 2D feasibility report');
     assert.ok(prop.creativeEngine, 'Every proposal must include proprietary CreativeEngineMetadata');
     assert.ok(prop.creativeEngine.compatibilityScore >= 35);
     assert.ok(prop.creativeEngine.constructionTemplateName.length > 5);
@@ -302,20 +285,18 @@ test('Master Orchestrator (Modules 1-10): generates exactly 3 distinct proposals
   );
   assert.equal(dupDiff.isSufficientlyDistinct, false);
 
-  // Module 10: Multi-turn context-preserving refinement
+  // Module 12: Multi-turn context-preserving refinement
   const turn1 = await AtelierReverieCreativeEngine.refineProposalWithContext({
     concept: gen.proposals[0],
     instruction: 'Encurtar a saia em 8 cm e adicionar bolsos aplicados',
     garments: [g1, g2],
     brief,
     proposalIndex: 0,
-    useGoogleAi: false,
-    isAuthenticated: false,
-    aiProcessingConsent: false,
     language: 'pt-PT',
     reRenderVisual: false,
   });
 
+  assert.equal(turn1.externalAiCalls, 0);
   assert.equal(turn1.updated.refinementHistory.length, 1);
   assert.ok(
     turn1.updated.patternPieces.some((p) => /bolso|pocket/i.test(p.name)),
@@ -329,9 +310,6 @@ test('Master Orchestrator (Modules 1-10): generates exactly 3 distinct proposals
     garments: [g1, g2],
     brief,
     proposalIndex: 0,
-    useGoogleAi: false,
-    isAuthenticated: false,
-    aiProcessingConsent: false,
     language: 'pt-PT',
     reRenderVisual: false,
   });
@@ -388,8 +366,9 @@ test('Privacy: stripSourcePhotosForPersistence strips generatedViews data URLs w
           compatibilityGrade: 'excellent',
           compatibilitySummary: 'Excelente',
           compatibilityMitigations: [],
-          reasoningBackend: 'atelier_engine_offline',
-          visualEngineKind: 'atelier_internal_compositor',
+          reasoningBackend: 'atelier_proprietary_engine',
+          visualEngineKind: 'atelier_procedural_compositor',
+          isGenerativeAiVisual: false,
           usedSourceReferencePhotos: 1,
           visualDisclosure: 'Motor Criativo Atelier Reverie',
           generatedViews: {

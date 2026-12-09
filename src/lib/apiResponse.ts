@@ -207,9 +207,9 @@ function parseQuantity(raw: unknown): number {
 }
 
 /**
- * Normalizes Gemini's raw concept payload into valid FashionConcept objects.
+ * Normalizes raw concept payloads into valid FashionConcept objects.
  * HONESTY RULE: Never injects fabricated fallback numbers (such as 1200 cm², 25 cm, 35 cm, 1.5 cm, or 4 hours)
- * when the AI omits a measurement—missing numeric dimensions remain `null` so the feasibility engine
+ * when a measurement is omitted—missing numeric dimensions remain `null` so the feasibility engine
  * and cost estimator report missing data transparently.
  */
 export function normalizeAiConcepts(

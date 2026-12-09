@@ -29,6 +29,7 @@ export const AccountView: React.FC = () => {
     setLanguage,
     profile,
     firebaseUser,
+    firestoreConnection,
     creditTransactions,
     notifications,
     updateProfile,
@@ -124,6 +125,11 @@ export const AccountView: React.FC = () => {
           <p className="text-xs text-[#5C564F] mt-1">
             {profile.email} · {firebaseUser ? t.auth.cloudSynced : t.auth.previewBanner}
           </p>
+          {firestoreConnection && (
+            <p className="text-[11px] font-mono text-[#8C7355] mt-1">
+              Firestore: {firestoreConnection.status} — {firestoreConnection.message}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-3">
           {!firebaseUser && (
@@ -524,7 +530,7 @@ export const AdminView: React.FC = () => {
     await updatePlatformConfig(draft);
   };
 
-  const renderHealthFlag = (label: string, ok: boolean, detail?: string) => (
+  const renderHealthFlag = (label: string, ok: boolean, detail?: string, optional = false) => (
     <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-3 flex items-center justify-between gap-2 text-xs">
       <div className="min-w-0">
         <p className="font-medium text-[#141413] truncate">{label}</p>
@@ -534,6 +540,10 @@ export const AdminView: React.FC = () => {
         <span className="inline-flex items-center gap-1 text-[#1B6B4A] font-mono shrink-0">
           <CheckCircle2 className="w-4 h-4" />
           OK
+        </span>
+      ) : optional ? (
+        <span className="inline-flex items-center gap-1 text-[#5C564F] font-mono shrink-0">
+          {isEn ? 'OPTIONAL · OFF' : 'OPCIONAL · INATIVO'}
         </span>
       ) : (
         <span className="inline-flex items-center gap-1 text-[#A15C07] font-mono shrink-0">
@@ -589,16 +599,48 @@ export const AdminView: React.FC = () => {
 
         {health && (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {renderHealthFlag('GEMINI_API_KEY', health.geminiApiKeyConfigured, health.geminiTextModel)}
             {renderHealthFlag(
-              'GEMINI_IMAGE_MODEL',
-              health.geminiImageModelConfigured,
-              health.geminiImageModel ?? (isEn ? 'Not set' : 'Não definido'),
+              'Atelier Proprietary Engine',
+              health.externalAiDependencies === 'none',
+              `${health.proprietaryEngineVersion} · 0 external AI`,
+              false,
             )}
-            {renderHealthFlag('Firebase Admin SDK', health.firebaseAdminConfigured)}
-            {renderHealthFlag('STRIPE_SECRET_KEY', health.stripeSecretConfigured)}
-            {renderHealthFlag('STRIPE_WEBHOOK_SECRET', health.stripeWebhookConfigured)}
-            {renderHealthFlag('ALLOWED_ORIGINS (CORS)', health.corsOriginsConfigured)}
+            {renderHealthFlag(
+              'Proprietary Generative Weights',
+              health.generativeWeightsDeployed,
+              isEn ? 'Architecture specified · procedural previews active' : 'Arquitetura especificada · vistas procedimentais ativas',
+              true,
+            )}
+            {renderHealthFlag('Firebase Admin SDK', health.firebaseAdminConfigured, undefined, false)}
+            {renderHealthFlag(
+              'STRIPE_SECRET_KEY',
+              health.stripeSecretConfigured,
+              health.stripeSecretConfigured ? undefined : (isEn ? 'Payments inactive' : 'Pagamentos inativos'),
+              true,
+            )}
+            {renderHealthFlag(
+              'STRIPE_WEBHOOK_SECRET',
+              health.stripeWebhookConfigured,
+              health.stripeWebhookConfigured ? undefined : (isEn ? 'Payments inactive' : 'Pagamentos inativos'),
+              true,
+            )}
+            {renderHealthFlag(
+              'PARTNER_EMAILS',
+              Boolean(health.partnerEmailsConfigured),
+              health.partnerEmailsConfigured
+                ? undefined
+                : (isEn ? 'Partners not configured' : 'Parceiros não configurados'),
+              true,
+            )}
+            {renderHealthFlag(
+              'ADMIN_EMAILS',
+              Boolean(health.adminEmailsConfigured),
+              health.adminEmailsConfigured
+                ? undefined
+                : (isEn ? 'Using Firestore admins/{uid} & claims' : 'Via Firestore admins/{uid} e claims'),
+              true,
+            )}
+            {renderHealthFlag('ALLOWED_ORIGINS (CORS)', health.corsOriginsConfigured, undefined, true)}
           </div>
         )}
       </section>

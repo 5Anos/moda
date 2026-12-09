@@ -8,6 +8,7 @@ import type {
   Language,
   MaterialCompatibilityReport,
   SessionSourceGarment,
+  TargetGarmentCategory,
   VisualEngineKind,
 } from '../../types/studio';
 import { AI_RECOMMEND_CUT_ID, getCutsForCategory } from '../../data/cutCatalog';
@@ -17,23 +18,28 @@ import {
   type SilhouetteConstructionTemplate,
 } from './silhouetteLibrary';
 import { evaluateMaterialCompatibility } from './materialCompatibility';
+import {
+  evaluateFeasibilityForDesignBrief,
+  type FeasibilityDesignAssessment,
+} from './feasibilityDrivenDesigner';
 
 /**
- * PROPRIETARY MODULES 4 & 8 — ATELIER REVERIE FASHION DESIGN REASONING
+ * PROPRIETARY MODULES 5 & 10 — ATELIER REVERIE FASHION DESIGN REASONING
  * & CREATIVE DIFFERENTIATION ENGINE
  *
- * Builds 3 structured, proprietary Atelier Reverie Design Blueprints grounded in:
- * - Internal silhouette & construction templates (Module 5)
- * - Fabric & garment-panel compatibility rules (Module 6)
- * - Target sizing & textile recovery bounds (Modules 2 & 3)
- * - Customer style direction, cut catalog, and preserved original details
+ * Operates 100% inside Atelier Reverie with ZERO external AI dependencies
+ * (no Gemini, no OpenAI, no external fashion-design or image APIs).
  *
- * Also quantitatively evaluates creative differentiation across the 3 proposals
- * so Atelier Reverie guarantees 3 genuinely distinct fashion directions rather than
- * minor cosmetic paraphrases.
+ * Builds 3 structured, proprietary Atelier Reverie Design Blueprints controlled by:
+ * - Physical material feasibility gate (Module 9): when source garments are insufficient
+ *   for the requested target garment (e.g. 2 T-shirts for a dress), proactively adapts
+ *   proposals rather than pretending an infeasible garment can be produced as-is.
+ * - Internal silhouette & construction templates (Module 6)
+ * - Fabric & garment-panel compatibility rules (Module 7)
+ * - Target sizing & textile recovery bounds (Modules 3 & 4)
  */
 
-export const ATELIER_ENGINE_VERSION = 'atelier-reverie-engine-1.0';
+export const ATELIER_ENGINE_VERSION = 'atelier-reverie-proprietary-2.0';
 
 export interface AtelierDesignBlueprint {
   blueprintId: string;
@@ -41,6 +47,13 @@ export interface AtelierDesignBlueprint {
   directionCode: 'sculpted_atelier' | 'tailored_contrast' | 'modular_hybrid';
   directionTitlePt: string;
   directionTitleEn: string;
+  effectiveCategory: TargetGarmentCategory;
+  adaptedFromCategory?: TargetGarmentCategory;
+  adaptationNoticePt?: string;
+  adaptationNoticeEn?: string;
+  extraAdditionalMaterialsPt: string[];
+  extraAdditionalMaterialsEn: string[];
+  feasibilityAssessment: FeasibilityDesignAssessment;
   template: SilhouetteConstructionTemplate;
   targetCutId: string;
   targetCutLabel: string;
@@ -107,9 +120,8 @@ const DIRECTION_PROFILES: Array<{
 ];
 
 /**
- * Generates 3 proprietary, differentiated Atelier Reverie Design Blueprints
- * used both to steer Google Gemini reasoning AND to power Atelier Reverie's
- * internal deterministic synthesizer.
+ * Generates 3 proprietary, feasibility-controlled, genuinely differentiated
+ * Atelier Reverie Design Blueprints.
  */
 export function buildProprietaryDesignBlueprints(params: {
   garments: SessionSourceGarment[];
@@ -128,37 +140,90 @@ export function buildProprietaryDesignBlueprints(params: {
     variationIndex = 0,
   } = params;
   const isEn = language === 'en';
-  const templates = selectThreeDistinctTemplates(brief.targetCategory, variationIndex);
-  const availableCuts = getCutsForCategory(brief.targetCategory);
   const fallbackStyles: FashionStyle[] = ['minimalist', 'elegant', 'avant_garde'];
-  const stylePool: FashionStyle[] =
-    brief.styles.length > 0 ? brief.styles : fallbackStyles;
+  const stylePool: FashionStyle[] = brief.styles.length > 0 ? brief.styles : fallbackStyles;
 
-  const targetReq = estimateTargetGarmentRequirements({
-    targetCategory: brief.targetCategory,
-    targetSize: brief.targetSize ?? 'M',
-    profileId: brief.targetSizingProfile ?? 'womenswear',
-    fit: brief.targetFit ?? 'regular',
-    length: brief.length,
+  // MODULE 9 GATE: Material feasibility actively controls the 3 design blueprints
+  const feasibilityAssessment = evaluateFeasibilityForDesignBrief({
+    garments,
+    brief,
     bodyMeasurements,
+    finalGarmentMeasurements,
+    language,
   });
 
-  const finishedLengthCm =
-    finalGarmentMeasurements?.targetLengthCm ?? targetReq.finishedLengthCm;
-  const finishedBustOrChestCm =
-    finalGarmentMeasurements?.targetBustOrChestCm ?? targetReq.finishedBustOrChestCm;
-  const finishedWaistCm =
-    finalGarmentMeasurements?.targetWaistCm ?? targetReq.finishedWaistCm;
-  const finishedHipsCm =
-    finalGarmentMeasurements?.targetHipCm ?? targetReq.finishedHipsCm;
+  const requestedTemplates = selectThreeDistinctTemplates(brief.targetCategory, variationIndex);
+  const adaptedCategory = feasibilityAssessment.recommendedAdaptedCategory;
+  const adaptedTemplates = adaptedCategory
+    ? selectThreeDistinctTemplates(adaptedCategory, variationIndex)
+    : requestedTemplates;
+
+  const shortfallM2 = Math.max(0.35, feasibilityAssessment.shortfallM2);
+  const shortfallPt = shortfallM2.toFixed(2).replace('.', ',');
+  const shortfallEn = shortfallM2.toFixed(2);
 
   const blueprints = ([0, 1, 2] as const).map((idx) => {
-    const template = templates[idx];
     const dir = DIRECTION_PROFILES[idx];
 
-    // Pick cut: if user chose AI Recommend, pick 3 distinct cuts matching each template's preferred cuts
+    let effectiveCategory: TargetGarmentCategory = brief.targetCategory;
+    let adaptedFromCategory: TargetGarmentCategory | undefined;
+    let adaptationNoticePt: string | undefined;
+    let adaptationNoticeEn: string | undefined;
+    const extraAdditionalMaterialsPt: string[] = [];
+    const extraAdditionalMaterialsEn: string[] = [];
+
+    if (feasibilityAssessment.tier === 'not_feasible_as_requested' && adaptedCategory) {
+      if (idx === 0) {
+        // Proposal 1: Proactively adapt to a garment category feasible with supplied garments only
+        effectiveCategory = adaptedCategory;
+        adaptedFromCategory = brief.targetCategory;
+        adaptationNoticePt = `Adaptação por viabilidade têxtil: as peças fornecidas são insuficientes para a silhueta completa pedida (${Math.round(feasibilityAssessment.coverageRatio * 100)}% da área). Esta proposta adapta o projeto para uma peça exequível com o tecido disponível.`;
+        adaptationNoticeEn = `Material-feasibility adaptation: supplied garments are insufficient for the requested full garment (${Math.round(feasibilityAssessment.coverageRatio * 100)}% area coverage). This proposal adapts the design into a feasible garment using only the supplied textiles.`;
+      } else if (idx === 1) {
+        // Proposal 2: Preserve requested silhouette with explicit, mandatory additional fabric specification
+        effectiveCategory = brief.targetCategory;
+        adaptationNoticePt = `Mantém a silhueta pedida mediante adição obrigatória de +${shortfallPt} m² de tecido complementar contrastante/forro para suprir o défice têxtil.`;
+        adaptationNoticeEn = `Preserves the requested silhouette by explicitly requiring +${shortfallEn} m² of complementary contrast/lining fabric to close the textile shortfall.`;
+        extraAdditionalMaterialsPt.push(
+          `Tecido complementar obrigatório (+${shortfallPt} m²) em contraste ou tom coordenado para painéis em falta`,
+        );
+        extraAdditionalMaterialsEn.push(
+          `Required complementary fabric (+${shortfallEn} m²) in matching or contrast tone for missing panels`,
+        );
+      } else {
+        // Proposal 3: Compact modular/asymmetric adaptation maximizing supplied panels
+        effectiveCategory = adaptedCategory;
+        adaptedFromCategory = brief.targetCategory;
+        adaptationNoticePt = `Construção modular compacta/assimétrica: aproveita ao máximo os painéis fornecidos com recortes curtos e opção de extensão posterior caso acrescente mais tecido.`;
+        adaptationNoticeEn = `Compact modular/asymmetric adaptation: maximizes supplied panels via short sculptural paneling, with optional extension if additional cloth is added later.`;
+      }
+    } else if (feasibilityAssessment.tier === 'feasible_with_additional_materials') {
+      const addM2 = Math.max(0.25, feasibilityAssessment.shortfallM2);
+      if (idx === 0 || idx === 1) {
+        adaptationNoticePt = `Cobertura têxtil de ${Math.round(feasibilityAssessment.coverageRatio * 100)}%: requer +${addM2.toFixed(2).replace('.', ',')} m² de tecido complementar ou forro para garantir margens de costura seguras.`;
+        adaptationNoticeEn = `${Math.round(feasibilityAssessment.coverageRatio * 100)}% textile coverage: requires +${addM2.toFixed(2)} m² complementary/lining fabric to protect seam allowances.`;
+        extraAdditionalMaterialsPt.push(
+          `Tecido complementar / contraste (+${addM2.toFixed(2).replace('.', ',')} m²) para vistas, forro ou painel lateral`,
+        );
+        extraAdditionalMaterialsEn.push(
+          `Complementary / contrast fabric (+${addM2.toFixed(2)} m²) for facings, lining, or side splice`,
+        );
+      } else {
+        adaptationNoticePt =
+          'Versão modular compacta otimizada para reduzir ao mínimo a necessidade de tecido complementar.';
+        adaptationNoticeEn =
+          'Compact modular variant optimized to minimize supplementary fabric requirements.';
+      }
+    }
+
+    const template =
+      effectiveCategory === brief.targetCategory
+        ? requestedTemplates[idx]
+        : adaptedTemplates[idx];
+
+    const availableCuts = getCutsForCategory(effectiveCategory);
     let chosenCut = availableCuts[idx % availableCuts.length];
-    if (brief.targetCutId !== AI_RECOMMEND_CUT_ID) {
+    if (effectiveCategory === brief.targetCategory && brief.targetCutId !== AI_RECOMMEND_CUT_ID) {
       chosenCut = availableCuts.find((c) => c.id === brief.targetCutId) ?? chosenCut;
     } else if (availableCuts.length >= 3) {
       const preferred = template.preferredCutIds
@@ -184,18 +249,45 @@ export function buildProprietaryDesignBlueprints(params: {
       variationIndex,
     });
 
+    const targetReqForCategory = estimateTargetGarmentRequirements({
+      targetCategory: effectiveCategory,
+      targetSize: brief.targetSize ?? 'M',
+      profileId: brief.targetSizingProfile ?? 'womenswear',
+      fit: brief.targetFit ?? 'regular',
+      length: effectiveCategory !== brief.targetCategory ? 'standard' : brief.length,
+      bodyMeasurements,
+    });
+
+    const finishedLengthCm =
+      effectiveCategory === brief.targetCategory
+        ? (finalGarmentMeasurements?.targetLengthCm ?? targetReqForCategory.finishedLengthCm)
+        : targetReqForCategory.finishedLengthCm;
+    const finishedBustOrChestCm =
+      finalGarmentMeasurements?.targetBustOrChestCm ?? targetReqForCategory.finishedBustOrChestCm;
+    const finishedWaistCm =
+      finalGarmentMeasurements?.targetWaistCm ?? targetReqForCategory.finishedWaistCm;
+    const finishedHipsCm =
+      finalGarmentMeasurements?.targetHipCm ?? targetReqForCategory.finishedHipsCm;
+
     const primaryRole = compatibility.roleAssignments[0];
     const secondaryRole = compatibility.roleAssignments[1];
 
-    const directiveSummaryPt = `${dir.directivePt} Corte base: ${targetCutLabel}. Tecido âncora: ${primaryRole?.garmentName ?? 'origem'} (${primaryRole?.fabricType ?? 'tecido'}); contraste: ${secondaryRole?.garmentName ?? 'origem'}. Costura: ${template.seamArchitecturePt}.`;
-    const directiveSummaryEn = `${dir.directiveEn} Base cut: ${targetCutLabel}. Anchor cloth: ${primaryRole?.garmentName ?? 'source'} (${primaryRole?.fabricType ?? 'fabric'}); contrast: ${secondaryRole?.garmentName ?? 'source'}. Seams: ${template.seamArchitectureEn}.`;
+    const directiveSummaryPt = `${dir.directivePt} Corte base: ${targetCutLabel}. Tecido âncora: ${primaryRole?.garmentName ?? 'origem'} (${primaryRole?.fabricType ?? 'tecido'}); contraste: ${secondaryRole?.garmentName ?? 'origem'}. Costura: ${template.seamArchitecturePt}.${adaptationNoticePt ? ` ${adaptationNoticePt}` : ''}`;
+    const directiveSummaryEn = `${dir.directiveEn} Base cut: ${targetCutLabel}. Anchor cloth: ${primaryRole?.garmentName ?? 'source'} (${primaryRole?.fabricType ?? 'fabric'}); contrast: ${secondaryRole?.garmentName ?? 'source'}. Seams: ${template.seamArchitectureEn}.${adaptationNoticeEn ? ` ${adaptationNoticeEn}` : ''}`;
 
     return {
-      blueprintId: `ar-bp-${brief.targetCategory}-${idx + 1}-v${variationIndex}`,
+      blueprintId: `ar-bp-${effectiveCategory}-${idx + 1}-v${variationIndex}`,
       proposalIndex: idx,
       directionCode: dir.code,
       directionTitlePt: dir.pt,
       directionTitleEn: dir.en,
+      effectiveCategory,
+      adaptedFromCategory,
+      adaptationNoticePt,
+      adaptationNoticeEn,
+      extraAdditionalMaterialsPt,
+      extraAdditionalMaterialsEn,
+      feasibilityAssessment,
       template,
       targetCutId,
       targetCutLabel,
@@ -207,8 +299,8 @@ export function buildProprietaryDesignBlueprints(params: {
         finishedWaistCm,
         finishedHipsCm,
         finishedLengthCm,
-        requiredAreaMinCm2: targetReq.requiredAreaMinCm2,
-        requiredAreaMaxCm2: targetReq.requiredAreaMaxCm2,
+        requiredAreaMinCm2: targetReqForCategory.requiredAreaMinCm2,
+        requiredAreaMaxCm2: targetReqForCategory.requiredAreaMaxCm2,
       },
       directiveSummaryPt,
       directiveSummaryEn,
@@ -216,45 +308,6 @@ export function buildProprietaryDesignBlueprints(params: {
   });
 
   return blueprints as [AtelierDesignBlueprint, AtelierDesignBlueprint, AtelierDesignBlueprint];
-}
-
-/**
- * Compact serializable blueprint summary sent to Google Gemini backend so AI reasoning
- * builds directly on top of Atelier Reverie's proprietary construction & compatibility rules.
- */
-export function serializeBlueprintsForAi(
-  blueprints: AtelierDesignBlueprint[],
-  language: Language,
-): Array<Record<string, unknown>> {
-  const isEn = language === 'en';
-  return blueprints.map((bp) => ({
-    blueprintId: bp.blueprintId,
-    proposalIndex: bp.proposalIndex + 1,
-    direction: isEn ? bp.directionTitleEn : bp.directionTitlePt,
-    constructionTemplateId: bp.template.id,
-    constructionTemplateName: isEn ? bp.template.nameEn : bp.template.namePt,
-    silhouetteProfile: isEn ? bp.template.silhouetteProfileEn : bp.template.silhouetteProfilePt,
-    targetCutLabel: bp.targetCutLabel,
-    focusStyle: bp.focusStyle,
-    complexity: bp.template.complexity,
-    drapeProfile: bp.template.drapeProfile,
-    seamArchitecture: isEn ? bp.template.seamArchitectureEn : bp.template.seamArchitecturePt,
-    closureSpec: isEn ? bp.template.closureSpecEn : bp.template.closureSpecPt,
-    grainRules: isEn ? bp.template.grainRulesEn : bp.template.grainRulesPt,
-    compatibilityScore: bp.compatibility.overallScore,
-    compatibilityMitigations: bp.compatibility.issues.map((i) =>
-      isEn ? i.mitigationEn : i.mitigationPt,
-    ),
-    roleAssignments: bp.compatibility.roleAssignments.map((r) => ({
-      slot: r.slot,
-      garmentId: r.garmentId,
-      garmentName: r.garmentName,
-      fabricType: r.fabricType,
-    })),
-    preservedSourceDetails: bp.preservedSourceDetails,
-    targetDimensions: bp.targetDimensionsSummary,
-    directive: isEn ? bp.directiveSummaryEn : bp.directiveSummaryPt,
-  }));
 }
 
 /**
@@ -270,7 +323,7 @@ export function evaluateProposalDifferentiation(
   );
   const normalizedSilhouettes = new Set(
     concepts
-      .map((c) => `${c.cutLabel}|${c.silhouette}`.trim().toLowerCase())
+      .map((c) => `${c.targetCategory}|${c.cutLabel}|${c.silhouette}`.trim().toLowerCase())
       .filter(Boolean),
   );
   const primaryGarmentRoles = new Set(
@@ -281,12 +334,11 @@ export function evaluateProposalDifferentiation(
   const complexities = new Set(concepts.map((c) => c.complexity));
   const pieceCounts = new Set(concepts.map((c) => c.patternPieces.length));
 
-  // Weighted differentiation score (0..100)
   let score = 0;
   score += Math.min(3, normalizedNames.size) * 12; // max 36
   score += Math.min(3, normalizedSilhouettes.size) * 12; // max 36
   score += Math.min(3, complexities.size) * 6; // max 18
-  score += primaryGarmentRoles.size >= 2 ? 6 : 2; // max 6 (single garment still gets baseline)
+  score += primaryGarmentRoles.size >= 2 ? 6 : 2; // max 6
   score += pieceCounts.size >= 2 ? 4 : 2; // max 4
 
   const finalScore = Math.max(0, Math.min(100, Math.round(score)));
@@ -316,38 +368,31 @@ export function evaluateProposalDifferentiation(
 }
 
 /**
- * Attaches complete, honest Atelier Reverie Creative Engine metadata to each concept.
- * Never claims a proprietary neural image model was trained; clearly distinguishes
- * Atelier Reverie's proprietary orchestration engine from any underlying Google AI model.
+ * Attaches complete, honest Atelier Reverie Proprietary Engine metadata to each concept.
+ * Explicitly distinguishes operational procedural/technical previews from trained generative AI weights.
  */
 export function attachCreativeEngineMetadata(params: {
   concepts: FashionConcept[];
   blueprints: AtelierDesignBlueprint[];
-  reasoningBackend: CreativeEngineMetadata['reasoningBackend'];
-  underlyingReasoningModel?: string;
   visualEngineKind: VisualEngineKind;
-  underlyingVisualModel?: string;
   usedSourceReferencePhotos?: number;
   language: Language;
 }): FashionConcept[] {
   const {
     concepts,
     blueprints,
-    reasoningBackend,
-    underlyingReasoningModel,
     visualEngineKind,
-    underlyingVisualModel,
     usedSourceReferencePhotos = 0,
     language,
   } = params;
   const isEn = language === 'en';
   const diffReport = evaluateProposalDifferentiation(concepts, language);
+  const isGenerativeAiVisual = visualEngineKind === 'atelier_generative_model';
 
   return concepts.map((concept, idx) => {
     const bp = blueprints[idx] ?? blueprints[0];
     const visualDisclosure = buildHonestVisualDisclosure({
       visualEngineKind,
-      underlyingVisualModel,
       usedSourceReferencePhotos,
       language,
     });
@@ -368,12 +413,14 @@ export function attachCreativeEngineMetadata(params: {
       ),
       differentiationScore: diffReport.score,
       differentiationSummary: isEn ? diffReport.summaryEn : diffReport.summaryPt,
-      reasoningBackend,
-      underlyingReasoningModel,
+      reasoningBackend: 'atelier_proprietary_engine',
       visualEngineKind,
-      underlyingVisualModel,
+      isGenerativeAiVisual,
       usedSourceReferencePhotos,
       visualDisclosure,
+      feasibilityTier: bp.feasibilityAssessment.tier,
+      adaptedFromCategory: bp.adaptedFromCategory,
+      adaptationNotice: isEn ? bp.adaptationNoticeEn : bp.adaptationNoticePt,
       generatedViews: concept.creativeEngine?.generatedViews,
     };
 
@@ -386,35 +433,29 @@ export function attachCreativeEngineMetadata(params: {
 
 export function buildHonestVisualDisclosure(params: {
   visualEngineKind: VisualEngineKind;
-  underlyingVisualModel?: string;
   usedSourceReferencePhotos: number;
   language: Language;
 }): string {
-  const { visualEngineKind, underlyingVisualModel, usedSourceReferencePhotos, language } = params;
+  const { visualEngineKind, usedSourceReferencePhotos, language } = params;
   const isEn = language === 'en';
-  const modelTag = underlyingVisualModel ? ` (${underlyingVisualModel})` : '';
 
   switch (visualEngineKind) {
-    case 'google_ai_image_conditioned':
+    case 'atelier_generative_model':
       return isEn
-        ? `Atelier Reverie Creative Engine · Visual synthesis powered by Google AI model${modelTag}, directly referencing ${usedSourceReferencePhotos} uploaded source garment photo(s).`
-        : `Motor Criativo Atelier Reverie · Síntese visual assistida por modelo Google AI${modelTag}, utilizando diretamente ${usedSourceReferencePhotos} fotografia(s) das suas peças de origem.`;
-    case 'google_ai_text_guided':
-      return isEn
-        ? `Atelier Reverie Creative Engine · Visual synthesis powered by Google AI model${modelTag} guided by your garment blueprint (upload & consent photos for direct textile visual reference).`
-        : `Motor Criativo Atelier Reverie · Síntese visual assistida por modelo Google AI${modelTag} guiada pelo plano construtivo da sessão (carregue e consinta fotos para referência visual direta dos tecidos).`;
-    case 'atelier_internal_compositor':
+        ? `Atelier Reverie Proprietary Generative Model · Visual synthesized from trained internal weights referencing ${usedSourceReferencePhotos} source garment photo(s).`
+        : `Modelo Generativo Próprio Atelier Reverie · Visual sintetizado por pesos internos treinados com referência a ${usedSourceReferencePhotos} fotografia(s) das peças de origem.`;
+    case 'atelier_procedural_compositor':
       return isEn
         ? usedSourceReferencePhotos > 0
-          ? `Atelier Reverie Creative Engine · Internal Textile Compositor directly sampling fabric pixels from ${usedSourceReferencePhotos} uploaded source garment photo(s) onto studio drapery.`
-          : `Atelier Reverie Creative Engine · Internal Textile Compositor rendering woven fabric drapery from your garment specifications (no external image service used).`
+          ? `Procedural Preview (Not Generative AI) · Atelier Reverie Internal Textile Compositor sampling fabric swatches from ${usedSourceReferencePhotos} uploaded photo(s) onto studio drapery. No external AI service used.`
+          : `Procedural Preview (Not Generative AI) · Atelier Reverie Internal Textile Compositor rendering woven fabric drapery from garment specifications. Proprietary generative neural weights are specified in architecture and not yet trained/deployed.`
         : usedSourceReferencePhotos > 0
-          ? `Motor Criativo Atelier Reverie · Compositor Têxtil Interno com amostragem direta dos tecidos de ${usedSourceReferencePhotos} fotografia(s) carregada(s) sobre base de estúdio.`
-          : `Motor Criativo Atelier Reverie · Compositor Têxtil Interno gerado a partir das especificações dos seus tecidos (sem serviços externos de imagem).`;
-    case 'technical_flat':
+          ? `Pré-visualização Procedural (Não é IA Generativa) · Compositor Têxtil Interno Atelier Reverie com amostragem direta de ${usedSourceReferencePhotos} fotografia(s) carregada(s) sobre estúdio. Sem serviços externos de IA.`
+          : `Pré-visualização Procedural (Não é IA Generativa) · Compositor Têxtil Interno Atelier Reverie gerado a partir das especificações dos tecidos. Os pesos neurais generativos próprios estão especificados na arquitetura, ainda não treinados/implementados.`;
+    case 'atelier_technical_flat':
     default:
       return isEn
-        ? 'Atelier Reverie Creative Engine · Technical flat schematic blueprint view.'
-        : 'Motor Criativo Atelier Reverie · Vista técnica esquemática de modelagem.';
+        ? 'Technical Schematic Preview (Not Generative AI) · Atelier Reverie deterministic flat pattern blueprint.'
+        : 'Pré-visualização Técnica Esquemática (Não é IA Generativa) · Desenho técnico determinístico de modelagem Atelier Reverie.';
   }
 }

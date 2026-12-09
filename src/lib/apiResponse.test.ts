@@ -31,15 +31,15 @@ test('parseApiJsonResponse parses valid JSON 200 responses', async () => {
 
 test('parseApiJsonResponse surfaces backend JSON error message on 401/500', async () => {
   const res = new Response(
-    JSON.stringify({ error: 'Authentication required for live Gemini AI.' }),
+    JSON.stringify({ error: 'Authentication required for Atelier API route.' }),
     {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
     },
   );
   await assert.rejects(
-    () => parseApiJsonResponse(res, 'en', '/api/ai/generate-designs'),
-    /Authentication required for live Gemini AI\./,
+    () => parseApiJsonResponse(res, 'en', '/api/auth/session-role'),
+    /Authentication required for Atelier API route\./,
   );
 });
 

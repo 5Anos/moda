@@ -19,14 +19,16 @@ import { CreationsView, PartnerPortalView } from './CreationsAtelierOrdersView';
 import { AccountView, AdminView } from './AccountSettingsAdminView';
 
 /**
- * Clean 4-item customer navigation.
- * Patterns, Materials, Cost Estimator, and Quotations/Orders live contextually inside My Projects.
+ * Simplified 3-item primary customer navigation:
+ * 1. O Meu Atelier (dashboard)
+ * 2. Criar peça (create)
+ * 3. Os meus projetos (creations)
+ * Profile, preferences, language, and GDPR live under the discreet top-bar Account control.
  */
 const NAV_ITEMS: Array<{ id: StudioSection; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', icon: LayoutDashboard },
   { id: 'create', icon: Sparkles },
   { id: 'creations', icon: Bookmark },
-  { id: 'account', icon: User },
 ];
 
 export const StudioShell: React.FC = () => {
@@ -35,6 +37,7 @@ export const StudioShell: React.FC = () => {
     language,
     setLanguage,
     firebaseUser,
+    firestoreConnection,
     isPartner,
     isAdmin,
     activeSection,
@@ -176,10 +179,18 @@ export const StudioShell: React.FC = () => {
       </nav>
 
       <div className="p-4 border-t border-[#E5DFD5] space-y-3 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="text-[#5C564F] truncate max-w-[140px]">{profile.displayName}</span>
-          <span className="font-mono text-[#141413] tabular-nums">{profile.aiCredits} IA</span>
-        </div>
+        <button
+          type="button"
+          onClick={() => handleNav('account')}
+          className="w-full flex items-center justify-between gap-2 text-left text-[#5C564F] hover:text-[#141413] transition-colors cursor-pointer"
+          aria-label={t.nav.account}
+        >
+          <span className="inline-flex items-center gap-2 truncate min-w-0">
+            <User className="w-3.5 h-3.5 shrink-0 text-[#8C7355]" />
+            <span className="truncate">{profile.displayName}</span>
+          </span>
+          <span className="text-[11px] underline shrink-0">{t.nav.account}</span>
+        </button>
         <button
           type="button"
           onClick={() => void signOutUser()}
@@ -234,7 +245,7 @@ export const StudioShell: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <div
               role="group"
               aria-label={language === 'en' ? 'Language' : 'Idioma'}
@@ -264,6 +275,21 @@ export const StudioShell: React.FC = () => {
               </button>
             </div>
 
+            {/* Discreet Top-Bar Account & Preferences Control (NOT a 4th primary sidebar item) */}
+            <button
+              type="button"
+              onClick={() => handleNav('account')}
+              aria-label={t.nav.account}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-xs transition-colors cursor-pointer ${
+                activeSection === 'account'
+                  ? 'border-[#141413] bg-[#141413] text-[#FAF8F5]'
+                  : 'border-[#E5DFD5] bg-white text-[#5C564F] hover:text-[#141413] hover:border-[#8C7355]'
+              }`}
+            >
+              <User className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t.nav.account}</span>
+            </button>
+
             {!firebaseUser ? (
               <button
                 type="button"
@@ -273,9 +299,20 @@ export const StudioShell: React.FC = () => {
                 {language === 'en' ? 'Sign in (Firebase)' : 'Iniciar Sessão'}
               </button>
             ) : (
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs text-[#1B6B4A]">
+              <span
+                className={`hidden md:inline-flex items-center gap-1.5 text-xs ${
+                  firestoreConnection?.reachable ? 'text-[#1B6B4A]' : 'text-[#A15C07]'
+                }`}
+                title={firestoreConnection?.message ?? ''}
+              >
                 <Layers className="w-3.5 h-3.5" />
-                <span>{t.auth.cloudSynced}</span>
+                <span>
+                  {firestoreConnection?.reachable
+                    ? t.auth.cloudSynced
+                    : language === 'en'
+                      ? 'Firebase check needed'
+                      : 'Verificar Firebase'}
+                </span>
               </span>
             )}
           </div>

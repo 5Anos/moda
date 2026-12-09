@@ -5,26 +5,24 @@ import type {
   VisualEngineKind,
   VisualViewAngle,
 } from '../../types/studio';
-import { generateProposalVisualWithAi } from '../../lib/aiClient';
 import { buildHonestVisualDisclosure } from './designReasoningEngine';
+import { getProprietaryModelRuntimeStatus } from './proprietaryModelArchitecture';
 
 /**
- * PROPRIETARY MODULE 9 — ATELIER REVERIE UNIFIED VISUAL-GENERATION PIPELINE
+ * PROPRIETARY MODULE 11 — ATELIER REVERIE UNIFIED VISUAL PIPELINE
  *
- * Self-contained visual synthesis orchestrator owned by Atelier Reverie.
- * Zero integration with, dependency on, or redirection to external third-party
- * image-generation platforms.
+ * 100% self-contained inside Atelier Reverie. ZERO calls to Gemini, GoogleGenAI,
+ * Banana, Stability, OpenAI, Replicate, or any external image-generation service.
  *
- * Two internally supported synthesis layers:
- * 1. Supported Google AI image generation (via Atelier Reverie's own server route
- *    `/api/ai/generate-visual`), conditioned directly on the customer's actual
- *    consented source garment photographs + Atelier Reverie's construction blueprint.
- * 2. Atelier Reverie's internal realistic textile compositor (`realisticGarmentCompositor`),
- *    sampling real pixel swatches directly from uploaded customer garment photos
- *    and draping them onto studio ghost-mannequin drapery with live seams & refinements.
- *
- * Always produces an honest disclosure distinguishing Atelier Reverie's creative
- * engine from the underlying Google AI model (never claiming a custom-trained model).
+ * Honest Runtime Status:
+ * - Proprietary generative neural weights (`atelier_generative_model`) are formally
+ *   specified in `proprietaryModelArchitecture.ts` and are NOT yet trained or deployed.
+ * - Operational rendering uses Atelier Reverie's internal procedural textile compositor
+ *   (`atelier_procedural_compositor`), sampling real fabric pixels from uploaded source
+ *   garment photos onto studio drapery, or falls back to deterministic technical flats
+ *   (`atelier_technical_flat`) in non-browser environments.
+ * - Every synthesized output explicitly sets `isGenerativeAiVisual: false` and attaches
+ *   an honest disclosure distinguishing procedural/technical previews from generative AI.
  */
 
 export interface ConsentedReferencePhoto {
@@ -38,7 +36,7 @@ export interface VisualSynthesisResult {
   concept: FashionConcept;
   view: VisualViewAngle;
   visualEngineKind: VisualEngineKind;
-  underlyingVisualModel?: string;
+  isGenerativeAiVisual: boolean;
   usedSourceReferencePhotos: number;
   disclosure: string;
   fallbackReason?: string;
@@ -46,7 +44,7 @@ export interface VisualSynthesisResult {
 
 /**
  * Extracts up to `maxCount` real, customer-uploaded transient source garment photos
- * ONLY when explicit `aiProcessingConsent` is granted.
+ * ONLY when explicit processing consent is granted.
  */
 export function extractConsentedReferencePhotos(
   garments: SessionSourceGarment[],
@@ -56,7 +54,6 @@ export function extractConsentedReferencePhotos(
   if (!aiProcessingConsent) return [];
   const refs: ConsentedReferencePhoto[] = [];
 
-  // Pass 1: take the best primary photo from each garment so all source textiles are represented
   for (const g of garments) {
     if (refs.length >= maxCount) break;
     const candidate =
@@ -72,7 +69,6 @@ export function extractConsentedReferencePhotos(
     }
   }
 
-  // Pass 2: if slots remain, include fabric close-ups for richer weave/print fidelity
   for (const g of garments) {
     if (refs.length >= maxCount) break;
     const closeup = g.tempPhotos.find(
@@ -95,18 +91,15 @@ export function extractConsentedReferencePhotos(
 }
 
 /**
- * Synthesizes a realistic visual representation for a single proposal and camera view
- * (`front`, `back`, `side`, `detail`) while preserving complete blueprint, material,
- * and source-photo fidelity.
+ * Synthesizes an honest procedural studio preview (or technical flat in headless Node)
+ * for a single proposal and camera angle (`front`, `back`, `side`, `detail`).
+ * Zero external AI calls. Never claims procedural output is generative AI.
  */
 export async function synthesizeProposalVisual(params: {
   concept: FashionConcept;
   garments: SessionSourceGarment[];
   proposalIndex: number;
   view?: VisualViewAngle;
-  preferGoogleAiVisual: boolean;
-  isAuthenticated: boolean;
-  aiProcessingConsent: boolean;
   language: Language;
   variationSeed?: number;
 }): Promise<VisualSynthesisResult> {
@@ -115,91 +108,31 @@ export async function synthesizeProposalVisual(params: {
     garments,
     proposalIndex,
     view = 'front',
-    preferGoogleAiVisual,
-    isAuthenticated,
-    aiProcessingConsent,
     language,
     variationSeed = 0,
   } = params;
 
-  const refPhotos = extractConsentedReferencePhotos(garments, aiProcessingConsent, 4);
-  let fallbackReason: string | undefined;
+  const modelStatus = getProprietaryModelRuntimeStatus();
+  const fallbackReason = modelStatus.generativeInferenceAvailable
+    ? undefined
+    : language === 'en'
+      ? 'Proprietary generative model weights are not yet trained/deployed; using internal procedural textile compositor.'
+      : 'Pesos do modelo generativo próprio ainda não treinados/implementados; a usar compositor têxtil procedural interno.';
 
-  // Layer 1: Supported Google AI image generation inside Google AI environment
-  if (preferGoogleAiVisual && isAuthenticated) {
-    try {
-      const res = await generateProposalVisualWithAi({
-        concept,
-        referencePhotos: refPhotos.map((r) => ({
-          dataUrl: r.dataUrl,
-          angle: r.angle,
-          label: r.label,
-        })),
-        view,
-        aiProcessingConsent,
-        language,
-      });
-
-      if (res.available && res.dataUrl) {
-        const usedPhotos = res.usedReferencePhotos ?? 0;
-        const visualEngineKind: VisualEngineKind =
-          usedPhotos > 0 ? 'google_ai_image_conditioned' : 'google_ai_text_guided';
-        const disclosure = buildHonestVisualDisclosure({
-          visualEngineKind,
-          underlyingVisualModel: res.model,
-          usedSourceReferencePhotos: usedPhotos,
-          language,
-        });
-
-        const nextViews = {
-          ...(concept.creativeEngine?.generatedViews ?? {}),
-          [view]: res.dataUrl,
-        };
-
-        const updatedConcept: FashionConcept = {
-          ...concept,
-          previewImageUrl: res.dataUrl,
-          visualKind: 'ai_generated',
-          visualSourceNote: disclosure,
-          creativeEngine: concept.creativeEngine
-            ? {
-                ...concept.creativeEngine,
-                visualEngineKind,
-                underlyingVisualModel: res.model,
-                usedSourceReferencePhotos: usedPhotos,
-                visualDisclosure: disclosure,
-                generatedViews: nextViews,
-              }
-            : undefined,
-        };
-
-        return {
-          concept: updatedConcept,
-          view,
-          visualEngineKind,
-          underlyingVisualModel: res.model,
-          usedSourceReferencePhotos: usedPhotos,
-          disclosure,
-        };
-      }
-      fallbackReason = res.reason;
-    } catch (err) {
-      fallbackReason = err instanceof Error ? err.message : undefined;
-    }
-  }
-
-  // Layer 2: Atelier Reverie Internal Realistic Textile Compositor (browser-native, samples real uploaded photos)
+  // Layer 1 (Operational in Browser): Atelier Reverie Internal Procedural Textile Compositor
   if (typeof document !== 'undefined') {
     try {
       const { renderRealisticProposalPhoto } = await import('../realisticGarmentCompositor');
+      const viewSeedOffset =
+        view === 'front' ? 0 : view === 'back' ? 11 : view === 'side' ? 23 : 37;
       const rendered = await renderRealisticProposalPhoto({
         concept,
         garments,
         proposalIndex,
-        variationSeed,
+        variationSeed: variationSeed + viewSeedOffset,
       });
 
-      const visualEngineKind: VisualEngineKind = 'atelier_internal_compositor';
+      const visualEngineKind: VisualEngineKind = 'atelier_procedural_compositor';
       const disclosure = buildHonestVisualDisclosure({
         visualEngineKind,
         usedSourceReferencePhotos: rendered.usedRealPhotosCount,
@@ -220,6 +153,7 @@ export async function synthesizeProposalVisual(params: {
           ? {
               ...concept.creativeEngine,
               visualEngineKind,
+              isGenerativeAiVisual: false,
               underlyingVisualModel: undefined,
               usedSourceReferencePhotos: rendered.usedRealPhotosCount,
               visualDisclosure: disclosure,
@@ -232,17 +166,18 @@ export async function synthesizeProposalVisual(params: {
         concept: updatedConcept,
         view,
         visualEngineKind,
+        isGenerativeAiVisual: false,
         usedSourceReferencePhotos: rendered.usedRealPhotosCount,
         disclosure,
         fallbackReason,
       };
     } catch {
-      // Fall through to technical flat schematic cleanly
+      // Fall through cleanly to technical flat schematic
     }
   }
 
-  // Layer 3: Technical Flat Schematic fallback (non-browser/headless environments)
-  const visualEngineKind: VisualEngineKind = 'technical_flat';
+  // Layer 2 (Headless / Fallback): Deterministic Technical Flat Schematic
+  const visualEngineKind: VisualEngineKind = 'atelier_technical_flat';
   const disclosure = buildHonestVisualDisclosure({
     visualEngineKind,
     usedSourceReferencePhotos: 0,
@@ -258,6 +193,8 @@ export async function synthesizeProposalVisual(params: {
         ? {
             ...concept.creativeEngine,
             visualEngineKind,
+            isGenerativeAiVisual: false,
+            underlyingVisualModel: undefined,
             usedSourceReferencePhotos: 0,
             visualDisclosure: disclosure,
           }
@@ -265,6 +202,7 @@ export async function synthesizeProposalVisual(params: {
     },
     view,
     visualEngineKind,
+    isGenerativeAiVisual: false,
     usedSourceReferencePhotos: 0,
     disclosure,
     fallbackReason,

@@ -96,7 +96,7 @@ export interface TempSourcePhoto {
   angle: PhotoAngle;
   /** Temporary browser Object URL (blob:...) or bundled demo preview path */
   objectUrl: string;
-  /** Compressed in-memory data URL used transiently ONLY for active Gemini API analysis */
+  /** Compressed in-memory data URL used transiently ONLY for internal Atelier Reverie visual analysis */
   transientDataUrl?: string;
   mimeType: string;
   sizeBytes: number;
@@ -393,6 +393,11 @@ export interface PanelCuttingLayout {
   effectiveWidthCm: number;
   effectiveHeightCm: number;
   grainDirection: string;
+  panelShape?: RecoveredPanel['shape'];
+  curvedBoundaryAllowanceCm?: number;
+  rotationRestricted?: boolean;
+  damagedZoneExcluded?: boolean;
+  geometryEngineNote?: string;
   placements: CuttingPlacement[];
   usedAreaCm2: number;
   panelAreaCm2: number;
@@ -442,10 +447,34 @@ export type ProposalVisualKind =
 export type VisualViewAngle = 'front' | 'back' | 'side' | 'detail';
 
 export type VisualEngineKind =
-  | 'google_ai_image_conditioned'
-  | 'google_ai_text_guided'
-  | 'atelier_internal_compositor'
-  | 'technical_flat';
+  | 'atelier_generative_model'
+  | 'atelier_procedural_compositor'
+  | 'atelier_technical_flat';
+
+export type MaterialFeasibilityTier =
+  | 'feasible_from_supplied'
+  | 'pending_physical_verification'
+  | 'feasible_with_additional_materials'
+  | 'not_feasible_as_requested';
+
+export type FirestoreConnectionStatus =
+  | 'connected'
+  | 'missing_test_doc'
+  | 'permission_denied'
+  | 'auth_failure'
+  | 'invalid_config'
+  | 'network_failure'
+  | 'unavailable';
+
+export interface FirestoreConnectionReport {
+  status: FirestoreConnectionStatus;
+  reachable: boolean;
+  databaseId: string;
+  projectId: string;
+  code?: string;
+  message: string;
+  checkedAt: string;
+}
 
 export interface MaterialCompatibilityIssue {
   severity: 'info' | 'warning' | 'critical';
@@ -474,9 +503,9 @@ export interface MaterialCompatibilityReport {
 }
 
 /**
- * Proprietary Atelier Reverie Creative Engine metadata attached to each generated proposal.
- * Clearly distinguishes Atelier Reverie's internal fashion-design orchestration, libraries,
- * and rules from any underlying Google AI model assisting reasoning or visual synthesis.
+ * Proprietary Atelier Reverie Intelligence & Creative Engine metadata attached to each proposal.
+ * Operates with ZERO external AI dependencies (no Gemini, no third-party generative APIs).
+ * Explicitly distinguishes operational procedural/technical previews from generative neural weights.
  */
 export interface CreativeEngineMetadata {
   engineVersion: string;
@@ -492,12 +521,17 @@ export interface CreativeEngineMetadata {
   compatibilityMitigations: string[];
   differentiationScore?: number;
   differentiationSummary?: string;
-  reasoningBackend: 'atelier_engine_with_google_gemini' | 'atelier_engine_offline';
+  reasoningBackend: 'atelier_proprietary_engine';
   underlyingReasoningModel?: string;
   visualEngineKind: VisualEngineKind;
   underlyingVisualModel?: string;
+  /** Always false unless trained proprietary generative neural weights actually produced the visual */
+  isGenerativeAiVisual: boolean;
   usedSourceReferencePhotos: number;
   visualDisclosure: string;
+  feasibilityTier?: MaterialFeasibilityTier;
+  adaptedFromCategory?: TargetGarmentCategory;
+  adaptationNotice?: string;
   /** Strictly in-memory multi-view cache (stripped of data:/blob: URLs before Firestore persistence) */
   generatedViews?: Partial<Record<VisualViewAngle, string>>;
 }
@@ -553,7 +587,7 @@ export interface CreationSession {
   brief: DesignBrief;
   proposals: FashionConcept[];
   selectedProposalId: string | null;
-  generationMode: 'local_engine' | 'live_ai' | 'demo_example' | null;
+  generationMode: 'proprietary_engine' | 'demo_example' | null;
   hasUnsavedChanges: boolean;
   startedAt: string;
 }
@@ -759,7 +793,7 @@ export interface UserProfile {
   planId: string;
   gdprConsent: boolean;
   gdprConsentAt?: string;
-  /** Explicit consent required before sending temporary photos to Google Gemini for analysis */
+  /** Explicit consent for internal Atelier Reverie in-memory visual analysis of uploaded temporary photos */
   aiProcessingConsent: boolean;
   aiProcessingConsentAt?: string;
   bodyMeasurements?: BodyMeasurements;
@@ -768,7 +802,8 @@ export interface UserProfile {
 }
 
 /**
- * Consolidated 4-destination customer navigation + restricted partner & admin portals.
+ * Simplified 3-destination primary customer navigation (O Meu Atelier, Criar peça, Os meus projetos)
+ * + discreet Account control + restricted partner & admin portals.
  * Patterns, materials, costs, and quotations live contextually inside the Unified Project Workspace.
  */
 export type StudioSection =

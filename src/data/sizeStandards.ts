@@ -168,12 +168,22 @@ export const COMMERCIAL_SIZE_LIST: CommercialSizeCode[] = [
   'XXXL',
 ];
 
+export interface UnknownSizeUncertaintyBand {
+  minSize: CommercialSizeCode;
+  maxSize: CommercialSizeCode;
+  minBody: ReferenceBodyDimensions;
+  maxBody: ReferenceBodyDimensions;
+  varianceRatio: number;
+}
+
 export function resolveReferenceBody(
   size: ExtendedCommercialSize,
   profileId: SizingProfileId = 'womenswear',
 ): {
   body: ReferenceBodyDimensions;
   isExactSizeMatch: boolean;
+  isUnknownSize: boolean;
+  uncertaintyBand?: UnknownSizeUncertaintyBand;
   profile: SizingProfileDataset;
 } {
   const profile = EUROPEAN_SIZING_PROFILES[profileId] ?? EUROPEAN_SIZING_PROFILES.womenswear;
@@ -181,13 +191,37 @@ export function resolveReferenceBody(
     return {
       body: profile.sizes[size as CommercialSizeCode],
       isExactSizeMatch: true,
+      isUnknownSize: false,
       profile,
     };
   }
-  // Conservative baseline M when size is Other or Unknown
+  // HONEST UNCERTAINTY MODEL: Do NOT silently assume Unknown/Other equals exact size M.
+  // Compute an explicit S-to-XL uncertainty interval (midpoint used only for geometric center,
+  // while recovery & requirement calculators must expand across minBody..maxBody with low confidence).
+  const minBody = profile.sizes.S;
+  const maxBody = profile.sizes.XL;
+  const midpointBody: ReferenceBodyDimensions = {
+    size: 'M',
+    euNumeric: `${minBody.euNumeric}–${maxBody.euNumeric} (Indefinido)`,
+    bustOrChestCm: Math.round((minBody.bustOrChestCm + maxBody.bustOrChestCm) / 2),
+    waistCm: Math.round((minBody.waistCm + maxBody.waistCm) / 2),
+    hipsCm: Math.round((minBody.hipsCm + maxBody.hipsCm) / 2),
+    shoulderWidthCm: Number(((minBody.shoulderWidthCm + maxBody.shoulderWidthCm) / 2).toFixed(1)),
+    heightCm: Math.round((minBody.heightCm + maxBody.heightCm) / 2),
+    sleeveLengthCm: Number(((minBody.sleeveLengthCm + maxBody.sleeveLengthCm) / 2).toFixed(1)),
+    inseamCm: Math.round((minBody.inseamCm + maxBody.inseamCm) / 2),
+  };
   return {
-    body: profile.sizes.M,
+    body: midpointBody,
     isExactSizeMatch: false,
+    isUnknownSize: true,
+    uncertaintyBand: {
+      minSize: 'S',
+      maxSize: 'XL',
+      minBody,
+      maxBody,
+      varianceRatio: 0.36,
+    },
     profile,
   };
 }

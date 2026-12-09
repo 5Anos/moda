@@ -53,7 +53,7 @@ jobs:
       - name: Configurar gcloud CLI
         uses: google-github-actions/setup-gcloud@v2
 
-      - name: Publicar no Cloud Run
+      - name: Publicar no Cloud Run (Full-Stack — Sem IA Externa)
         run: |
           gcloud run deploy atelier-reverie \
             --source . \
@@ -61,5 +61,4 @@ jobs:
             --project ${{ vars.GCP_PROJECT_ID }} \
             --allow-unauthenticated \
             --port 3000 \
-            --set-env-vars "NODE_ENV=production,APP_URL=${{ vars.APP_URL }}" \
-            --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest"
+            --set-env-vars "NODE_ENV=production,APP_URL=${{ vars.APP_URL }}"

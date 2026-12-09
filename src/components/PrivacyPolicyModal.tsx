@@ -63,14 +63,14 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, on
               <Sparkles className="w-4 h-4 text-[#8C7355]" />
               <span>
                 {isEn
-                  ? '2. External AI Processing (Google Gemini API)'
-                  : '2. Processamento por IA Externa (API Google Gemini)'}
+                  ? '2. Internal Proprietary Processing (Zero External AI)'
+                  : '2. Processamento Interno Proprietário (Sem IA Externa)'}
               </span>
             </h3>
             <p>
               {isEn
-                ? 'Sending temporary photographs or design briefs to Google Gemini happens ONLY when you explicitly request live AI analysis/generation and grant explicit AI processing consent (disabled by default for every new account). Requests are proxied through our backend server without persisting source images on our server disk. Data transmitted to Google Gemini is subject to Google API terms and data handling policies; Atelier Reverie does not make unsupported guarantees about third-party provider retention beyond not persisting those images in our own systems.'
-                : 'O envio de fotografias temporárias ou especificações de design para a API Google Gemini ocorre APENAS quando solicita explicitamente análise/geração por IA em direto e concede consentimento expresso para processamento por IA (desativado por defeito em todas as contas novas). Os pedidos passam pelo nosso servidor backend sem gravar imagens de origem em disco. Os dados transmitidos à Google Gemini regem-se pelos termos e políticas de tratamento da Google; o Atelier Reverie não faz promessas infundadas sobre políticas de retenção de terceiros além de não armazenar essas imagens nos seus próprios sistemas.'}
+                ? 'Atelier Reverie performs visual color/contrast analysis, textile recovery calculations, feasibility-driven design reasoning, and procedural preview rendering entirely inside the Atelier Reverie application. No source garment photographs or design briefs are transmitted to third-party generative AI APIs or external image-generation services.'
+                : 'O Atelier Reverie executa a análise visual de cor/contraste, os cálculos de recuperação têxtil, o raciocínio de design controlado por viabilidade e as pré-visualizações procedimentais integralmente dentro da própria aplicação Atelier Reverie. Nenhuma fotografia de origem nem especificação de design é enviada para APIs de IA generativa de terceiros ou serviços externos de geração de imagem.'}
             </p>
           </section>
 
@@ -85,8 +85,8 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, on
             </h3>
             <p>
               {isEn
-                ? 'Only when you explicitly accept and save a creation do we store sanitized project metadata in Firebase Firestore: design brief, chosen proposal, text/numeric material summaries, optional body/garment measurements you chose to keep, feasibility reports, cost estimates, quotations, and orders. An AI-generated concept visual is uploaded to Firebase Storage ONLY if you tick the separate visual-saving consent box.'
-                : 'Apenas quando aceita e guarda explicitamente uma criação armazenamos os metadados higienizados do projeto no Firebase Firestore: especificações de design, proposta escolhida, resumos textuais/numéricos de materiais, medidas opcionais que decidiu guardar, relatórios de viabilidade, estimativas de custo, orçamentos e encomendas. Um visual gerado por IA só é enviado para o Firebase Storage se assinalar a opção separada de consentimento para guardar a imagem gerada.'}
+                ? 'Only when you explicitly accept and save a creation do we store sanitized project metadata in Firebase Firestore: design brief, chosen proposal, text/numeric material summaries, optional body/garment measurements you chose to keep, feasibility reports, cost estimates, quotations, and orders. A procedural preview visual is uploaded to Firebase Storage ONLY if you tick the separate visual-saving consent box.'
+                : 'Apenas quando aceita e guarda explicitamente uma criação armazenamos os metadados higienizados do projeto no Firebase Firestore: especificações de design, proposta escolhida, resumos textuais/numéricos de materiais, medidas opcionais que decidiu guardar, relatórios de viabilidade, estimativas de custo, orçamentos e encomendas. Uma pré-visualização procedimental só é enviada para o Firebase Storage se assinalar a opção separada de consentimento para guardar o visual.'}
             </p>
           </section>
 
@@ -100,8 +100,8 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, on
             <ul className="list-disc pl-5 space-y-1 text-xs text-[#5C564F]">
               <li>
                 {isEn
-                  ? 'Explicit consent & withdrawal: manage GDPR and AI processing consent anytime in Account.'
-                  : 'Consentimento explícito e revogação: gira os consentimentos de RGPD e processamento IA a qualquer momento em Conta.'}
+                  ? 'Explicit consent & withdrawal: manage GDPR and local visual analysis consent anytime in Account.'
+                  : 'Consentimento explícito e revogação: gira os consentimentos de RGPD e análise visual local a qualquer momento em Conta.'}
               </li>
               <li>
                 {isEn
@@ -120,8 +120,8 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, on
             <Trash2 className="w-4 h-4 text-[#8C7355] shrink-0 mt-0.5" />
             <p>
               {isEn
-                ? 'Offline creative mode runs entirely inside your browser without transmitting photos to external servers.'
-                : 'O modo criativo offline corre integralmente no seu navegador sem enviar fotografias para servidores externos.'}
+                ? 'Zero external AI transmission: source garment images are analyzed strictly in your browser memory and purged on discard or save.'
+                : 'Zero transmissão para IA externa: as fotografias das peças são analisadas apenas na memória do seu navegador e apagadas ao descartar ou guardar.'}
             </p>
           </div>
         </div>

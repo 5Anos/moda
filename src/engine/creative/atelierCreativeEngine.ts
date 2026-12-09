@@ -10,12 +10,6 @@ import type {
   TargetGarmentCategory,
   VisualViewAngle,
 } from '../../types/studio';
-import {
-  analyzeGarmentWithAi,
-  generateDesignProposalsWithAi,
-  refineProposalWithAi,
-  type AiGarmentRecognitionResult,
-} from '../../lib/aiClient';
 import { decomposeGarmentWithRange, summarizeGarmentRecovery } from '../textileRecovery';
 import { estimateTargetGarmentRequirements } from '../garmentSizeEstimator';
 import { runSmartFabricOptimization } from '../fabricOptimizer';
@@ -34,43 +28,56 @@ import {
   attachCreativeEngineMetadata,
   buildProprietaryDesignBlueprints,
   evaluateProposalDifferentiation,
-  serializeBlueprintsForAi,
   type AtelierDesignBlueprint,
   type DifferentiationReport,
 } from './designReasoningEngine';
 import {
-  extractConsentedReferencePhotos,
   synthesizeProposalVisual,
   type VisualSynthesisResult,
 } from './visualGenerationPipeline';
+import {
+  analyzeGarmentInternally,
+  type InternalVisualGarmentAnalysis,
+} from './visualGarmentAnalyzer';
+import {
+  evaluateFeasibilityForDesignBrief,
+  type FeasibilityDesignAssessment,
+} from './feasibilityDrivenDesigner';
+import {
+  ATELIER_PROPRIETARY_MODEL_SPEC,
+  getProprietaryModelRuntimeStatus,
+} from './proprietaryModelArchitecture';
 
 /**
- * PROPRIETARY ATELIER REVERIE CREATIVE ENGINE — MASTER 10-MODULE ORCHESTRATOR
+ * PROPRIETARY ATELIER REVERIE INTELLIGENCE & CREATIVE ENGINE — 12-MODULE ORCHESTRATOR
  *
- * Self-contained creative platform architecture owned by Atelier Reverie.
- * Coordinates all 10 mandatory internal modules end-to-end:
+ * 100% owned and executed inside Atelier Reverie.
+ * ZERO runtime dependencies on Gemini, GoogleGenAI, @google/genai, or any external AI API.
  *
- *   1. Visual garment analysis (multimodal Google Gemini analysis of real source photos)
- *   2. Textile & material recovery estimation (EU-calibrated ranges + recovered panels)
- *   3. Garment sizing & measurement provenance (independent target size + body measurements)
- *   4. Fashion design reasoning (3 proprietary architectural design blueprints)
- *   5. Silhouette & garment-construction logic (internal 11-category template library)
- *   6. Fabric & garment-panel compatibility (deterministic drape/stretch/wear rules)
- *   7. Material feasibility assessment (2D rectangular nesting & panel sufficiency)
- *   8. Creative variation & design differentiation (quantitative 3-proposal diversity audit)
- *   9. Visual design generation (unified pipeline: Google AI photo-conditioned + internal compositor)
- *  10. Conversational design refinement (full project context + synchronized feasibility & visuals)
- *
- * Strictly zero integration with third-party external image platforms.
+ * Coordinates all 12 internal modules end-to-end:
+ *   1. Visual garment analysis (browser canvas pixel color/contrast/proportion extraction)
+ *   2. Textile & material recognition (honest non-fabricating surface/note cues)
+ *   3. Garment-size estimation & EU reference sizing provenance
+ *   4. Textile & material recovery estimation (category panel models + unknown-size intervals)
+ *   5. Fashion design reasoning (3 proprietary blueprints with material-driven adaptation)
+ *   6. Silhouette & garment-construction logic (internal 11-category template library)
+ *   7. Fabric & panel compatibility rules (deterministic drape/stretch/wear scoring)
+ *   8. Pattern layout & geometry optimization (2D guillotine nesting + curved margins)
+ *   9. Material feasibility assessment & feasibility-controlled design gate
+ *  10. Creative variation & design differentiation (3-proposal diversity audit)
+ *  11. Visual representation & proprietary generative model architecture specification
+ *  12. Conversational design refinement (full project context + recalculated feasibility & visuals)
  */
 
 export interface CreativeGenerationResult {
   proposals: FashionConcept[];
   blueprints: [AtelierDesignBlueprint, AtelierDesignBlueprint, AtelierDesignBlueprint];
+  feasibilityAssessment: FeasibilityDesignAssessment;
   differentiation: DifferentiationReport;
-  mode: 'live_ai' | 'local_engine';
-  underlyingReasoningModel?: string;
-  usedSourcePhotosInReasoning: number;
+  mode: 'proprietary_engine';
+  externalAiCalls: 0;
+  isGenerativeAiVisual: boolean;
+  usedSourcePhotosInCompositor: number;
   engineVersion: string;
 }
 
@@ -79,46 +86,44 @@ export interface CreativeRefinementResult {
   feasibility: FeasibilityReport;
   compatibility: MaterialCompatibilityReport;
   changesSummary: string;
-  usedGoogleAi: boolean;
-  underlyingModel?: string;
+  externalAiCalls: 0;
 }
 
 export const AtelierReverieCreativeEngine = {
   version: ATELIER_ENGINE_VERSION,
 
-  // MODULE 1: Visual Garment Analysis (actual customer photos, zero substitution with generic text)
+  // Proprietary Visual Model Architecture & Honest Runtime Status
+  getProprietaryModelSpec() {
+    return ATELIER_PROPRIETARY_MODEL_SPEC;
+  },
+  getProprietaryModelRuntimeStatus,
+
+  // MODULES 1 & 2: Internal Visual Garment Analysis & Textile Cue Recognition (Zero External AI)
   async analyzeSourceGarment(params: {
     photos: Array<{ dataUrl: string; angle: string }>;
     notes: string;
-    aiProcessingConsent: boolean;
     language: Language;
-  }): Promise<AiGarmentRecognitionResult> {
-    return analyzeGarmentWithAi(params);
+  }): Promise<InternalVisualGarmentAnalysis> {
+    return analyzeGarmentInternally(params);
   },
 
-  // MODULE 2: Textile & Material Recovery Estimation
+  // MODULE 3 & 4: Textile & Material Recovery Estimation + Sizing Provenance
   estimateTextileRecovery: decomposeGarmentWithRange,
   summarizeTextileRecovery: summarizeGarmentRecovery,
-
-  // MODULE 3: Garment Sizing & Measurement Provenance
   resolveTargetSizing: estimateTargetGarmentRequirements,
 
-  // MODULE 4: Fashion Design Reasoning (3 proprietary blueprints)
+  // MODULE 5: Fashion Design Reasoning (3 proprietary feasibility-controlled blueprints)
   buildDesignBlueprints: buildProprietaryDesignBlueprints,
 
-  // MODULE 5: Silhouette & Garment-Construction Logic
+  // MODULE 6: Silhouette & Garment-Construction Logic
   getConstructionTemplates(category: TargetGarmentCategory): SilhouetteConstructionTemplate[] {
     return getTemplatesForCategory(category);
   },
   selectThreeConstructionTemplates: selectThreeDistinctTemplates,
 
-  // MODULE 6: Fabric & Garment-Panel Compatibility
+  // MODULE 7: Fabric & Garment-Panel Compatibility
   evaluateMaterialCompatibility,
 
-  /**
-   * Computes a Step-2 preview compatibility assessment across the primary template
-   * for the customer's selected target category and source garments.
-   */
   previewBriefCompatibility(params: {
     garments: SessionSourceGarment[];
     targetCategory: TargetGarmentCategory;
@@ -133,7 +138,7 @@ export const AtelierReverieCreativeEngine = {
     });
   },
 
-  // MODULE 7: Material Feasibility Assessment (2D panel layout & area/stretch checks)
+  // MODULE 8: Pattern Layout & 2D Feasibility Assessment
   assessMaterialFeasibility(params: {
     concept: FashionConcept;
     garments: SessionSourceGarment[];
@@ -147,19 +152,19 @@ export const AtelierReverieCreativeEngine = {
     });
   },
 
-  // MODULE 8: Creative Variation & Differentiation Verification
+  // MODULE 9: Pre-Design Feasibility Gate (Material Feasibility Controls Design)
+  assessDesignBriefFeasibility: evaluateFeasibilityForDesignBrief,
+
+  // MODULE 10: Creative Variation & Differentiation Verification
   verifyDifferentiation: evaluateProposalDifferentiation,
 
-  // MODULES 4–9 UNIFIED ORCHESTRATION: Generate Exactly 3 Distinct Proposals + Feasibility + Visuals
+  // UNIFIED ORCHESTRATION: Generate Exactly 3 Distinct, Feasibility-Controlled Proposals
   async generateThreeProposals(params: {
     garments: SessionSourceGarment[];
     brief: DesignBrief;
     bodyMeasurements?: BodyMeasurements;
     finalGarmentMeasurements?: FinalGarmentMeasurements;
     language: Language;
-    preferGoogleAi: boolean;
-    isAuthenticated: boolean;
-    aiProcessingConsent: boolean;
     variationIndex?: number;
     renderVisuals?: boolean;
   }): Promise<CreativeGenerationResult> {
@@ -169,9 +174,6 @@ export const AtelierReverieCreativeEngine = {
       bodyMeasurements,
       finalGarmentMeasurements,
       language,
-      preferGoogleAi,
-      isAuthenticated,
-      aiProcessingConsent,
       variationIndex = 0,
       renderVisuals = true,
     } = params;
@@ -184,7 +186,7 @@ export const AtelierReverieCreativeEngine = {
       );
     }
 
-    // Step A: Always execute Atelier Reverie's proprietary fashion reasoning & compatibility blueprints first
+    // Step A: Execute Module 5 + Module 9 (feasibility-controlled proprietary blueprints)
     const blueprints = buildProprietaryDesignBlueprints({
       garments,
       brief,
@@ -193,49 +195,20 @@ export const AtelierReverieCreativeEngine = {
       language,
       variationIndex,
     });
+    const feasibilityAssessment = blueprints[0].feasibilityAssessment;
 
-    const consentedPhotos = extractConsentedReferencePhotos(garments, aiProcessingConsent, 4);
-    let rawConcepts: FashionConcept[];
-    let mode: 'live_ai' | 'local_engine';
-    let underlyingReasoningModel: string | undefined;
-    let usedSourcePhotosInReasoning = 0;
+    // Step B: Synthesize 3 genuinely distinct proposals from the blueprints (ZERO external AI calls)
+    const rawConcepts = generateLocalCreativeProposals({
+      garments,
+      brief,
+      bodyMeasurements,
+      finalGarmentMeasurements,
+      language,
+      variationIndex,
+      blueprints,
+    });
 
-    if (preferGoogleAi && isAuthenticated) {
-      // Combine Atelier Reverie's proprietary blueprints + actual consented customer photos with Google Gemini reasoning
-      const serializedBlueprints = serializeBlueprintsForAi(blueprints, language);
-      const aiResult = await generateDesignProposalsWithAi({
-        garments,
-        brief,
-        bodyMeasurements,
-        finalGarmentMeasurements,
-        language,
-        atelierBlueprints: serializedBlueprints,
-        referencePhotos: consentedPhotos.map((p) => ({
-          dataUrl: p.dataUrl,
-          angle: p.angle,
-          label: p.label,
-        })),
-        aiProcessingConsent,
-      });
-      rawConcepts = aiResult.concepts;
-      underlyingReasoningModel = aiResult.model;
-      usedSourcePhotosInReasoning = aiResult.usedReferencePhotos;
-      mode = 'live_ai';
-    } else {
-      // 100% browser-native Atelier Reverie deterministic synthesizer steered by the exact same blueprints
-      rawConcepts = generateLocalCreativeProposals({
-        garments,
-        brief,
-        bodyMeasurements,
-        finalGarmentMeasurements,
-        language,
-        variationIndex,
-        blueprints,
-      });
-      mode = 'local_engine';
-    }
-
-    // Step B: Run Module 7 (2D material feasibility) on every proposal
+    // Step C: Execute Module 8 (2D panel layout & feasibility) on every proposal
     const withFeasibility = rawConcepts.slice(0, 3).map((concept) => {
       const feasibilityReport = runSmartFabricOptimization({
         patternPieces: concept.patternPieces,
@@ -250,23 +223,19 @@ export const AtelierReverieCreativeEngine = {
       };
     });
 
-    // Step C: Attach proprietary metadata + Module 8 differentiation verification
+    // Step D: Attach honest proprietary metadata + Module 10 differentiation audit
     const withMetadata = attachCreativeEngineMetadata({
       concepts: withFeasibility,
       blueprints,
-      reasoningBackend:
-        mode === 'live_ai' ? 'atelier_engine_with_google_gemini' : 'atelier_engine_offline',
-      underlyingReasoningModel,
-      visualEngineKind: 'atelier_internal_compositor',
-      usedSourceReferencePhotos: usedSourcePhotosInReasoning,
+      visualEngineKind: typeof document !== 'undefined' ? 'atelier_procedural_compositor' : 'atelier_technical_flat',
+      usedSourceReferencePhotos: 0,
       language,
     });
 
     const differentiation = evaluateProposalDifferentiation(withMetadata, language);
 
-    // Step D: Module 9 — Generate consistent initial studio visuals via the unified visual pipeline
-    // (For immediate responsive preview of all 3 proposals, render Atelier Reverie's fast realistic
-    // fabric-sampled studio composite first; user can also trigger multi-view Google AI synthesis per view.)
+    // Step E: Module 11 — Render honest procedural studio previews (sampling uploaded source photos)
+    let usedSourcePhotosInCompositor = 0;
     const finalProposals = renderVisuals
       ? await Promise.all(
           withMetadata.map(async (concept, idx) => {
@@ -275,12 +244,13 @@ export const AtelierReverieCreativeEngine = {
               garments,
               proposalIndex: idx,
               view: 'front',
-              preferGoogleAiVisual: false, // Instant 3-card local realistic draping; Google AI visual synthesis runs on demand or per view without blocking 3x45s
-              isAuthenticated,
-              aiProcessingConsent,
               language,
               variationSeed: variationIndex,
             });
+            usedSourcePhotosInCompositor = Math.max(
+              usedSourcePhotosInCompositor,
+              synth.usedSourceReferencePhotos,
+            );
             return synth.concept;
           }),
         )
@@ -289,39 +259,35 @@ export const AtelierReverieCreativeEngine = {
     return {
       proposals: finalProposals,
       blueprints,
+      feasibilityAssessment,
       differentiation,
-      mode,
-      underlyingReasoningModel,
-      usedSourcePhotosInReasoning,
+      mode: 'proprietary_engine',
+      externalAiCalls: 0,
+      isGenerativeAiVisual: false,
+      usedSourcePhotosInCompositor,
       engineVersion: ATELIER_ENGINE_VERSION,
     };
   },
 
-  // MODULE 9: Synthesize On-Demand View (front / back / side / detail)
+  // MODULE 11: On-Demand View Preview (front / back / side / detail)
   async generateProposalVisual(params: {
     concept: FashionConcept;
     garments: SessionSourceGarment[];
     proposalIndex: number;
     view: VisualViewAngle;
-    preferGoogleAiVisual: boolean;
-    isAuthenticated: boolean;
-    aiProcessingConsent: boolean;
     language: Language;
     variationSeed?: number;
   }): Promise<VisualSynthesisResult> {
     return synthesizeProposalVisual(params);
   },
 
-  // MODULE 10: Context-Preserving Conversational Design Refinement
+  // MODULE 12: Context-Preserving Conversational Design Refinement (Zero External AI)
   async refineProposalWithContext(params: {
     concept: FashionConcept;
     instruction: string;
     garments: SessionSourceGarment[];
     brief: DesignBrief;
     proposalIndex: number;
-    useGoogleAi: boolean;
-    isAuthenticated: boolean;
-    aiProcessingConsent: boolean;
     language: Language;
     reRenderVisual?: boolean;
   }): Promise<CreativeRefinementResult> {
@@ -331,9 +297,6 @@ export const AtelierReverieCreativeEngine = {
       garments,
       brief,
       proposalIndex,
-      useGoogleAi,
-      isAuthenticated,
-      aiProcessingConsent,
       language,
       reRenderVisual = true,
     } = params;
@@ -346,69 +309,37 @@ export const AtelierReverieCreativeEngine = {
       );
     }
 
-    // Locate the active construction template so refinement preserves structural consistency
-    const templates = getTemplatesForCategory(brief.targetCategory);
+    const templates = getTemplatesForCategory(concept.targetCategory ?? brief.targetCategory);
     const activeTemplate =
       templates.find((t) => t.id === concept.creativeEngine?.constructionTemplateId) ??
       templates[proposalIndex % templates.length];
 
-    let updatedConcept: FashionConcept;
-    let changesSummary: string;
-    let usedGoogleAi = false;
-    let underlyingModel: string | undefined;
+    const localResult = refineProposalLocally({
+      concept,
+      instruction: cleanInstruction,
+      garments,
+      language,
+    });
 
-    if (useGoogleAi && isAuthenticated) {
-      const consentedPhotos = extractConsentedReferencePhotos(garments, aiProcessingConsent, 4);
-      const aiRefined = await refineProposalWithAi({
-        concept,
-        instruction: cleanInstruction,
-        garments,
-        brief,
-        language,
-        referencePhotos: consentedPhotos.map((p) => ({
-          dataUrl: p.dataUrl,
-          angle: p.angle,
-          label: p.label,
-        })),
-        aiProcessingConsent,
-      });
-      updatedConcept = aiRefined.concept;
-      underlyingModel = aiRefined.model;
-      usedGoogleAi = true;
-      changesSummary = isEn
-        ? `Atelier Reverie Creative Engine (assisted by ${underlyingModel ?? 'Google Gemini'}) refined the design while preserving full project context and recalculated 2D cutting feasibility.`
-        : `Motor Criativo Atelier Reverie (assistido por ${underlyingModel ?? 'Google Gemini'}) refinou o design preservando todo o contexto do projeto e recalculou a viabilidade de corte 2D.`;
-    } else {
-      const localResult = refineProposalLocally({
-        concept,
-        instruction: cleanInstruction,
-        garments,
-        language,
-      });
-      updatedConcept = localResult.updated;
-      changesSummary = localResult.changesSummary;
-    }
-
-    // Re-evaluate Module 6 (material compatibility) and Module 7 (2D feasibility) after refinement
     const compatibility = evaluateMaterialCompatibility({
       garments,
       template: activeTemplate,
       language,
     });
     const feasibility = runSmartFabricOptimization({
-      patternPieces: updatedConcept.patternPieces,
+      patternPieces: localResult.updated.patternPieces,
       availablePanels: garments.flatMap((g) => g.recoveredPanels),
-      additionalMaterials: updatedConcept.additionalMaterials,
+      additionalMaterials: localResult.updated.additionalMaterials,
       language,
     });
 
-    updatedConcept = {
-      ...updatedConcept,
+    let updatedConcept: FashionConcept = {
+      ...localResult.updated,
       feasibilityReport: feasibility,
       validationStage: feasibility.validationStage,
-      creativeEngine: updatedConcept.creativeEngine
+      creativeEngine: localResult.updated.creativeEngine
         ? {
-            ...updatedConcept.creativeEngine,
+            ...localResult.updated.creativeEngine,
             compatibilityScore: compatibility.overallScore,
             compatibilityGrade: compatibility.grade,
             compatibilitySummary: isEn ? compatibility.summaryEn : compatibility.summaryPt,
@@ -416,22 +347,17 @@ export const AtelierReverieCreativeEngine = {
               isEn ? i.mitigationEn : i.mitigationPt,
             ),
             preservedSourceDetails: compatibility.preservedSourceDetails,
-            // Clear stale cached alternate views since garment geometry/fabrics changed
             generatedViews: undefined,
           }
         : undefined,
     };
 
-    // Synchronize visual preview with the refined garment construction & fabric allocations
     if (reRenderVisual) {
       const synth = await synthesizeProposalVisual({
         concept: updatedConcept,
         garments,
         proposalIndex,
         view: 'front',
-        preferGoogleAiVisual: false,
-        isAuthenticated,
-        aiProcessingConsent,
         language,
       });
       updatedConcept = synth.concept;
@@ -441,9 +367,8 @@ export const AtelierReverieCreativeEngine = {
       updated: updatedConcept,
       feasibility,
       compatibility,
-      changesSummary,
-      usedGoogleAi,
-      underlyingModel,
+      changesSummary: localResult.changesSummary,
+      externalAiCalls: 0,
     };
   },
 };

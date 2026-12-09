@@ -50,7 +50,7 @@ export function validateSourceImageFile(file: {
 /**
  * Compresses an uploaded browser File in-memory via an offscreen canvas,
  * returning a revocable Object URL for preview plus a bounded JPEG data URL
- * strictly for transient Gemini vision analysis (never persisted).
+ * strictly for transient local browser analysis (never persisted or sent externally).
  */
 export async function createTemporarySourcePhoto(
   file: File,

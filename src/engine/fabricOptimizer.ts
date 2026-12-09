@@ -90,7 +90,9 @@ function packPiecesIntoPanel(
   effectivePanelWidth: number;
   effectivePanelHeight: number;
 } {
-  const edgeMargin = STANDARD_SEAM_ALLOWANCE_CM;
+  const shapeAllowanceCm =
+    panel.shape === 'irregular' ? 2.5 : panel.shape === 'curved' ? 2.0 : panel.shape === 'trapezoid' ? 1.0 : 0;
+  const edgeMargin = STANDARD_SEAM_ALLOWANCE_CM + shapeAllowanceCm;
   const damageFactor = Math.sqrt(Math.max(0.1, 1 - panel.damagePercent / 100));
   const effectivePanelWidth = Math.max(0, Math.floor((panel.widthCm - edgeMargin * 2) * damageFactor));
   const effectivePanelHeight = Math.max(0, Math.floor((panel.lengthCm - edgeMargin * 2) * damageFactor));
@@ -306,7 +308,9 @@ export function runSmartFabricOptimization(params: {
     );
 
     if (candidates.length === 0) {
-      const edgeMargin = STANDARD_SEAM_ALLOWANCE_CM;
+      const shapeAllowanceCm =
+        panel.shape === 'irregular' ? 2.5 : panel.shape === 'curved' ? 2.0 : panel.shape === 'trapezoid' ? 1.0 : 0;
+      const edgeMargin = STANDARD_SEAM_ALLOWANCE_CM + shapeAllowanceCm;
       const damageFactor = Math.sqrt(Math.max(0.1, 1 - panel.damagePercent / 100));
       panelLayouts.push({
         panelId: panel.id,
@@ -319,6 +323,13 @@ export function runSmartFabricOptimization(params: {
         effectiveWidthCm: Math.max(0, Math.floor((panel.widthCm - edgeMargin * 2) * damageFactor)),
         effectiveHeightCm: Math.max(0, Math.floor((panel.lengthCm - edgeMargin * 2) * damageFactor)),
         grainDirection: panel.grainDirection,
+        panelShape: panel.shape,
+        curvedBoundaryAllowanceCm: shapeAllowanceCm,
+        rotationRestricted: panel.grainDirection === 'knit_course',
+        damagedZoneExcluded: panel.damagePercent > 0,
+        geometryEngineNote: isEn
+          ? 'Rectangular preliminary bounding-box envelope with curved/irregular shape edge deduction.'
+          : 'Envolvente retangular preliminar com dedução adicional para contornos curvos/irregulares.',
         placements: [],
         usedAreaCm2: 0,
         panelAreaCm2: panel.grossAreaCm2,
@@ -349,6 +360,8 @@ export function runSmartFabricOptimization(params: {
         ? Math.min(100, Math.round((packed.usedAreaCm2 / panel.grossAreaCm2) * 100))
         : 0;
 
+    const shapeAllowanceCm =
+      panel.shape === 'irregular' ? 2.5 : panel.shape === 'curved' ? 2.0 : panel.shape === 'trapezoid' ? 1.0 : 0;
     panelLayouts.push({
       panelId: panel.id,
       panelName: panel.name,
@@ -360,6 +373,15 @@ export function runSmartFabricOptimization(params: {
       effectiveWidthCm: packed.effectivePanelWidth,
       effectiveHeightCm: packed.effectivePanelHeight,
       grainDirection: panel.grainDirection,
+      panelShape: panel.shape,
+      curvedBoundaryAllowanceCm: shapeAllowanceCm,
+      rotationRestricted:
+        panel.grainDirection === 'knit_course' ||
+        candidates.some((c) => c.piece.grainLocked),
+      damagedZoneExcluded: panel.damagePercent > 0,
+      geometryEngineNote: isEn
+        ? 'Rectangular preliminary bounding-box nesting with curved/irregular shape margin, seam allowance, grain lock, and damage exclusion.'
+        : 'Aninhamento retangular preliminar com dedução para curvas/irregularidades, margem de costura, bloqueio de fio e exclusão de zonas danificadas.',
       placements: packed.placements,
       usedAreaCm2: packed.usedAreaCm2,
       panelAreaCm2: panel.grossAreaCm2,

@@ -36,7 +36,8 @@ service cloud.firestore {
     function isAdmin() {
       return isVerifiedSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'imaginebycarla2023@gmail.com'
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'admin'
       );
     }
 
@@ -496,6 +497,12 @@ service cloud.firestore {
         && isValidPlatformConfig(incoming(), configId)
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // ==================== DIAGNOSTIC CONNECTION PROBE (SIGNED-IN GET ONLY) ====================
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
     }
   }
 }

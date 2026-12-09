@@ -495,8 +495,8 @@ export function buildDemoDesignBrief(garmentIds: string[], language: Language): 
 
 /**
  * Explicitly labelled DEMONSTRATION example proposals (3 distinct options)
- * used ONLY when the user clicks "Carregar Exemplo de Demonstração" or explores offline.
- * Never consumes AI credits and never pretends to be a live Gemini generation.
+ * used ONLY when the user explores demonstration examples.
+ * Never consumes credits and never calls any external AI service.
  */
 export function buildDemoExampleProposals(
   garments: SessionSourceGarment[],
@@ -662,15 +662,15 @@ export function buildDemoExampleProposals(
             '04. Aplique o fecho invisível e finalize as bainhas.',
           ],
       assemblyNotes: isEn
-        ? 'Demonstration concept — run live Gemini AI for bespoke concepts tailored to your photographs.'
-        : 'Conceito ilustrativo de demonstração — utilize a geração IA em direto para propostas personalizadas às suas fotografias.',
+        ? 'Demonstration concept — run the Atelier Reverie proprietary engine for proposals adapted to your source garments.'
+        : 'Conceito ilustrativo de demonstração — execute o motor proprietário Atelier Reverie para propostas adaptadas às suas peças.',
       estimatedLaborHours: 5.5,
       complexity: 'intermediate',
       previewImageUrl: cat === 'dress' ? STUDIO_ASSETS.rockEveningDress : undefined,
       visualKind: cat === 'dress' ? 'demo_example' : 'schematic_flat',
       visualSourceNote: isEn
-        ? 'Demonstration illustrative visual (not live AI image generation)'
-        : 'Visual ilustrativo de demonstração (não gerado por IA em direto)',
+        ? 'Demonstration illustrative visual (not generative AI)'
+        : 'Visual ilustrativo de demonstração (não gerado por IA generativa)',
       paletteHexes: palette,
       refinementHistory: [],
       isDemoConcept: true,

@@ -2,5 +2,5 @@
   "name": "Atelier Reverie — AI Fashion Upcycling Studio",
   "description": "Plataforma inteligente de moda circular e upcycling têxtil com IA: analisa peças existentes, calcula tecido recuperável, desenha novas criações, otimiza moldes de corte e estima custos de produção.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

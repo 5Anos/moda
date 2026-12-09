@@ -1078,7 +1078,7 @@ export function selectThreeDistinctTemplates(
 
 /**
  * Extracts iconic preservable upcycling details from the customer's actual source garments,
- * combining visually detected details (from Module 1 Gemini vision analysis when available)
+ * combining visually detected details (from Module 1 internal visual analysis when available)
  * with Atelier Reverie's internal garment-category knowledge base.
  */
 export function extractPreservableSourceDetails(

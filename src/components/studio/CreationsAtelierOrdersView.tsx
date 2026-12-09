@@ -90,7 +90,6 @@ export const CreationsView: React.FC = () => {
     orders,
     requestQuotation,
     approveQuotation,
-    startNewCreationSession,
     toggleFavoriteProject,
     removeProject,
   } = useStudio();
@@ -189,33 +188,17 @@ export const CreationsView: React.FC = () => {
   return (
     <div className="space-y-8">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 pb-6 border-b border-[#E5DFD5]">
-        <div className="space-y-1.5">
-          <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
-            {t.creations.title}
-          </h1>
-          <p className="text-sm text-[#5C564F] max-w-2xl">{t.creations.subtitle}</p>
-        </div>
-        <button
-          type="button"
-          onClick={startNewCreationSession}
-          className="px-4 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {t.dashboard.startCreationCta}
-        </button>
+      <div className="pb-6 border-b border-[#E5DFD5] space-y-1.5">
+        <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
+          {t.creations.title}
+        </h1>
+        <p className="text-sm text-[#5C564F] max-w-2xl">{t.creations.subtitle}</p>
       </div>
 
       {projects.length === 0 ? (
-        <div className="bg-white border border-[#E5DFD5] p-10 text-center space-y-4">
+        <div className="bg-white border border-[#E5DFD5] p-10 text-center space-y-3">
           <h2 className="font-editorial text-2xl text-[#141413]">{t.creations.emptyTitle}</h2>
           <p className="text-sm text-[#5C564F] max-w-xl mx-auto">{t.creations.emptyDesc}</p>
-          <button
-            type="button"
-            onClick={startNewCreationSession}
-            className="px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium cursor-pointer"
-          >
-            {t.dashboard.startCreationCta}
-          </button>
         </div>
       ) : (
         <>

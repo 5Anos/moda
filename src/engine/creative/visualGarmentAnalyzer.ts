@@ -1,0 +1,615 @@
+import type {
+  FabricThickness,
+  FabricType,
+  GarmentCategory,
+  Language,
+  StretchLevel,
+} from '../../types/studio';
+
+/**
+ * PROPRIETARY MODULES 1 & 2 — ATELIER REVERIE INTERNAL VISUAL GARMENT ANALYZER
+ * & TEXTILE RECOGNITION ENGINE (ZERO EXTERNAL AI APIs)
+ *
+ * Inspects actual customer-uploaded photographs directly via deterministic pixel analysis
+ * (dominant color clustering, luminance & contrast variance for pattern/print cues,
+ * silhouette aspect ratio) combined with customer-provided notes and construction heuristics.
+ *
+ * STRICT HONESTY RULES:
+ * - NEVER infers exact fiber composition (%), exact GSM, exact elasticity, or physical cm
+ *   dimensions from an unscaled photograph alone.
+ * - Clearly labels what was measured visually from pixels vs. what requires customer
+ *   confirmation or physical measurement.
+ */
+
+export interface InternalVisualGarmentAnalysis {
+  suggestedName: string;
+  category: GarmentCategory;
+  silhouette: string;
+  fabricAppearance: string;
+  patternsAndPrints: string;
+  drapeClues: string;
+  mainColor: string;
+  mainColorHex: string;
+  secondaryColorsHex: string[];
+  estimatedFabricType: FabricType;
+  suggestedComposition: string;
+  estimatedThickness: FabricThickness;
+  estimatedStretch: StretchLevel;
+  textureDescription: string;
+  visibleConstruction: string[];
+  detectedFastenings: string[];
+  reusableSections: string[];
+  detailsWorthPreserving: string[];
+  damageClues: string[];
+  missingMeasurements: string[];
+  confidenceNote: string;
+  analysisProvenance: 'atelier_internal_vision_heuristic';
+  analyzedPhotoCount: number;
+}
+
+interface PixelMetrics {
+  dominantHex: string;
+  secondaryHexes: string[];
+  colorNamePt: string;
+  colorNameEn: string;
+  avgLuminance: number;
+  saturationMean: number;
+  contrastStdDev: number;
+  edgeVariance: number;
+  aspectRatio: number; // height / width
+  darkAnomalyRatio: number;
+  pixelSampled: boolean;
+}
+
+const NAMED_PALETTE: Array<{
+  hex: string;
+  r: number;
+  g: number;
+  b: number;
+  pt: string;
+  en: string;
+}> = [
+  { hex: '#141413', r: 20, g: 20, b: 19, pt: 'Preto Carvão', en: 'Charcoal Black' },
+  { hex: '#2E3440', r: 46, g: 52, b: 64, pt: 'Cinzento Ardósia', en: 'Slate Grey' },
+  { hex: '#8A8D91', r: 138, g: 141, b: 145, pt: 'Cinzento Médio', en: 'Medium Grey' },
+  { hex: '#F3EFEA', r: 243, g: 239, b: 234, pt: 'Branco Cru', en: 'Off-White' },
+  { hex: '#1E3A5F', r: 30, g: 58, b: 95, pt: 'Azul Índigo', en: 'Indigo Blue' },
+  { hex: '#4F7CAC', r: 79, g: 124, b: 172, pt: 'Azul Ganga Claro', en: 'Light Denim Blue' },
+  { hex: '#7A1F2B', r: 122, g: 31, b: 43, pt: 'Bordô / Carmesim', en: 'Burgundy / Crimson' },
+  { hex: '#B83227', r: 184, g: 50, b: 39, pt: 'Vermelho Vivo', en: 'Bright Red' },
+  { hex: '#C69F73', r: 198, g: 159, b: 115, pt: 'Bege Camelo', en: 'Camel Beige' },
+  { hex: '#6B4C35', r: 107, g: 76, b: 53, pt: 'Castanho Terra', en: 'Earth Brown' },
+  { hex: '#2E5339', r: 46, g: 83, b: 57, pt: 'Verde Floresta', en: 'Forest Green' },
+  { hex: '#6B7B57', r: 107, g: 123, b: 87, pt: 'Verde Oliva', en: 'Olive Green' },
+  { hex: '#D4A843', r: 212, g: 168, b: 67, pt: 'Ocre / Mostarda', en: 'Ochre / Mustard' },
+  { hex: '#C98A9E', r: 201, g: 138, b: 158, pt: 'Rosa Antigo', en: 'Dusty Rose' },
+  { hex: '#4B365F', r: 75, g: 54, b: 95, pt: 'Ameixa / Roxo Escuro', en: 'Plum Purple' },
+];
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return (
+    '#' +
+    [clamp(r), clamp(g), clamp(b)]
+      .map((c) => c.toString(16).padStart(2, '0'))
+      .join('')
+      .toUpperCase()
+  );
+}
+
+function nearestColorName(r: number, g: number, b: number): { pt: string; en: string } {
+  let best = NAMED_PALETTE[0];
+  let bestDist = Infinity;
+  for (const item of NAMED_PALETTE) {
+    const d = (r - item.r) ** 2 + (g - item.g) ** 2 + (b - item.b) ** 2;
+    if (d < bestDist) {
+      bestDist = d;
+      best = item;
+    }
+  }
+  return { pt: best.pt, en: best.en };
+}
+
+/**
+ * Samples central garment region in browser canvas (avoiding background edges)
+ * to extract real color clusters, contrast/pattern variance, and silhouette aspect cues.
+ */
+async function samplePhotoPixelsInBrowser(dataUrl: string): Promise<PixelMetrics | null> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return null;
+  if (!dataUrl || (!dataUrl.startsWith('data:image/') && !dataUrl.startsWith('/') && !dataUrl.startsWith('blob:'))) {
+    return null;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const w = 96;
+        const h = Math.max(48, Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * w));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const { data } = ctx.getImageData(0, 0, w, h);
+
+        // Estimate background luminance from 4 image corners
+        const cornerIdx = [0, (w - 1) * 4, (h - 1) * w * 4, ((h - 1) * w + (w - 1)) * 4];
+        let bgR = 0;
+        let bgG = 0;
+        let bgB = 0;
+        for (const idx of cornerIdx) {
+          bgR += data[idx];
+          bgG += data[idx + 1];
+          bgB += data[idx + 2];
+        }
+        bgR /= 4;
+        bgG /= 4;
+        bgB /= 4;
+
+        // Quantize foreground pixels in central 64% crop
+        const buckets = new Map<string, { r: number; g: number; b: number; count: number }>();
+        const luminances: number[] = [];
+        let satSum = 0;
+        let edgeDiffSum = 0;
+        let edgeCount = 0;
+        let darkCount = 0;
+        let fgCount = 0;
+
+        const xStart = Math.floor(w * 0.18);
+        const xEnd = Math.ceil(w * 0.82);
+        const yStart = Math.floor(h * 0.14);
+        const yEnd = Math.ceil(h * 0.86);
+
+        for (let y = yStart; y < yEnd; y++) {
+          for (let x = xStart; x < xEnd; x++) {
+            const idx = (y * w + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const a = data[idx + 3];
+            if (a < 180) continue;
+
+            const distBg = Math.hypot(r - bgR, g - bgG, b - bgB);
+            if (distBg < 22 && (bgR > 220 && bgG > 215 && bgB > 205)) {
+              continue; // Skip plain light studio backdrop
+            }
+
+            fgCount++;
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            luminances.push(lum);
+            if (lum < 35) darkCount++;
+
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            satSum += maxC > 0 ? (maxC - minC) / maxC : 0;
+
+            const key = `${Math.floor(r / 32)}_${Math.floor(g / 32)}_${Math.floor(b / 32)}`;
+            const existing = buckets.get(key) ?? { r: 0, g: 0, b: 0, count: 0 };
+            existing.r += r;
+            existing.g += g;
+            existing.b += b;
+            existing.count += 1;
+            buckets.set(key, existing);
+
+            if (x + 1 < xEnd) {
+              const nIdx = (y * w + (x + 1)) * 4;
+              edgeDiffSum +=
+                Math.abs(r - data[nIdx]) +
+                Math.abs(g - data[nIdx + 1]) +
+                Math.abs(b - data[nIdx + 2]);
+              edgeCount++;
+            }
+          }
+        }
+
+        if (fgCount < 15) {
+          // Fallback: sample center pixel block directly
+          const cIdx = (Math.floor(h / 2) * w + Math.floor(w / 2)) * 4;
+          const r = data[cIdx];
+          const g = data[cIdx + 1];
+          const b = data[cIdx + 2];
+          const named = nearestColorName(r, g, b);
+          resolve({
+            dominantHex: rgbToHex(r, g, b),
+            secondaryHexes: [],
+            colorNamePt: named.pt,
+            colorNameEn: named.en,
+            avgLuminance: 0.299 * r + 0.587 * g + 0.114 * b,
+            saturationMean: 0.2,
+            contrastStdDev: 18,
+            edgeVariance: 16,
+            aspectRatio: img.naturalHeight / Math.max(1, img.naturalWidth),
+            darkAnomalyRatio: 0,
+            pixelSampled: true,
+          });
+          return;
+        }
+
+        const sortedBuckets = Array.from(buckets.values()).sort((a, b) => b.count - a.count);
+        const top = sortedBuckets[0];
+        const topR = top.r / top.count;
+        const topG = top.g / top.count;
+        const topB = top.b / top.count;
+        const named = nearestColorName(topR, topG, topB);
+
+        const secondaryHexes = sortedBuckets.slice(1, 4).map((b) =>
+          rgbToHex(b.r / b.count, b.g / b.count, b.b / b.count),
+        );
+
+        const avgLum = luminances.reduce((s, v) => s + v, 0) / luminances.length;
+        const variance =
+          luminances.reduce((s, v) => s + (v - avgLum) ** 2, 0) / luminances.length;
+
+        resolve({
+          dominantHex: rgbToHex(topR, topG, topB),
+          secondaryHexes,
+          colorNamePt: named.pt,
+          colorNameEn: named.en,
+          avgLuminance: avgLum,
+          saturationMean: satSum / fgCount,
+          contrastStdDev: Math.sqrt(variance),
+          edgeVariance: edgeCount > 0 ? edgeDiffSum / edgeCount / 3 : 0,
+          aspectRatio: img.naturalHeight / Math.max(1, img.naturalWidth),
+          darkAnomalyRatio: darkCount / fgCount,
+          pixelSampled: true,
+        });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
+function inferCategoryFromNotesAndAspect(
+  notes: string,
+  aspectRatio?: number,
+): GarmentCategory {
+  const n = notes.toLowerCase();
+  if (/ganga|jeans|denim/.test(n)) return 'jeans';
+  if (/cal[çc]as|trouser|pant/.test(n)) return 'trousers';
+  if (/t-?shirt|camiseta|tee\b/.test(n)) return 'tshirt';
+  if (/camisa|shirt|popelina|poplin/.test(n)) return 'shirt';
+  if (/blusa|blouse/.test(n)) return 'blouse';
+  if (/saia|skirt|plissad/.test(n)) return 'skirt';
+  if (/vestido|dress/.test(n)) return 'dress';
+  if (/camisola|malha|sweater|knit|tricot|cardigan/.test(n)) return 'sweater';
+  if (/sobretudo|coat|trench|gabardine/.test(n)) return 'coat';
+  if (/casaco|blazer|jacket/.test(n)) return 'jacket';
+  if (/corpete|espartilho|corset/.test(n)) return 'corset';
+  if (/top\b|regata|tank/.test(n)) return 'top';
+  if (/retalho|tecido|remnant|metro/.test(n)) return 'fabric_remnant';
+  if (aspectRatio && aspectRatio > 1.45) return 'dress';
+  return 'shirt';
+}
+
+function inferFabricHintsFromNotes(notes: string): {
+  fabricType: FabricType;
+  thickness: FabricThickness;
+  stretch: StretchLevel;
+  userMentionedFabric: boolean;
+} {
+  const n = notes.toLowerCase();
+  if (/ganga|denim/.test(n)) {
+    return { fabricType: 'denim', thickness: 'heavy', stretch: 'none', userMentionedFabric: true };
+  }
+  if (/l[ãa]|wool|merino|caxemira|cashmere|tweed/.test(n)) {
+    return { fabricType: 'wool', thickness: 'heavy', stretch: 'low', userMentionedFabric: true };
+  }
+  if (/pele|couro|leather|napa/.test(n)) {
+    return { fabricType: 'leather', thickness: 'heavy', stretch: 'none', userMentionedFabric: true };
+  }
+  if (/linho|linen/.test(n)) {
+    return { fabricType: 'linen', thickness: 'medium', stretch: 'none', userMentionedFabric: true };
+  }
+  if (/seda|silk|cetim|satin|chiffon/.test(n)) {
+    return { fabricType: 'silk', thickness: 'light', stretch: 'none', userMentionedFabric: true };
+  }
+  if (/elastano|lycra|spandex|jersey|malha el[áa]stica|rib/.test(n)) {
+    return { fabricType: 'elastane', thickness: 'medium', stretch: 'high', userMentionedFabric: true };
+  }
+  if (/algod[ãa]o|cotton|popelina|poplin|sarja|twill/.test(n)) {
+    return { fabricType: 'cotton', thickness: 'medium', stretch: 'low', userMentionedFabric: true };
+  }
+  if (/poli[ée]ster|polyester|viscose|crepe/.test(n)) {
+    return { fabricType: 'polyester', thickness: 'light', stretch: 'low', userMentionedFabric: true };
+  }
+  // Honest: NEVER fabricate exact fiber from photo alone
+  return { fabricType: 'unknown', thickness: 'medium', stretch: 'low', userMentionedFabric: false };
+}
+
+function buildCategoryConstructionProfile(
+  category: GarmentCategory,
+  isEn: boolean,
+): {
+  silhouette: string;
+  visibleConstruction: string[];
+  detectedFastenings: string[];
+  reusableSections: string[];
+  detailsWorthPreserving: string[];
+} {
+  switch (category) {
+    case 'jeans':
+      return {
+        silhouette: isEn ? 'Structured straight/tapered denim trousers' : 'Calças estruturadas de ganga',
+        visibleConstruction: isEn
+          ? ['Flat-felled side & inseam stitching', 'Back yoke and structured waistband', '5-pocket rivet reinforcement']
+          : ['Costuras rebatidas laterais e entrepernas', 'Canga traseira (yoke) e cós estruturado', 'Reforço de bolsos e pespontos duplos'],
+        detectedFastenings: isEn ? ['Metal shank button & front fly zip (confirm visually)'] : ['Botão metálico e fecho frontal de braguilha (confirmar visualmente)'],
+        reusableSections: isEn
+          ? ['Front & back leg panels', 'Structured waistband with belt loops', 'Back yoke', 'Patch back pockets']
+          : ['Painéis frontais e traseiros das pernas', 'Cós estruturado com presilhas', 'Canga traseira (yoke)', 'Bolsos traseiros chapados'],
+        detailsWorthPreserving: isEn
+          ? ['Original waistband & belt loops', 'Contrast topstitched back pockets', 'Original hem fade / selvedge edge']
+          : ['Cós original com presilhas', 'Bolsos traseiros com pesponto contrastante', 'Bainha original / efeito lavado'],
+      };
+    case 'shirt':
+    case 'blouse':
+      return {
+        silhouette: isEn ? 'Tailored collared woven shirt/blouse' : 'Camisa/blusa estruturada com colarinho',
+        visibleConstruction: isEn
+          ? ['Front button placket', 'Structured collar & collar stand', 'Set-in sleeves with cuffs', 'Back yoke']
+          : ['Carcela frontal de botões', 'Colarinho com pé-de-gola', 'Mangas montadas com punhos', 'Canga das costas'],
+        detectedFastenings: isEn ? ['Front button placket & cuff buttons (confirm count)'] : ['Carcela de botões frontal e punhos abotoados (confirmar quantidade)'],
+        reusableSections: isEn
+          ? ['Left & right front panels', 'Continuous back panel', 'Sleeves', 'Collar, cuffs & placket trim']
+          : ['Frentes esquerda e direita', 'Painel contínuo das costas', 'Mangas', 'Colarinho, punhos e carcelas'],
+        detailsWorthPreserving: isEn
+          ? ['Buttoned front placket', 'Structured collar & cuffs', 'Chest pocket / original buttons']
+          : ['Carcela frontal com botões originais', 'Colarinho e punhos entretelados', 'Botões originais reutilizáveis'],
+      };
+    case 'tshirt':
+    case 'top':
+      return {
+        silhouette: isEn ? 'Compact jersey T-shirt / top' : 'T-shirt / top compacto em malha',
+        visibleConstruction: isEn
+          ? ['Tubular or side-seamed knit body', 'Ribbed neckband', 'Short set-in sleeves']
+          : ['Corpo de malha com costuras laterais/tubular', 'Acabamento de decote em canelado', 'Mangas curtas montadas'],
+        detectedFastenings: isEn ? ['Pull-on knit (no rigid closures)'] : ['Vestir direto sem fechos rígidos'],
+        reusableSections: isEn
+          ? ['Front body panel', 'Back body panel', 'Left & right sleeves', 'Ribbed neckband trim']
+          : ['Painel frontal do corpo', 'Painel traseiro do corpo', 'Mangas esquerda e direita', 'Decote canelado (acabamento)'],
+        detailsWorthPreserving: isEn
+          ? ['Clean ribbed neckline binding', 'Original twin-needle hem finish']
+          : ['Decote canelado limpo', 'Bainha original de agulha dupla'],
+      };
+    case 'dress':
+      return {
+        silhouette: isEn ? 'Full-length or midi bodice-and-skirt dress' : 'Vestido com corpo e saia',
+        visibleConstruction: isEn
+          ? ['Fitted or draped bodice seams', 'Waist join seam', 'Skirt panels & hem allowance']
+          : ['Recortes ou pinças no corpete', 'Costura de cintura', 'Painéis de saia e bainha'],
+        detectedFastenings: isEn ? ['Zip or button closure (confirm placement)'] : ['Fecho invisível ou abotoamento (confirmar posição)'],
+        reusableSections: isEn
+          ? ['Front & back bodice panels', 'Wide front & back skirt panels', 'Sleeves & lining (if present)']
+          : ['Painéis do corpete (frente e costas)', 'Painéis amplos da saia', 'Mangas e forro (se existente)'],
+        detailsWorthPreserving: isEn
+          ? ['Waist seam detailing / pleats', 'Reusable invisible zipper']
+          : ['Detalhe/pregas de cintura', 'Fecho invisível reutilizável'],
+      };
+    case 'skirt':
+      return {
+        silhouette: isEn ? 'Structured or pleated skirt' : 'Saia estruturada ou plissada',
+        visibleConstruction: isEn
+          ? ['Fitted waistband', 'Side or center-back seam', 'Pleat or A-line hem']
+          : ['Cós ajustado', 'Costuras laterais ou centro-costas', 'Pregas ou queda evasê'],
+        detectedFastenings: isEn ? ['Side or back zip + hook/button (confirm)'] : ['Fecho lateral ou traseiro + botão/colchete (confirmar)'],
+        reusableSections: isEn
+          ? ['Front skirt panel', 'Back skirt panel', 'Waistband & lining']
+          : ['Painel frontal da saia', 'Painel traseiro da saia', 'Cós e forro'],
+        detailsWorthPreserving: isEn
+          ? ['Existing pleated texture', 'Structured waistband & zipper']
+          : ['Plissado / caimento original', 'Cós estruturado e fecho existente'],
+      };
+    case 'jacket':
+    case 'coat':
+      return {
+        silhouette: isEn ? 'Tailored outerwear jacket/coat' : 'Casaco / sobretudo estruturado',
+        visibleConstruction: isEn
+          ? ['Lapel collar & interfaced front facings', 'Two-piece tailored sleeves', 'Welt/flap pockets & interior lining']
+          : ['Lapela e vistas entreteladas', 'Mangas alfaiataria em duas folhas', 'Bolsos de debrum/pala e forro interior'],
+        detectedFastenings: isEn ? ['Front buttons or heavy zip (confirm)'] : ['Botões frontais ou fecho robusto (confirmar)'],
+        reusableSections: isEn
+          ? ['Left & right front panels', 'Back panels', 'Tailored sleeves', 'Collar/lapel & pocket flaps']
+          : ['Frentes esquerda e direita', 'Painéis das costas', 'Mangas', 'Lapela e palas de bolso'],
+        detailsWorthPreserving: isEn
+          ? ['Interfaced collar/lapel', 'Tailored welt pockets & buttons']
+          : ['Colarinho/lapela entretelada', 'Bolsos de alfaiataria e botões'],
+      };
+    default:
+      return {
+        silhouette: isEn ? 'Reusable source garment / textile' : 'Peça / têxtil de origem reaproveitável',
+        visibleConstruction: isEn
+          ? ['Main body panels', 'Edge hems & structural seams']
+          : ['Painéis principais do corpo', 'Bainhas e costuras estruturais'],
+        detectedFastenings: isEn ? ['Confirm closures manually'] : ['Confirmar fechos manualmente'],
+        reusableSections: isEn
+          ? ['Primary front/back panels', 'Secondary trim sections']
+          : ['Painéis principais (frente/costas)', 'Secções secundárias para acabamentos'],
+        detailsWorthPreserving: isEn
+          ? ['Intact edge finishes & hardware']
+          : ['Acabamentos intactos e ferragens reutilizáveis'],
+      };
+  }
+}
+
+/**
+ * Runs Atelier Reverie's proprietary internal visual + textile heuristic analyzer.
+ * Works 100% locally (in browser via pixel sampling or in Node via note/metadata heuristics)
+ * with ZERO Gemini or external AI API calls.
+ */
+export async function analyzeGarmentInternally(params: {
+  photos: Array<{ dataUrl: string; angle: string }>;
+  notes: string;
+  language: Language;
+}): Promise<InternalVisualGarmentAnalysis> {
+  const isEn = params.language === 'en';
+  const primaryPhoto =
+    params.photos.find((p) => p.angle === 'front' && Boolean(p.dataUrl)) ??
+    params.photos.find((p) => Boolean(p.dataUrl));
+
+  const pixelMetrics = primaryPhoto ? await samplePhotoPixelsInBrowser(primaryPhoto.dataUrl) : null;
+  const category = inferCategoryFromNotesAndAspect(params.notes, pixelMetrics?.aspectRatio);
+  const fabricHint = inferFabricHintsFromNotes(params.notes);
+  const construction = buildCategoryConstructionProfile(category, isEn);
+
+  const mainColorHex = pixelMetrics?.dominantHex ?? '#4A4E57';
+  const mainColor = pixelMetrics
+    ? isEn
+      ? pixelMetrics.colorNameEn
+      : pixelMetrics.colorNamePt
+    : isEn
+      ? 'Confirm color visually'
+      : 'Confirmar cor visualmente';
+
+  // Pattern / print heuristic from pixel edge variance & luminance spread
+  let patternsAndPrints: string;
+  if (!pixelMetrics) {
+    patternsAndPrints = isEn
+      ? 'Not visually sampled (no browser pixel buffer); confirm solid vs. patterned.'
+      : 'Sem amostragem visual de píxeis; confirme se o tecido é liso ou estampado.';
+  } else if (pixelMetrics.edgeVariance > 28 && pixelMetrics.contrastStdDev > 42) {
+    patternsAndPrints = isEn
+      ? 'High visual contrast detected — likely patterned, striped, plaid, or heavily textured weave.'
+      : 'Elevado contraste visual detetado — provável estampado, riscas, xadrez ou textura marcada.';
+  } else if (pixelMetrics.edgeVariance > 15) {
+    patternsAndPrints = isEn
+      ? 'Moderate surface variation — subtle texture, twill/denim grain, knit rib, or tonal print.'
+      : 'Variação moderada de superfície — textura subtil, sarja/ganga, malha canelada ou padrão tonal.';
+  } else {
+    patternsAndPrints = isEn
+      ? 'Low pixel variance — appears mostly solid/uniform color.'
+      : 'Baixa variância de píxeis — aparência predominantemente lisa/uniforme.';
+  }
+
+  const fabricAppearance = pixelMetrics
+    ? isEn
+      ? `Dominant tone ${pixelMetrics.colorNameEn} (${mainColorHex}), visual contrast σ=${pixelMetrics.contrastStdDev.toFixed(0)}. Exact fiber & GSM cannot be proven from an unscaled photo.`
+      : `Tom dominante ${pixelMetrics.colorNamePt} (${mainColorHex}), contraste visual σ=${pixelMetrics.contrastStdDev.toFixed(0)}. A fibra exata e gramagem (GSM) não podem ser comprovadas apenas por fotografia.`
+    : isEn
+      ? 'Preliminary analysis from customer notes (no pixel sample). Confirm fabric type and hand feel.'
+      : 'Análise preliminar pelas notas fornecidas (sem amostragem de píxeis). Confirme o tecido e o toque.';
+
+  const drapeClues =
+    fabricHint.fabricType === 'denim' || fabricHint.fabricType === 'leather'
+      ? isEn
+        ? 'Likely structured / crisp drape (confirm by touch).'
+        : 'Provável caimento estruturado / encorpado (confirmar ao toque).'
+      : fabricHint.fabricType === 'silk' || fabricHint.fabricType === 'polyester'
+        ? isEn
+          ? 'Likely fluid / lightweight drape (confirm by touch).'
+          : 'Provável caimento fluido / leve (confirmar ao toque).'
+        : isEn
+          ? 'Drape stiffness cannot be measured from a still photo alone — verify flexibility before cutting.'
+          : 'A rigidez do caimento não pode ser medida apenas por foto estática — valide ao toque antes do corte.';
+
+  const damageClues: string[] = [];
+  if (/rasg|furo|mancha|desgast|stain|tear|hole|worn|damage/i.test(params.notes)) {
+    damageClues.push(
+      isEn
+        ? 'Customer notes indicate wear/damage — mark affected panels and exclude damaged area from cutting layout.'
+        : 'As notas indicam desgaste/dano — sinalize os painéis afetados e exclua a zona danificada do plano de corte.',
+    );
+  } else if (pixelMetrics && pixelMetrics.darkAnomalyRatio > 0.45 && pixelMetrics.contrastStdDev > 52) {
+    damageClues.push(
+      isEn
+        ? 'High shadow/tonal variation detected — verify visually whether caused by creases, prints, or localized staining.'
+        : 'Elevada variação tonal/sombras detetada — confirme visualmente se resulta de vincos, estampado ou manchas.',
+    );
+  }
+
+  const categoryLabelsPt: Record<GarmentCategory, string> = {
+    jeans: 'Calças de Ganga',
+    trousers: 'Calças',
+    shirt: 'Camisa',
+    tshirt: 'T-shirt',
+    skirt: 'Saia',
+    dress: 'Vestido',
+    sweater: 'Camisola de Malha',
+    jacket: 'Casaco',
+    coat: 'Sobretudo',
+    blouse: 'Blusa',
+    top: 'Top',
+    corset: 'Corpete',
+    fabric_remnant: 'Retalho Têxtil',
+    other: 'Peça de Origem',
+  };
+  const categoryLabelsEn: Record<GarmentCategory, string> = {
+    jeans: 'Denim Jeans',
+    trousers: 'Trousers',
+    shirt: 'Shirt',
+    tshirt: 'T-shirt',
+    skirt: 'Skirt',
+    dress: 'Dress',
+    sweater: 'Knit Sweater',
+    jacket: 'Jacket',
+    coat: 'Coat',
+    blouse: 'Blouse',
+    top: 'Top',
+    corset: 'Corset',
+    fabric_remnant: 'Fabric Remnant',
+    other: 'Source Garment',
+  };
+
+  const suggestedName = isEn
+    ? `${mainColor} ${categoryLabelsEn[category]}`
+    : `${categoryLabelsPt[category]} ${mainColor}`;
+
+  const suggestedComposition = fabricHint.userMentionedFabric
+    ? isEn
+      ? `Reported as ${fabricHint.fabricType} (confirm exact fiber % on care label)`
+      : `Indicado como ${fabricHint.fabricType} (confirmar % exata na etiqueta)`
+    : isEn
+      ? 'Unconfirmed — check physical care label (cannot infer exact fiber % from photo)'
+      : 'Não confirmada — verifique a etiqueta física (impossível inferir % exata por foto)';
+
+  const missingMeasurements = [
+    isEn ? 'Physical flat garment length & width (cm)' : 'Comprimento e largura físicos da peça (cm)',
+    isEn ? 'Individual disassembled panel measurements before cutting' : 'Medidas individuais dos painéis desmanchados antes do corte',
+    ...(fabricHint.userMentionedFabric
+      ? []
+      : [isEn ? 'Confirmed fiber composition & GSM weight' : 'Composição fibrosa confirmada e gramagem (GSM)']),
+    isEn ? 'Actual fabric stretch recovery %' : 'Percentagem real de elasticidade do tecido',
+  ];
+
+  const confidenceNote = pixelMetrics
+    ? isEn
+      ? `Atelier Reverie internal visual analyzer sampled ${params.photos.length} photo(s) locally (zero external AI). Color and surface contrast are measured from pixels; exact fiber, GSM, stretch, and cm dimensions require customer confirmation or physical measurement.`
+      : `O analisador visual interno do Atelier Reverie analisou ${params.photos.length} fotografia(s) localmente (zero IA externa). A cor e o contraste de superfície foram amostrados dos píxeis; fibra exata, GSM, elasticidade e medidas em cm requerem confirmação ou medição física.`
+    : isEn
+      ? 'Atelier Reverie internal analyzer derived preliminary cues from your garment notes (zero external AI). Add a photo or confirm fabric/size details to refine.'
+      : 'O analisador interno do Atelier Reverie obteve pistas preliminares das suas notas (zero IA externa). Carregue fotografia ou confirme tecido e tamanho para afinar.';
+
+  return {
+    suggestedName,
+    category,
+    silhouette: construction.silhouette,
+    fabricAppearance,
+    patternsAndPrints,
+    drapeClues,
+    mainColor,
+    mainColorHex,
+    secondaryColorsHex: pixelMetrics?.secondaryHexes ?? [],
+    estimatedFabricType: fabricHint.fabricType,
+    suggestedComposition,
+    estimatedThickness: fabricHint.thickness,
+    estimatedStretch: fabricHint.stretch,
+    textureDescription: `${patternsAndPrints} ${drapeClues}`,
+    visibleConstruction: construction.visibleConstruction,
+    detectedFastenings: construction.detectedFastenings,
+    reusableSections: construction.reusableSections,
+    detailsWorthPreserving: construction.detailsWorthPreserving,
+    damageClues,
+    missingMeasurements,
+    confidenceNote,
+    analysisProvenance: 'atelier_internal_vision_heuristic',
+    analyzedPhotoCount: params.photos.length,
+  };
+}

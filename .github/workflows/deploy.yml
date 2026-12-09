@@ -1,62 +1,70 @@
-name: Deploy para GitHub Pages
+name: CI & Full-Stack Deploy (Cloud Run) — Atelier Reverie
 
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
+# NOTE: GitHub Pages is intentionally NOT used as an application host because
+# Atelier Reverie is a full-stack application (Vite SPA + Node/Express server.ts
+# for Firebase Auth role verification, atelier approval audit, and optional Stripe).
+# Deploy full-stack to Google Cloud Run (using the root Dockerfile on port 3000).
 
 jobs:
-  build:
+  verify:
+    name: Tests, TypeScript Lint, Firestore Rules & Build
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout do código
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configurar Node.js 22
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Instalar dependências
+      - name: Install dependencies
         run: npm install --legacy-peer-deps --no-audit --no-fund
 
-      # NOTA DE ARQUITETURA:
-      # O GitHub Pages aloja apenas a SPA estática (motor criativo offline + Firebase client).
-      # Para ativar Google Gemini em direto, validação de ateliê e pagamentos Stripe em produção,
-      # aloja o servidor full-stack (server.ts) no Google Cloud Run e define a variável de repositório
-      # VITE_API_BASE_URL (e ALLOWED_ORIGINS no Cloud Run).
-      - name: Compilar site para GitHub Pages
-        env:
-          VITE_BASE_PATH: /${{ github.event.repository.name }}/
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-        run: |
-          npm run build
-          cp dist/index.html dist/404.html
+      - name: Run unit & audit test suite
+        run: npm test
 
-      - name: Configurar GitHub Pages
-        uses: actions/configure-pages@v5
+      - name: Run TypeScript type check
+        run: npm run lint
 
-      - name: Preparar ficheiros para publicação
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: ./dist
+      - name: Validate Firestore security rules
+        run: npx eslint firestore.rules
 
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      - name: Build production client bundle
+        run: npm run build
+
+  deploy-cloud-run:
+    name: Deploy Full-Stack Container to Google Cloud Run
+    needs: verify
     runs-on: ubuntu-latest
-    needs: build
+    if: github.ref == 'refs/heads/main' && vars.GCP_PROJECT_ID != '' && secrets.GCP_SA_KEY != ''
+
     steps:
-      - name: Publicar no GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Setup gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy container to Cloud Run
+        run: |
+          gcloud run deploy atelier-reverie \
+            --source . \
+            --region ${{ vars.GCP_REGION || 'europe-west1' }} \
+            --project ${{ vars.GCP_PROJECT_ID }} \
+            --allow-unauthenticated \
+            --port 3000 \
+            --set-env-vars "NODE_ENV=production,APP_URL=${{ vars.APP_URL }}"
