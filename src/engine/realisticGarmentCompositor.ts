@@ -1,6 +1,9 @@
 import type {
   FabricType,
   FashionConcept,
+  Language,
+  PhotoAngle,
+  ProposalVisualManifest,
   SessionSourceGarment,
   TargetGarmentCategory,
 } from '../types/studio';
@@ -504,11 +507,37 @@ function buildProceduralTextileTile(
   return data;
 }
 
+/**
+ * Generates a clearly recognizable neutral complementary fabric tile (warm unbleached canvas
+ * with delicate diagonal atelier chalk marks) so missing/complementary zones are visually
+ * differentiated from supplied source garment textiles.
+ */
+function buildComplementaryFabricTile(): Uint8ClampedArray {
+  const data = new Uint8ClampedArray(TILE_SIZE * TILE_SIZE * 4);
+  for (let y = 0; y < TILE_SIZE; y++) {
+    for (let x = 0; x < TILE_SIZE; x++) {
+      const idx = (y * TILE_SIZE + x) * 4;
+      const diag = (x + y) % 14 === 0;
+      const weave = ((x % 2 === 0 ? 3 : -3) + (y % 2 === 0 ? 2 : -2));
+      const baseR = diag ? 196 : 218 + weave;
+      const baseG = diag ? 186 : 210 + weave;
+      const baseB = diag ? 170 : 196 + weave;
+      data[idx] = clampByte(baseR);
+      data[idx + 1] = clampByte(baseG);
+      data[idx + 2] = clampByte(baseB);
+      data[idx + 3] = 255;
+    }
+  }
+  return data;
+}
+
 export interface RenderProposalPhotoParams {
   concept: FashionConcept;
   proposalIndex: number;
   garments: SessionSourceGarment[];
   variationSeed?: number;
+  manifest?: ProposalVisualManifest;
+  language?: Language;
 }
 
 export interface RenderedProposalVisual {
@@ -517,47 +546,146 @@ export interface RenderedProposalVisual {
   sourceLabels: Array<{ name: string; colorHex: string; hasRealPhoto: boolean }>;
 }
 
+interface ResolvedSlotSource {
+  garment?: SessionSourceGarment;
+  colorHex: string;
+  fabricType: FabricType;
+  name: string;
+  preferredPhotoUrl?: string;
+  isComplementary?: boolean;
+}
+
+const ANGLE_ORDER: PhotoAngle[] = [
+  'fabric_closeup',
+  'front',
+  'back',
+  'side',
+  'disassembled',
+  'seams',
+  'pockets',
+  'fastenings',
+];
+
+function pickGarmentPhotoUrl(g?: SessionSourceGarment): string | undefined {
+  if (!g || !Array.isArray(g.tempPhotos)) return undefined;
+  for (const angle of ANGLE_ORDER) {
+    const match = g.tempPhotos.find(
+      (p) => p.angle === angle && Boolean(p.objectUrl || p.transientDataUrl),
+    );
+    if (match) return match.objectUrl || match.transientDataUrl;
+  }
+  const first = g.tempPhotos.find((p) => Boolean(p.objectUrl || p.transientDataUrl));
+  return first?.objectUrl || first?.transientDataUrl;
+}
+
+/**
+ * Resolves the 4 textile slots STRICTLY from the validated `ProposalVisualManifest`
+ * (or concept.fabricAllocations if no manifest). NEVER leaks textures from unassigned
+ * or unusable session garments, and explicitly routes unplaced/complementary zones to a
+ * distinct neutral complementary slot.
+ */
 function resolveSlotGarments(
   concept: FashionConcept,
   garments: SessionSourceGarment[],
   proposalIndex: number,
   variationSeed: number,
-): Record<FabricRoleSlot, { garment?: SessionSourceGarment; colorHex: string; fabricType: FabricType; name: string }> {
+  manifest?: ProposalVisualManifest,
+  language: Language = 'pt-PT',
+): Record<FabricRoleSlot, ResolvedSlotSource> {
   const byId = new Map(garments.map((g) => [g.id, g]));
+  const ordered: ResolvedSlotSource[] = [];
 
-  // Prefer the exact garments assigned in concept.fabricAllocations (so fabric swaps/refinements update visually!)
-  const ordered: Array<{ garment?: SessionSourceGarment; colorHex: string; fabricType: FabricType; name: string }> = [];
-  for (const alloc of concept.fabricAllocations) {
-    const g = byId.get(alloc.garmentId);
-    ordered.push({
-      garment: g,
-      colorHex: g?.mainColorHex ?? alloc.colorHex,
-      fabricType: g?.fabricType ?? alloc.fabricType,
-      name: g?.name ?? alloc.garmentName,
-    });
-  }
+  if (manifest) {
+    // Rank assigned garments by total placed area in this proposal's real cutting layout
+    const areaByGarment = new Map<string, number>();
+    const photoByGarment = new Map<string, string>();
+    for (const comp of manifest.components) {
+      if (comp.allocationStatus === 'placed_from_source' && comp.sourceGarmentId) {
+        areaByGarment.set(
+          comp.sourceGarmentId,
+          (areaByGarment.get(comp.sourceGarmentId) ?? 0) + comp.allocatedAreaCm2,
+        );
+        if (comp.sourcePhotoUrl && !photoByGarment.has(comp.sourceGarmentId)) {
+          photoByGarment.set(comp.sourceGarmentId, comp.sourcePhotoUrl);
+        }
+      }
+    }
 
-  // Ensure any remaining uploaded garments (especially ones with REAL uploaded photos!) are available in the pool
-  for (const g of garments) {
-    if (!ordered.some((item) => item.garment?.id === g.id)) {
+    const rankedIds = [...manifest.assignedGarmentIds].sort(
+      (a, b) => (areaByGarment.get(b) ?? 0) - (areaByGarment.get(a) ?? 0),
+    );
+
+    for (const gid of rankedIds) {
+      const g = byId.get(gid);
+      if (g) {
+        ordered.push({
+          garment: g,
+          colorHex: g.mainColorHex,
+          fabricType: g.fabricType,
+          name: g.name,
+          preferredPhotoUrl: photoByGarment.get(gid) ?? pickGarmentPhotoUrl(g),
+        });
+      }
+    }
+  } else {
+    // Fallback when manifest not passed: strictly respect concept.fabricAllocations ONLY
+    for (const alloc of concept.fabricAllocations) {
+      const g = byId.get(alloc.garmentId);
       ordered.push({
         garment: g,
-        colorHex: g.mainColorHex,
-        fabricType: g.fabricType,
-        name: g.name,
+        colorHex: g?.mainColorHex ?? alloc.colorHex,
+        fabricType: g?.fabricType ?? alloc.fabricType,
+        name: g?.name ?? alloc.garmentName,
+        preferredPhotoUrl: pickGarmentPhotoUrl(g),
       });
     }
   }
 
+  const complementarySlot: ResolvedSlotSource = {
+    colorHex: '#D8D0C2',
+    fabricType: 'cotton',
+    name: language === 'en' ? 'Complementary fabric' : 'Tecido complementar',
+    isComplementary: true,
+  };
+
   if (ordered.length === 0) {
-    const fallbackColors = concept.paletteHexes.length > 0 ? concept.paletteHexes : ['#2B3A4E', '#C8BEB0', '#8C3B34', '#1F1E1C'];
+    if (manifest?.hasComplementaryFabricZones) {
+      return {
+        primary: complementarySlot,
+        secondary: complementarySlot,
+        accent: complementarySlot,
+        trim: complementarySlot,
+      };
+    }
+    const fallbackColors =
+      concept.paletteHexes.length > 0
+        ? concept.paletteHexes
+        : ['#2B3A4E', '#C8BEB0', '#8C3B34', '#1F1E1C'];
     fallbackColors.forEach((hex, idx) => {
-      ordered.push({ colorHex: hex, fabricType: idx === 0 ? 'denim' : 'cotton', name: `Tecido ${idx + 1}` });
+      ordered.push({
+        colorHex: hex,
+        fabricType: idx === 0 ? 'denim' : 'cotton',
+        name: `Tecido ${idx + 1}`,
+      });
     });
   }
 
-  // Rotate slightly per proposalIndex + variationSeed only if allocations had fewer than 2 distinct garments
   const at = (i: number) => ordered[((i % ordered.length) + ordered.length) % ordered.length];
+
+  if (manifest?.hasComplementaryFabricZones) {
+    const unplacedCount = manifest.components.filter(
+      (c) => c.allocationStatus !== 'placed_from_source',
+    ).length;
+    const totalCount = Math.max(1, manifest.components.length);
+    const heavyShortfall = unplacedCount / totalCount >= 0.45;
+
+    return {
+      primary: at(0),
+      secondary: heavyShortfall ? complementarySlot : ordered.length > 1 ? at(1) : complementarySlot,
+      accent: complementarySlot,
+      trim: ordered.length > 2 ? at(2) : complementarySlot,
+    };
+  }
 
   return {
     primary: at(0),
@@ -568,20 +696,27 @@ function resolveSlotGarments(
 }
 
 /**
- * Renders a photorealistic studio garment photograph 100% offline in the browser
- * by draping the user's ACTUAL uploaded garment photos (or woven textile textures)
- * onto real studio ghost-mannequin drapery lighting, shadows, and atelier seams.
+ * Renders a studio garment preview 100% offline in the browser by draping ONLY the
+ * validated source garment fabrics assigned in `ProposalVisualManifest` (plus clearly
+ * marked complementary fabric zones when required).
  */
 export async function renderRealisticProposalPhoto(
   params: RenderProposalPhotoParams,
 ): Promise<RenderedProposalVisual> {
-  const { concept, proposalIndex, garments, variationSeed = 0 } = params;
+  const { concept, proposalIndex, garments, variationSeed = 0, manifest, language = 'pt-PT' } = params;
   const targetCategory: TargetGarmentCategory = concept.targetCategory ?? 'dress';
   const baseKey = resolveStudioBaseKey(targetCategory);
   const base = await prepareStudioBase(baseKey);
-  const slotSources = resolveSlotGarments(concept, garments, proposalIndex, variationSeed);
+  const slotSources = resolveSlotGarments(
+    concept,
+    garments,
+    proposalIndex,
+    variationSeed,
+    manifest,
+    language,
+  );
 
-  // Build fabric texture tiles for all 4 slots (prioritizing REAL user-uploaded photos!)
+  // Build fabric texture tiles for all 4 slots (strictly from assigned garments or complementary canvas)
   const tiles: Record<FabricRoleSlot, Uint8ClampedArray> = {
     primary: new Uint8ClampedArray(0),
     secondary: new Uint8ClampedArray(0),
@@ -596,17 +731,25 @@ export async function renderRealisticProposalPhoto(
   for (let s = 0; s < slots.length; s++) {
     const slot = slots[s];
     const src = slotSources[slot];
-    const photoUrl = src.garment?.tempPhotos?.[0]?.objectUrl;
     let tile: Uint8ClampedArray | null = null;
-    if (photoUrl) {
-      tile = await buildTileFromUploadedPhoto(photoUrl);
-      if (tile && src.garment && !seenPhotoGarments.has(src.garment.id)) {
-        seenPhotoGarments.add(src.garment.id);
-        usedRealPhotosCount++;
+    if (src.isComplementary) {
+      tile = buildComplementaryFabricTile();
+    } else {
+      const photoUrl = src.preferredPhotoUrl ?? pickGarmentPhotoUrl(src.garment);
+      if (photoUrl) {
+        tile = await buildTileFromUploadedPhoto(photoUrl);
+        if (tile && src.garment && !seenPhotoGarments.has(src.garment.id)) {
+          seenPhotoGarments.add(src.garment.id);
+          usedRealPhotosCount++;
+        }
       }
     }
     if (!tile) {
-      tile = buildProceduralTextileTile(src.colorHex, src.fabricType, s * 17 + proposalIndex * 5 + variationSeed);
+      tile = buildProceduralTextileTile(
+        src.colorHex,
+        src.fabricType,
+        s * 17 + proposalIndex * 5 + variationSeed,
+      );
     }
     tiles[slot] = tile;
   }
@@ -767,6 +910,36 @@ export async function renderRealisticProposalPhoto(
     outCtx.restore();
   }
 
+  // 4. Honest visual disclosure banner on canvas when complementary fabric is required or proposal is conceptual
+  if (
+    manifest &&
+    (manifest.representationMode === 'conceptual_infeasible' || manifest.hasComplementaryFabricZones)
+  ) {
+    const bannerH = 34;
+    const bannerY = RENDER_HEIGHT - bannerH - 12;
+    outCtx.save();
+    outCtx.fillStyle =
+      manifest.representationMode === 'conceptual_infeasible'
+        ? 'rgba(138, 42, 43, 0.88)'
+        : 'rgba(122, 83, 24, 0.88)';
+    outCtx.fillRect(16, bannerY, RENDER_WIDTH - 32, bannerH);
+    outCtx.fillStyle = '#FAF7F2';
+    outCtx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    outCtx.textAlign = 'center';
+    outCtx.textBaseline = 'middle';
+    const compStr = manifest.complementaryFabricM2.toFixed(2);
+    const label =
+      manifest.representationMode === 'conceptual_infeasible'
+        ? language === 'en'
+          ? `CONCEPTUAL PREVIEW · REQUIRES +${compStr} m² COMPLEMENTARY FABRIC`
+          : `CONCEITO ILUSTRATIVO · REQUER +${compStr.replace('.', ',')} m² TECIDO COMPLEMENTAR`
+        : language === 'en'
+          ? `INCLUDES +${compStr} m² COMPLEMENTARY FABRIC ZONES`
+          : `INCLUI +${compStr.replace('.', ',')} m² DE TECIDO COMPLEMENTAR`;
+    outCtx.fillText(label, RENDER_WIDTH / 2, bannerY + bannerH / 2);
+    outCtx.restore();
+  }
+
   // Build deduplicated source fabric summary for UI caption
   const seenNames = new Set<string>();
   const sourceLabels: Array<{ name: string; colorHex: string; hasRealPhoto: boolean }> = [];
@@ -777,7 +950,7 @@ export async function renderRealisticProposalPhoto(
       sourceLabels.push({
         name: src.name,
         colorHex: src.colorHex,
-        hasRealPhoto: Boolean(src.garment?.tempPhotos?.[0]?.objectUrl),
+        hasRealPhoto: Boolean(!src.isComplementary && (src.preferredPhotoUrl || pickGarmentPhotoUrl(src.garment))),
       });
     }
   }

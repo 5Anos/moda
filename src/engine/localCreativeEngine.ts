@@ -524,18 +524,43 @@ function buildPatternPiecesForCategory(params: {
     }
     case 'jacket':
     case 'coat': {
-      const bodyLen = clampDim(
-        finalGarmentMeasurements?.targetLengthCm ?? (category === 'coat' ? 88 * lenFactor : 56 * lenFactor),
-        40,
-        96,
-      );
-      pieces.push(
-        mkPiece('front', 'Frente Estruturada', 'Structured Front Panel', 2, quarterBust + 2, bodyLen, roles.primary, true),
-        mkPiece('back', 'Costas com Recorte Central', 'Center-Seam Back Panel', 2, quarterBust + 1, bodyLen, roles.primary, true),
-        mkPiece('sleeve', 'Manga Duas Folhas', 'Two-Piece Sleeve', 2, 32, sleeveLen, roles.secondary, true),
-        mkPiece('lapel', 'Gola & Lapela Entretelada', 'Interfaced Collar & Lapel', 2, 16, 36, roles.accent, false),
-        mkPiece('welt', 'Bolsos / Punhos Contrastantes', 'Contrast Pocket & Cuff Trim', 2, 18, 14, roles.trim, false),
-      );
+      const baseLen =
+        finalGarmentMeasurements?.targetLengthCm ?? (category === 'coat' ? 88 * lenFactor : 56 * lenFactor);
+      if (proposalIndex === 0) {
+        // Proposal 1: Structured tailored full-panel jacket/coat
+        const bodyLen = clampDim(baseLen, 42, 96);
+        pieces.push(
+          mkPiece('front', 'Frente Estruturada', 'Structured Front Panel', 2, quarterBust + 2, bodyLen, roles.primary, true),
+          mkPiece('back', 'Costas com Recorte Central', 'Center-Seam Back Panel', 2, quarterBust + 1, bodyLen, roles.primary, true),
+          mkPiece('sleeve', 'Manga Duas Folhas', 'Two-Piece Sleeve', 2, 32, sleeveLen, roles.secondary, true),
+          mkPiece('lapel', 'Gola & Lapela Entretelada', 'Interfaced Collar & Lapel', 2, 16, 36, roles.accent, false),
+          mkPiece('welt', 'Bolsos / Punhos Contrastantes', 'Contrast Pocket & Cuff Trim', 2, 18, 14, roles.trim, false),
+        );
+      } else if (proposalIndex === 1) {
+        // Proposal 2: Color-blocked / paneled workwear or duster jacket/coat with yoke & lower splice
+        const bodyLen = clampDim(baseLen * 0.96, 40, 92);
+        const upperLen = clampDim(bodyLen * 0.48, 22, 46);
+        const lowerLen = clampDim(bodyLen - upperLen, 20, 48);
+        pieces.push(
+          mkPiece('front-upper', 'Frente Superior Estruturada', 'Upper Front Panel', 2, quarterBust + 2, upperLen, roles.primary, true),
+          mkPiece('front-lower', 'Frente Inferior Contrastante', 'Lower Contrast Front', 2, quarterBust + 2, lowerLen, roles.secondary, true),
+          mkPiece('back-yoke', 'Pala Superior das Costas', 'Upper Back Yoke', 1, Math.min(46, bustHalf * 0.92), 18, roles.accent, false),
+          mkPiece('back-lower', 'Costas Inferiores em Painéis', 'Lower Back Panels', 2, quarterBust + 1, clampDim(bodyLen - 16, 26, 76), roles.primary, true),
+          mkPiece('sleeve', 'Manga em Bloco de Contraste', 'Contrast Block Sleeve', 2, 31, clampDim(sleeveLen * 0.96, 28, 60), roles.secondary, true),
+          mkPiece('pockets', 'Bolsos Utilitários Aplicados', 'Utility Patch Pockets', 2, 16, 18, roles.trim, false),
+        );
+      } else {
+        // Proposal 3: Compact cropped/modular paneled jacket/coat (narrower vertical strips & 3/4 sleeves)
+        const croppedLen = clampDim(category === 'coat' ? baseLen * 0.78 : baseLen * 0.82, 36, 76);
+        const stripW = clampDim((quarterBust + 2) * 0.56, 14, 24);
+        pieces.push(
+          mkPiece('front-center', 'Frente Central Modular', 'Modular Center Front', 2, stripW, croppedLen, roles.primary, true),
+          mkPiece('front-side', 'Frente Lateral Recorte Princesa', 'Princess Side Front', 2, stripW, croppedLen - 2, roles.secondary, true),
+          mkPiece('back-strips', 'Costas em Painéis Verticais', 'Vertical Paneled Back', 2, clampDim(quarterBust * 0.88, 16, 28), croppedLen, roles.primary, true),
+          mkPiece('sleeve-34', 'Manga 3/4 Modular', 'Modular 3/4 Sleeve', 2, 28, clampDim(sleeveLen * 0.74, 24, 46), roles.secondary, true),
+          mkPiece('facing', 'Vistas Frontais & Viés', 'Front Facings & Binding', 2, 11, clampDim(croppedLen * 0.75, 22, 54), roles.accent, false),
+        );
+      }
       break;
     }
     case 'shirt':
@@ -692,14 +717,15 @@ export function generateLocalCreativeProposals(params: {
 
   return DIRECTIONS.map((dir, idx) => {
     const bp = blueprints?.[idx];
-    const effectiveCategory: TargetGarmentCategory = bp?.effectiveCategory ?? brief.targetCategory;
+    // MANDATORY RULE: Always preserve the customer's requested category across all 3 proposals.
+    const effectiveCategory: TargetGarmentCategory = brief.targetCategory;
     const categoryCuts = getCutsForCategory(effectiveCategory);
 
     let cut = pick(categoryCuts, seedBase + variationIndex * 2 + idx);
     if (bp) {
       const matched = categoryCuts.find((c) => c.id === bp.targetCutId);
       if (matched) cut = matched;
-    } else if (effectiveCategory === brief.targetCategory && brief.targetCutId !== AI_RECOMMEND_CUT_ID) {
+    } else if (brief.targetCutId !== AI_RECOMMEND_CUT_ID && idx === 0) {
       cut = categoryCuts.find((c) => c.id === brief.targetCutId) ?? cut;
     }
 
@@ -780,22 +806,25 @@ export function generateLocalCreativeProposals(params: {
             : 4.0;
     const estimatedLaborHours = Math.round(baseHours * dir.laborMultiplier * 2) / 2;
 
-    const dreamEcho = brief.dreamDescription.trim()
+    const dreamText = (brief.dreamDescription ?? '').trim();
+    const dreamEcho = dreamText
       ? isEn
-        ? ` Tailored to your note: "${brief.dreamDescription.trim().slice(0, 120)}".`
-        : ` Adaptado à sua descrição: "${brief.dreamDescription.trim().slice(0, 120)}".`
+        ? ` Tailored to your note: "${dreamText.slice(0, 120)}".`
+        : ` Adaptado à sua descrição: "${dreamText.slice(0, 120)}".`
       : '';
 
-    const necklineText = brief.neckline.trim()
+    const necklineClean = (brief.neckline ?? '').trim();
+    const necklineText = necklineClean
       ? isEn
-        ? ` Features ${brief.neckline.trim().toLowerCase()}`
-        : ` Integra ${brief.neckline.trim().toLowerCase()}`
+        ? ` Features ${necklineClean.toLowerCase()}`
+        : ` Integra ${necklineClean.toLowerCase()}`
       : '';
 
-    const decorativeText = brief.decorativeDetails.trim()
+    const decorativeClean = (brief.decorativeDetails ?? '').trim();
+    const decorativeText = decorativeClean
       ? isEn
-        ? ` finished with ${brief.decorativeDetails.trim().toLowerCase()}`
-        : ` finalizado com ${brief.decorativeDetails.trim().toLowerCase()}`
+        ? ` finished with ${decorativeClean.toLowerCase()}`
+        : ` finalizado com ${decorativeClean.toLowerCase()}`
       : '';
 
     const preservedHint =
@@ -805,22 +834,11 @@ export function generateLocalCreativeProposals(params: {
           : ` Preserva ${bp.preservedSourceDetails.slice(0, 2).join('; ')}.`
         : '';
 
-    const adaptationHint = bp?.adaptationNoticeEn || bp?.adaptationNoticePt
-      ? isEn
-        ? ` ${bp.adaptationNoticeEn ?? ''}`
-        : ` ${bp.adaptationNoticePt ?? ''}`
-      : '';
-
     const description = isEn
-      ? `${prefix} ${motifWord} interpretation of ${cutLabel}: ${dir.panelStrategyEn}, combining ${roles.primary.name} with ${roles.secondary.name}.${necklineText}${decorativeText}. Highlighted by ${trimSignature} and ${motif.detailEn}.${preservedHint}${adaptationHint}${dreamEcho}`
-      : `Interpretação ${prefix} ${motifWord} do corte ${cutLabel}: ${dir.panelStrategyPt}, combinando ${roles.primary.name} com ${roles.secondary.name}.${necklineText}${decorativeText}. Destaca-se por ${trimSignature} e ${motif.detailPt}.${preservedHint}${adaptationHint}${dreamEcho}`;
+      ? `${prefix} ${motifWord} interpretation of ${cutLabel}: ${dir.panelStrategyEn}, combining ${roles.primary.name} with ${roles.secondary.name}.${necklineText}${decorativeText}. Highlighted by ${trimSignature} and ${motif.detailEn}.${preservedHint}${dreamEcho}`
+      : `Interpretação ${prefix} ${motifWord} do corte ${cutLabel}: ${dir.panelStrategyPt}, combinando ${roles.primary.name} com ${roles.secondary.name}.${necklineText}${decorativeText}. Destaca-se por ${trimSignature} e ${motif.detailPt}.${preservedHint}${dreamEcho}`;
 
-    const adaptedBadge = bp?.adaptedFromCategory
-      ? isEn
-        ? ' (Material-Adapted)'
-        : ' (Adaptado ao Material)'
-      : '';
-    const name = `${prefix} ${motifWord} · ${cutLabel}${adaptedBadge}`;
+    const name = `${prefix} ${motifWord} · ${cutLabel}`;
 
     const baseAdditionalMaterials = isEn
       ? [

@@ -107,21 +107,33 @@ export function verifyPanelLayoutGeometry(layout: PanelCuttingLayout): {
       );
     }
 
-    // Verify containment inside usable polygon contour when available
+    // Verify containment inside usable polygon contour across full perimeter + interior grid (2.5 cm step)
     if (layout.usableContour && layout.usableContour.length >= 3) {
-      const checkPts = [
-        { x: a.xCm + 0.1, y: a.yCm + 0.1 },
-        { x: a.xCm + a.widthCm - 0.1, y: a.yCm + 0.1 },
-        { x: a.xCm + 0.1, y: a.yCm + a.heightCm - 0.1 },
-        { x: a.xCm + a.widthCm - 0.1, y: a.yCm + a.heightCm - 0.1 },
-        { x: a.xCm + a.widthCm / 2, y: a.yCm + a.heightCm / 2 },
-      ];
-      for (const pt of checkPts) {
-        if (!pointInPolygon(pt, layout.usableContour)) {
-          violations.push(
-            `Placement ${a.pieceName} extends outside usable contour of panel ${layout.panelName}.`,
-          );
-          break;
+      const margin = 0.1;
+      const x0 = a.xCm + margin;
+      const y0 = a.yCm + margin;
+      const x1 = Math.max(x0, a.xCm + a.widthCm - margin);
+      const y1 = Math.max(y0, a.yCm + a.heightCm - margin);
+      const stepX = Math.max(1.5, Math.min(2.5, (x1 - x0) / 4 || 2.5));
+      const stepY = Math.max(1.5, Math.min(2.5, (y1 - y0) / 4 || 2.5));
+
+      let outsideFound = false;
+      const xs: number[] = [];
+      for (let x = x0; x < x1; x += stepX) xs.push(x);
+      xs.push(x1);
+      const ys: number[] = [];
+      for (let y = y0; y < y1; y += stepY) ys.push(y);
+      ys.push(y1);
+
+      for (let yi = 0; yi < ys.length && !outsideFound; yi++) {
+        for (let xi = 0; xi < xs.length; xi++) {
+          if (!pointInPolygon({ x: xs[xi], y: ys[yi] }, layout.usableContour)) {
+            violations.push(
+              `Placement ${a.pieceName} extends outside usable contour of panel ${layout.panelName} at (${xs[xi].toFixed(1)}, ${ys[yi].toFixed(1)}) cm.`,
+            );
+            outsideFound = true;
+            break;
+          }
         }
       }
     }

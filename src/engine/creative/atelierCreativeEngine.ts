@@ -32,6 +32,7 @@ import {
   type DifferentiationReport,
 } from './designReasoningEngine';
 import {
+  buildProposalVisualManifest,
   synthesizeProposalVisual,
   type VisualSynthesisResult,
 } from './visualGenerationPipeline';
@@ -41,6 +42,7 @@ import {
 } from './visualGarmentAnalyzer';
 import {
   evaluateFeasibilityForDesignBrief,
+  evaluateProposalFeasibility,
   type FeasibilityDesignAssessment,
 } from './feasibilityDrivenDesigner';
 import {
@@ -100,6 +102,7 @@ export const AtelierReverieCreativeEngine = {
 
   // MODULES 1 & 2: Internal Visual Garment Analysis & Textile Cue Recognition (Zero External AI)
   async analyzeSourceGarment(params: {
+    garmentId?: string;
     photos: Array<{ dataUrl: string; angle: string }>;
     notes: string;
     language: Language;
@@ -208,33 +211,82 @@ export const AtelierReverieCreativeEngine = {
       blueprints,
     });
 
-    // Step C: Execute Module 8 (2D panel layout & feasibility) on every proposal
-    const withFeasibility = rawConcepts.slice(0, 3).map((concept) => {
+    // Step C: Execute Module 8 + Module 9 INDIVIDUALLY on every single proposal!
+    // Proposal 1's verdict is NEVER blindly copied onto Proposals 2 or 3.
+    const perProposalEvaluations = [] as ReturnType<typeof evaluateProposalFeasibility>[];
+    const perProposalManifests = [] as ReturnType<typeof buildProposalVisualManifest>[];
+
+    const withFeasibility = rawConcepts.slice(0, 3).map((concept, idx) => {
+      const bp = blueprints[idx] ?? blueprints[0];
       const feasibilityReport = runSmartFabricOptimization({
         patternPieces: concept.patternPieces,
         availablePanels: garments.flatMap((g) => g.recoveredPanels),
         additionalMaterials: concept.additionalMaterials,
         language,
       });
-      return {
-        ...concept,
+
+      const evaluation = evaluateProposalFeasibility({
+        concept,
         feasibilityReport,
-        validationStage: feasibilityReport.validationStage,
+        compatibility: bp.compatibility,
+        garments,
+        optionalAlternativeCategory: feasibilityAssessment.recommendedAdaptedCategory,
+        language,
+      });
+      perProposalEvaluations.push(evaluation);
+
+      const nonComplementaryMaterials = concept.additionalMaterials.filter(
+        (m) =>
+          !m.toLowerCase().includes('tecido complementar') &&
+          !m.toLowerCase().includes('complementary fabric') &&
+          !m.toLowerCase().includes('complementary / contrast fabric'),
+      );
+      const additionalMaterials =
+        evaluation.complementaryFabricM2 > 0
+          ? [
+              language === 'en'
+                ? `Complementary fabric (+${evaluation.complementaryFabricM2.toFixed(2)} m²) for unplaced pattern pieces`
+                : `Tecido complementar (+${evaluation.complementaryFabricM2.toFixed(2).replace('.', ',')} m²) para peças de molde em falta`,
+              ...nonComplementaryMaterials,
+            ]
+          : nonComplementaryMaterials;
+
+      const evaluatedConcept: FashionConcept = {
+        ...concept,
+        targetCategory: brief.targetCategory,
+        additionalMaterials,
+        feasibilityReport,
+        validationStage: evaluation.validationStage,
       };
+
+      const manifest = buildProposalVisualManifest({
+        concept: evaluatedConcept,
+        feasibilityReport,
+        garments,
+        feasibilityTier: evaluation.tier,
+        complementaryFabricM2: evaluation.complementaryFabricM2,
+        missingStructuralPieces: evaluation.missingStructuralPieces,
+        language,
+      });
+      perProposalManifests.push(manifest);
+
+      return evaluatedConcept;
     });
 
-    // Step D: Attach honest proprietary metadata + Module 10 differentiation audit
+    // Step D: Attach honest per-proposal metadata + validated ProposalVisualManifest + Module 10 differentiation audit
     const withMetadata = attachCreativeEngineMetadata({
       concepts: withFeasibility,
       blueprints,
       visualEngineKind: typeof document !== 'undefined' ? 'atelier_procedural_compositor' : 'atelier_technical_flat',
       usedSourceReferencePhotos: 0,
       language,
+      perProposalEvaluations,
+      perProposalManifests,
     });
 
     const differentiation = evaluateProposalDifferentiation(withMetadata, language);
 
-    // Step E: Module 11 — Render honest procedural studio previews (sampling uploaded source photos)
+    // Step E: Module 11 — Render honest procedural studio previews bound strictly to each proposal's manifest
     let usedSourcePhotosInCompositor = 0;
     const finalProposals = renderVisuals
       ? await Promise.all(
@@ -246,6 +298,7 @@ export const AtelierReverieCreativeEngine = {
               view: 'front',
               language,
               variationSeed: variationIndex,
+              manifest: perProposalManifests[idx],
             });
             usedSourcePhotosInCompositor = Math.max(
               usedSourcePhotosInCompositor,
@@ -333,10 +386,33 @@ export const AtelierReverieCreativeEngine = {
       language,
     });
 
+    const evaluation = evaluateProposalFeasibility({
+      concept: localResult.updated,
+      feasibilityReport: feasibility,
+      compatibility,
+      garments,
+      optionalAlternativeCategory: localResult.updated.creativeEngine?.optionalAlternativeCategory,
+      language,
+    });
+
+    const refinedManifest = buildProposalVisualManifest({
+      concept: {
+        ...localResult.updated,
+        feasibilityReport: feasibility,
+        validationStage: evaluation.validationStage,
+      },
+      feasibilityReport: feasibility,
+      garments,
+      feasibilityTier: evaluation.tier,
+      complementaryFabricM2: evaluation.complementaryFabricM2,
+      missingStructuralPieces: evaluation.missingStructuralPieces,
+      language,
+    });
+
     let updatedConcept: FashionConcept = {
       ...localResult.updated,
       feasibilityReport: feasibility,
-      validationStage: feasibility.validationStage,
+      validationStage: evaluation.validationStage,
       creativeEngine: localResult.updated.creativeEngine
         ? {
             ...localResult.updated.creativeEngine,
@@ -347,6 +423,11 @@ export const AtelierReverieCreativeEngine = {
               isEn ? i.mitigationEn : i.mitigationPt,
             ),
             preservedSourceDetails: compatibility.preservedSourceDetails,
+            feasibilityTier: evaluation.tier,
+            feasibilityExplanation: isEn ? evaluation.explanationEn : evaluation.explanationPt,
+            missingStructuralPieces: evaluation.missingStructuralPieces,
+            complementaryFabricM2: evaluation.complementaryFabricM2,
+            visualManifest: refinedManifest,
             generatedViews: undefined,
           }
         : undefined,
@@ -359,6 +440,7 @@ export const AtelierReverieCreativeEngine = {
         proposalIndex,
         view: 'front',
         language,
+        manifest: refinedManifest,
       });
       updatedConcept = synth.concept;
     }

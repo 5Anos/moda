@@ -686,6 +686,52 @@ export interface MaterialCompatibilityReport {
   preservedSourceDetails: string[];
 }
 
+export type VisualRepresentationHonesty =
+  | 'conceptual_infeasible'
+  | 'source_material_preview'
+  | 'geometry_backed_preliminary'
+  | 'physically_verified_layout';
+
+export interface ManifestComponentBinding {
+  pieceId: string;
+  pieceName: string;
+  instanceIndex: number;
+  componentRole: 'structural_panel' | 'small_detail';
+  allocationStatus: 'placed_from_source' | 'complementary_required' | 'missing_unplaced';
+  requiredWidthCm: number;
+  requiredHeightCm: number;
+  sourceGarmentId?: string;
+  sourceGarmentName?: string;
+  sourcePanelId?: string;
+  sourcePanelName?: string;
+  subregionId?: string;
+  cutPositionCm?: { xCm: number; yCm: number; widthCm: number; heightCm: number; rotated: boolean };
+  fabricType: FabricType;
+  colorHex: string;
+  /** Transient in-memory photo URL belonging strictly to the assigned source garment (stripped before persistence) */
+  sourcePhotoUrl?: string;
+  sourcePhotoAngle?: PhotoAngle;
+  allocatedAreaCm2: number;
+}
+
+export interface ProposalVisualManifest {
+  manifestVersion: '1.0';
+  proposalId: string;
+  targetCategory: TargetGarmentCategory;
+  cutId: string;
+  cutLabel: string;
+  feasibilityTier: MaterialFeasibilityTier;
+  representationMode: VisualRepresentationHonesty;
+  assignedGarmentIds: string[];
+  assignedPanelIds: string[];
+  hasComplementaryFabricZones: boolean;
+  complementaryFabricM2: number;
+  missingStructuralPieces: string[];
+  components: ManifestComponentBinding[];
+  honestyLabelPt: string;
+  honestyLabelEn: string;
+}
+
 /**
  * Proprietary Atelier Reverie Intelligence & Creative Engine metadata attached to each proposal.
  * Operates with ZERO external AI dependencies (no Gemini, no third-party generative APIs).
@@ -714,8 +760,18 @@ export interface CreativeEngineMetadata {
   usedSourceReferencePhotos: number;
   visualDisclosure: string;
   feasibilityTier?: MaterialFeasibilityTier;
+  /** Per-proposal honest explanation in user language (missing pieces, complementary m², or measurement warning) */
+  feasibilityExplanation?: string;
+  /** Exact structural pieces missing or unplaced for THIS specific proposal */
+  missingStructuralPieces?: string[];
+  /** Exact complementary fabric area (m²) needed for THIS specific proposal (0 when supplied cloth suffices) */
+  complementaryFabricM2?: number;
+  /** Purely optional advisory alternative category — NEVER applied automatically without explicit user action */
+  optionalAlternativeCategory?: TargetGarmentCategory;
   adaptedFromCategory?: TargetGarmentCategory;
   adaptationNotice?: string;
+  /** Structured construction-to-visual manifest linking every piece to exact source panel/garment or complementary fabric */
+  visualManifest?: ProposalVisualManifest;
   /** Strictly in-memory multi-view cache (stripped of data:/blob: URLs before Firestore persistence) */
   generatedViews?: Partial<Record<VisualViewAngle, string>>;
 }

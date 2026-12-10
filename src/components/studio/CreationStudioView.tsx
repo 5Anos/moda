@@ -543,6 +543,7 @@ export const CreationStudioView: React.FC = () => {
     setAnalyzingAi(true);
     try {
       const analysis = await AtelierReverieCreativeEngine.analyzeSourceGarment({
+        garmentId: draft.id,
         photos: sendablePhotos,
         notes: `${draft.name} ${draft.comments}`.trim(),
         language,
@@ -762,7 +763,10 @@ export const CreationStudioView: React.FC = () => {
   };
 
   // ==================== STEP 3 HANDLERS (100% PROPRIETARY ATELIER REVERIE ENGINE) ====================
-  const handleRunProprietaryEngine = async (options?: { nextSeedOffset?: number }) => {
+  const handleRunProprietaryEngine = async (options?: {
+    nextSeedOffset?: number;
+    overrideBrief?: Partial<typeof session.brief>;
+  }) => {
     setGenerationError(null);
     setVisualNote(null);
     if (session.sourceGarments.length === 0) {
@@ -774,6 +778,10 @@ export const CreationStudioView: React.FC = () => {
       return;
     }
 
+    const activeBrief = options?.overrideBrief
+      ? { ...session.brief, ...options.overrideBrief }
+      : session.brief;
+
     setGeneratingProposals(true);
     try {
       const seed = variationCounter + (options?.nextSeedOffset ?? 0) + 1;
@@ -781,7 +789,7 @@ export const CreationStudioView: React.FC = () => {
 
       const result = await AtelierReverieCreativeEngine.generateThreeProposals({
         garments: session.sourceGarments,
-        brief: session.brief,
+        brief: activeBrief,
         bodyMeasurements: session.bodyMeasurements,
         finalGarmentMeasurements: session.finalGarmentMeasurements,
         language,
@@ -794,8 +802,8 @@ export const CreationStudioView: React.FC = () => {
       recordLocalCreditUsage(
         1,
         isEn
-          ? `Generated 3 proposals (${t.targetCategories[session.brief.targetCategory]})`
-          : `Geração de 3 propostas (${t.targetCategories[session.brief.targetCategory]})`,
+          ? `Generated 3 proposals (${t.targetCategories[activeBrief.targetCategory]})`
+          : `Geração de 3 propostas (${t.targetCategories[activeBrief.targetCategory]})`,
       );
     } catch (err) {
       setGenerationError(
@@ -810,9 +818,27 @@ export const CreationStudioView: React.FC = () => {
     }
   };
 
+  const handleExploreAlternativeCategoryOptIn = async (altCat: TargetGarmentCategory) => {
+    const cuts = getCutsForCategory(altCat);
+    const nextCutId = cuts[0]?.id ?? AI_RECOMMEND_CUT_ID;
+    const nextCutLabel = getCutLabel(altCat, nextCutId, language);
+    const briefPatch = {
+      targetCategory: altCat,
+      targetCutId: nextCutId,
+      targetCutLabel: nextCutLabel,
+    };
+    updateSessionBrief(briefPatch);
+    if (session.step === 'proposals') {
+      await handleRunProprietaryEngine({ nextSeedOffset: 0, overrideBrief: briefPatch });
+    }
+  };
+
   const handleProceedFromBriefToProposals = async () => {
     setSessionStep('proposals');
-    if (session.proposals.length === 0) {
+    const needsFreshForCategory =
+      session.proposals.length === 0 ||
+      session.proposals.some((p) => p.targetCategory !== session.brief.targetCategory);
+    if (needsFreshForCategory) {
       await handleRunProprietaryEngine({ nextSeedOffset: 0 });
     }
   };
@@ -2016,18 +2042,33 @@ export const CreationStudioView: React.FC = () => {
                       {briefFeasibilityAssessment.tier === 'not_feasible_as_requested' &&
                       sessionRecoveryTotals.expectedCm2 >= targetRequirement.requiredAreaMinCm2
                         ? isEn
-                          ? 'Although the summed area across pieces is high, individual dismantled panels (such as trouser legs or sleeves) are narrower than the continuous pattern pieces required. Step 3 adapts the silhouette or indicates complementary fabric.'
-                          : 'Embora a área total somada seja elevada, os painéis individuais desmanchados (como pernas ou mangas) são mais estreitos do que os moldes inteiros exigidos. No Passo 3 adaptamos a silhueta ou indicamos tecido complementar.'
+                          ? 'Although the summed area across pieces is high, individual dismantled panels (such as trouser legs or sleeves) are narrower than the continuous pattern pieces required. Step 3 keeps all 3 proposals in your requested category and specifies the exact missing structural pieces or complementary fabric needed.'
+                          : 'Embora a área total somada seja elevada, os painéis individuais desmanchados (como pernas ou mangas) são mais estreitos do que os moldes inteiros exigidos. No Passo 3 mantemos todas as 3 propostas na categoria pedida, indicando exatamente que peças estruturais faltam e quanto tecido complementar é necessário.'
                         : isEn
                           ? briefFeasibilityAssessment.summaryEn
                           : briefFeasibilityAssessment.summaryPt}
                     </p>
                     {briefFeasibilityAssessment.recommendedAdaptedCategory && (
-                      <p className="font-medium text-[#1D1C19]">
-                        {isEn
-                          ? `In Step 3, Proposal 1 will be adapted into a feasible ${t.targetCategories[briefFeasibilityAssessment.recommendedAdaptedCategory]}, while Proposal 2 specifies the exact extra fabric (+${briefFeasibilityAssessment.shortfallM2.toFixed(2)} m²).`
-                          : `No Passo 3, a Proposta 1 será adaptada para um(a) ${t.targetCategories[briefFeasibilityAssessment.recommendedAdaptedCategory]} exequível, enquanto a Proposta 2 indica o tecido complementar exato (+${briefFeasibilityAssessment.shortfallM2.toFixed(2)} m²).`}
-                      </p>
+                      <div className="pt-1.5 border-t border-[#EAD3AC]/70 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-[#5F5950]">
+                          {isEn
+                            ? `All 3 proposals stay in ${t.targetCategories[session.brief.targetCategory]}. Optional alternative using only current cloth:`
+                            : `Todas as 3 propostas mantêm-se em ${t.targetCategories[session.brief.targetCategory]}. Alternativa opcional só com os tecidos atuais:`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSelectTargetCategory(
+                              briefFeasibilityAssessment.recommendedAdaptedCategory!,
+                            )
+                          }
+                          className="px-2.5 py-1 rounded-md border border-[#8A4F0B] bg-white text-[#8A4F0B] text-[11px] font-medium hover:bg-[#FDFBF7] transition-colors cursor-pointer"
+                        >
+                          {isEn
+                            ? `Optionally explore: ${t.targetCategories[briefFeasibilityAssessment.recommendedAdaptedCategory]}`
+                            : `Explorar alternativamente: ${t.targetCategories[briefFeasibilityAssessment.recommendedAdaptedCategory]}`}
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
@@ -2162,20 +2203,20 @@ export const CreationStudioView: React.FC = () => {
               </div>
             )}
 
-            {/* Feasibility-Driven Design Adaptation Banner */}
+            {/* Feasibility-Driven Honesty Banner (strictly preserves requested category) */}
             {briefFeasibilityAssessment &&
               (briefFeasibilityAssessment.tier === 'not_feasible_as_requested' ||
                 briefFeasibilityAssessment.tier === 'feasible_with_additional_materials') && (
                 <div
                   role="status"
-                  className="rounded-xl border border-[#EAD3AC] bg-[#FBF1DF] px-4 py-3 text-xs text-[#8A4F0B] space-y-1"
+                  className="rounded-xl border border-[#EAD3AC] bg-[#FBF1DF] px-4 py-3 text-xs text-[#8A4F0B] space-y-2"
                 >
                   <p className="font-medium flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
                     <span>
                       {isEn
-                        ? 'Material Feasibility Controls Design — Proposals Adapted Honestly'
-                        : 'A Viabilidade Têxtil Controla o Design — Propostas Adaptadas com Rigor'}
+                        ? `Strict Category Fidelity (${t.targetCategories[session.brief.targetCategory]}) — Individual Feasibility Audited`
+                        : `Fidelidade Rigorosa à Categoria (${t.targetCategories[session.brief.targetCategory]}) — Viabilidade Auditada Individualmente`}
                     </span>
                   </p>
                   <p className="text-[#5F5950]">
@@ -2183,6 +2224,24 @@ export const CreationStudioView: React.FC = () => {
                       ? briefFeasibilityAssessment.summaryEn
                       : briefFeasibilityAssessment.summaryPt}
                   </p>
+                  {briefFeasibilityAssessment.recommendedAdaptedCategory && (
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={generatingProposals}
+                        onClick={() =>
+                          void handleExploreAlternativeCategoryOptIn(
+                            briefFeasibilityAssessment.recommendedAdaptedCategory!,
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-[#8A4F0B] bg-white text-[#8A4F0B] text-[11px] font-medium hover:bg-[#FDFBF7] disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        {isEn
+                          ? `Optionally switch to ${t.targetCategories[briefFeasibilityAssessment.recommendedAdaptedCategory]} (fits current textiles)`
+                          : `Explorar alternativamente: ${t.targetCategories[briefFeasibilityAssessment.recommendedAdaptedCategory]} (só com os tecidos atuais)`}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2222,7 +2281,33 @@ export const CreationStudioView: React.FC = () => {
                 const isSelected = selectedProposal?.id === proposal.id;
                 const stageLabel =
                   t.validationStages[proposal.validationStage] ?? proposal.validationStage;
-                const adaptedFrom = proposal.creativeEngine?.adaptedFromCategory;
+                const tier = proposal.creativeEngine?.feasibilityTier;
+                const compM2 = proposal.creativeEngine?.complementaryFabricM2 ?? 0;
+                const missingCount = proposal.creativeEngine?.missingStructuralPieces?.length ?? 0;
+                const tierBadge =
+                  tier === 'feasible_from_supplied'
+                    ? {
+                        cls: 'bg-[#E9F2E8] border-[#C4DEC1] text-[#2F4F2F]',
+                        label: isEn ? 'Feasible (measured)' : 'Exequível (medido)',
+                      }
+                    : tier === 'pending_physical_verification'
+                      ? {
+                          cls: 'bg-[#F4EFE6] border-[#DFD5C5] text-[#6B5A45]',
+                          label: isEn ? 'Pending physical measurement' : 'Pendente de medição física',
+                        }
+                      : tier === 'feasible_with_additional_materials'
+                        ? {
+                            cls: 'bg-[#FBF1DF] border-[#EAD3AC] text-[#8A4F0B]',
+                            label: isEn
+                              ? `Needs +${compM2.toFixed(2)} m² extra`
+                              : `Requer +${compM2.toFixed(2).replace('.', ',')} m² extra`,
+                          }
+                        : {
+                            cls: 'bg-[#FBEAEA] border-[#ECCACA] text-[#9E2A2B]',
+                            label: isEn
+                              ? `Insufficient fabric (${missingCount} missing)`
+                              : `Tecido insuficiente (${missingCount} em falta)`,
+                          };
                 return (
                   <button
                     key={proposal.id}
@@ -2258,9 +2343,14 @@ export const CreationStudioView: React.FC = () => {
                         {isEn ? `Option 0${index + 1}` : `Proposta 0${index + 1}`}
                       </span>
                       <span className="absolute bottom-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-[#FDFBF7]/92 border border-[#E3DBD0] text-[#5F5950] text-[9px] font-mono">
-                        {isEn
-                          ? 'Procedural Preview (Not Generative AI)'
-                          : 'Pré-visualização Procedimental'}
+                        {proposal.creativeEngine?.visualManifest?.representationMode ===
+                        'conceptual_infeasible'
+                          ? isEn
+                            ? 'Conceptual Preview (Insufficient Fabric)'
+                            : 'Conceito Ilustrativo (Tecido Insuficiente)'
+                          : isEn
+                            ? 'Procedural Preview (Not Generative AI)'
+                            : 'Pré-visualização Procedimental'}
                       </span>
                       {isSelected && (
                         <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-[#3A4222] text-[#FAF7F2] text-[10px] font-medium inline-flex items-center gap-1">
@@ -2272,13 +2362,11 @@ export const CreationStudioView: React.FC = () => {
 
                     <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                       <div>
-                        {adaptedFrom && (
-                          <span className="inline-block mb-1.5 px-2 py-0.5 rounded-md bg-[#FBF1DF] border border-[#EAD3AC] text-[#8A4F0B] font-mono text-[10px]">
-                            {isEn
-                              ? `Adapted: ${t.targetCategories[adaptedFrom]} → ${t.targetCategories[proposal.targetCategory]}`
-                              : `Adaptada: ${t.targetCategories[adaptedFrom]} → ${t.targetCategories[proposal.targetCategory]}`}
-                          </span>
-                        )}
+                        <span
+                          className={`inline-block mb-1.5 px-2 py-0.5 rounded-md border font-mono text-[10px] ${tierBadge.cls}`}
+                        >
+                          {tierBadge.label}
+                        </span>
                         <h3 className="font-editorial text-xl text-[#1D1C19] leading-snug">
                           {proposal.name}
                         </h3>
@@ -2452,10 +2540,40 @@ export const CreationStudioView: React.FC = () => {
                   </p>
                 </div>
 
-                {selectedProposal.creativeEngine?.adaptationNotice && (
-                  <div className="rounded-xl border border-[#EAD3AC] bg-[#FBF1DF] p-3.5 text-xs text-[#8A4F0B] flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{selectedProposal.creativeEngine.adaptationNotice}</span>
+                {(selectedProposal.creativeEngine?.feasibilityExplanation ||
+                  selectedProposal.creativeEngine?.adaptationNotice) && (
+                  <div
+                    className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
+                      selectedProposal.creativeEngine.feasibilityTier === 'not_feasible_as_requested'
+                        ? 'border-[#ECCACA] bg-[#FBEAEA] text-[#9E2A2B]'
+                        : selectedProposal.creativeEngine.feasibilityTier === 'feasible_from_supplied'
+                          ? 'border-[#C4DEC1] bg-[#E9F2E8] text-[#2F4F2F]'
+                          : 'border-[#EAD3AC] bg-[#FBF1DF] text-[#8A4F0B]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>
+                        {selectedProposal.creativeEngine.feasibilityExplanation ??
+                          selectedProposal.creativeEngine.adaptationNotice}
+                      </span>
+                    </div>
+                    {selectedProposal.creativeEngine.missingStructuralPieces &&
+                      selectedProposal.creativeEngine.missingStructuralPieces.length > 0 && (
+                        <p className="pl-6 text-[11px]">
+                          <strong className="font-medium">
+                            {isEn ? 'Missing structural pieces:' : 'Peças estruturais em falta:'}
+                          </strong>{' '}
+                          {selectedProposal.creativeEngine.missingStructuralPieces.join(', ')}
+                        </p>
+                      )}
+                    {selectedProposal.creativeEngine.visualManifest && (
+                      <p className="pl-6 text-[11px] opacity-90">
+                        {isEn
+                          ? selectedProposal.creativeEngine.visualManifest.honestyLabelEn
+                          : selectedProposal.creativeEngine.visualManifest.honestyLabelPt}
+                      </p>
+                    )}
                   </div>
                 )}
 

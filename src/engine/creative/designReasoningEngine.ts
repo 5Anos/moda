@@ -154,10 +154,7 @@ export function buildProprietaryDesignBlueprints(params: {
   });
 
   const requestedTemplates = selectThreeDistinctTemplates(brief.targetCategory, variationIndex);
-  const adaptedCategory = feasibilityAssessment.recommendedAdaptedCategory;
-  const adaptedTemplates = adaptedCategory
-    ? selectThreeDistinctTemplates(adaptedCategory, variationIndex)
-    : requestedTemplates;
+  const optionalAlternativeCategory = feasibilityAssessment.recommendedAdaptedCategory;
 
   const shortfallM2 = Math.max(0.35, feasibilityAssessment.shortfallM2);
   const shortfallPt = shortfallM2.toFixed(2).replace('.', ',');
@@ -166,37 +163,37 @@ export function buildProprietaryDesignBlueprints(params: {
   const blueprints = ([0, 1, 2] as const).map((idx) => {
     const dir = DIRECTION_PROFILES[idx];
 
-    let effectiveCategory: TargetGarmentCategory = brief.targetCategory;
-    let adaptedFromCategory: TargetGarmentCategory | undefined;
+    // MANDATORY PRODUCT RULE: NEVER automatically change the customer's requested category!
+    // All 3 proposals MUST belong strictly to `brief.targetCategory`.
+    const effectiveCategory: TargetGarmentCategory = brief.targetCategory;
+    const adaptedFromCategory: TargetGarmentCategory | undefined = undefined;
     let adaptationNoticePt: string | undefined;
     let adaptationNoticeEn: string | undefined;
     const extraAdditionalMaterialsPt: string[] = [];
     const extraAdditionalMaterialsEn: string[] = [];
 
-    if (feasibilityAssessment.tier === 'not_feasible_as_requested' && adaptedCategory) {
+    if (feasibilityAssessment.tier === 'not_feasible_as_requested') {
       if (idx === 0) {
-        // Proposal 1: Proactively adapt to a garment category feasible with supplied garments only
-        effectiveCategory = adaptedCategory;
-        adaptedFromCategory = brief.targetCategory;
-        adaptationNoticePt = `Adaptação por viabilidade têxtil: as peças fornecidas são insuficientes para a silhueta completa pedida (${Math.round(feasibilityAssessment.coverageRatio * 100)}% da área). Esta proposta adapta o projeto para uma peça exequível com o tecido disponível.`;
-        adaptationNoticeEn = `Material-feasibility adaptation: supplied garments are insufficient for the requested full garment (${Math.round(feasibilityAssessment.coverageRatio * 100)}% area coverage). This proposal adapts the design into a feasible garment using only the supplied textiles.`;
-      } else if (idx === 1) {
-        // Proposal 2: Preserve requested silhouette with explicit, mandatory additional fabric specification
-        effectiveCategory = brief.targetCategory;
-        adaptationNoticePt = `Mantém a silhueta pedida mediante adição obrigatória de +${shortfallPt} m² de tecido complementar contrastante/forro para suprir o défice têxtil.`;
-        adaptationNoticeEn = `Preserves the requested silhouette by explicitly requiring +${shortfallEn} m² of complementary contrast/lining fabric to close the textile shortfall.`;
+        adaptationNoticePt = `Proposta na categoria pedida com especificação honesta do défice têxtil: os tecidos fornecidos não cobrem integralmente todos os painéis estruturais sem tecido complementar (+${shortfallPt} m²).`;
+        adaptationNoticeEn = `Keeps the requested garment category with honest shortfall disclosure: supplied textiles do not cover every structural panel without complementary fabric (+${shortfallEn} m²).`;
         extraAdditionalMaterialsPt.push(
-          `Tecido complementar obrigatório (+${shortfallPt} m²) em contraste ou tom coordenado para painéis em falta`,
+          `Tecido complementar obrigatório (+${shortfallPt} m²) para os painéis estruturais em falta`,
         );
         extraAdditionalMaterialsEn.push(
-          `Required complementary fabric (+${shortfallEn} m²) in matching or contrast tone for missing panels`,
+          `Required complementary fabric (+${shortfallEn} m²) for missing structural panels`,
+        );
+      } else if (idx === 1) {
+        adaptationNoticePt = `Construção bicolor com recortes planeados na mesma categoria: combina os painéis recuperados com +${shortfallPt} m² de tecido complementar contrastante para fechar os moldes em falta.`;
+        adaptationNoticeEn = `Planned color-block paneling in the requested category: pairs recovered panels with +${shortfallEn} m² of contrasting complementary fabric to cover missing sections.`;
+        extraAdditionalMaterialsPt.push(
+          `Tecido complementar contrastante (+${shortfallPt} m²) para secções em falta e forro/vistas`,
+        );
+        extraAdditionalMaterialsEn.push(
+          `Contrasting complementary fabric (+${shortfallEn} m²) for missing sections and facings`,
         );
       } else {
-        // Proposal 3: Compact modular/asymmetric adaptation maximizing supplied panels
-        effectiveCategory = adaptedCategory;
-        adaptedFromCategory = brief.targetCategory;
-        adaptationNoticePt = `Construção modular compacta/assimétrica: aproveita ao máximo os painéis fornecidos com recortes curtos e opção de extensão posterior caso acrescente mais tecido.`;
-        adaptationNoticeEn = `Compact modular/asymmetric adaptation: maximizes supplied panels via short sculptural paneling, with optional extension if additional cloth is added later.`;
+        adaptationNoticePt = `Construção modular compacta dentro da mesma categoria: reduz o comprimento e divide painéis em recortes verticais/horizontais para maximizar os tecidos fornecidos (validada individualmente).`;
+        adaptationNoticeEn = `Compact modular construction within the requested category: shortens length and subdivides panels into planned seams to maximize supplied cloth (validated individually).`;
       }
     } else if (feasibilityAssessment.tier === 'feasible_with_additional_materials') {
       const addM2 = Math.max(0.25, feasibilityAssessment.shortfallM2);
@@ -211,20 +208,18 @@ export function buildProprietaryDesignBlueprints(params: {
         );
       } else {
         adaptationNoticePt =
-          'Versão modular compacta otimizada para reduzir ao mínimo a necessidade de tecido complementar.';
+          'Versão modular compacta na mesma categoria, otimizada para reduzir ao mínimo a necessidade de tecido complementar.';
         adaptationNoticeEn =
-          'Compact modular variant optimized to minimize supplementary fabric requirements.';
+          'Compact modular variant in the requested category, optimized to minimize supplementary fabric requirements.';
       }
     }
 
-    const template =
-      effectiveCategory === brief.targetCategory
-        ? requestedTemplates[idx]
-        : adaptedTemplates[idx];
+    const template = requestedTemplates[idx];
+    void optionalAlternativeCategory;
 
     const availableCuts = getCutsForCategory(effectiveCategory);
     let chosenCut = availableCuts[idx % availableCuts.length];
-    if (effectiveCategory === brief.targetCategory && brief.targetCutId !== AI_RECOMMEND_CUT_ID) {
+    if (brief.targetCutId !== AI_RECOMMEND_CUT_ID && idx === 0) {
       chosenCut = availableCuts.find((c) => c.id === brief.targetCutId) ?? chosenCut;
     } else if (availableCuts.length >= 3) {
       const preferred = template.preferredCutIds
@@ -255,14 +250,12 @@ export function buildProprietaryDesignBlueprints(params: {
       targetSize: brief.targetSize ?? 'M',
       profileId: brief.targetSizingProfile ?? 'womenswear',
       fit: brief.targetFit ?? 'regular',
-      length: effectiveCategory !== brief.targetCategory ? 'standard' : brief.length,
+      length: brief.length,
       bodyMeasurements,
     });
 
     const finishedLengthCm =
-      effectiveCategory === brief.targetCategory
-        ? (finalGarmentMeasurements?.targetLengthCm ?? targetReqForCategory.finishedLengthCm)
-        : targetReqForCategory.finishedLengthCm;
+      finalGarmentMeasurements?.targetLengthCm ?? targetReqForCategory.finishedLengthCm;
     const finishedBustOrChestCm =
       finalGarmentMeasurements?.targetBustOrChestCm ?? targetReqForCategory.finishedBustOrChestCm;
     const finishedWaistCm =
@@ -372,12 +365,23 @@ export function evaluateProposalDifferentiation(
  * Attaches complete, honest Atelier Reverie Proprietary Engine metadata to each concept.
  * Explicitly distinguishes operational procedural/technical previews from trained generative AI weights.
  */
+export interface PerProposalFeasibilityOverride {
+  tier: import('./feasibilityDrivenDesigner').MaterialFeasibilityTier;
+  explanationPt: string;
+  explanationEn: string;
+  missingStructuralPieces: string[];
+  complementaryFabricM2: number;
+  optionalAlternativeCategory?: TargetGarmentCategory;
+}
+
 export function attachCreativeEngineMetadata(params: {
   concepts: FashionConcept[];
   blueprints: AtelierDesignBlueprint[];
   visualEngineKind: VisualEngineKind;
   usedSourceReferencePhotos?: number;
   language: Language;
+  perProposalEvaluations?: PerProposalFeasibilityOverride[];
+  perProposalManifests?: Array<import('../../types/studio').ProposalVisualManifest | undefined>;
 }): FashionConcept[] {
   const {
     concepts,
@@ -385,6 +389,8 @@ export function attachCreativeEngineMetadata(params: {
     visualEngineKind,
     usedSourceReferencePhotos = 0,
     language,
+    perProposalEvaluations,
+    perProposalManifests,
   } = params;
   const isEn = language === 'en';
   const diffReport = evaluateProposalDifferentiation(concepts, language);
@@ -392,11 +398,22 @@ export function attachCreativeEngineMetadata(params: {
 
   return concepts.map((concept, idx) => {
     const bp = blueprints[idx] ?? blueprints[0];
+    const perEval = perProposalEvaluations?.[idx];
+    const manifest = perProposalManifests?.[idx] ?? concept.creativeEngine?.visualManifest;
     const visualDisclosure = buildHonestVisualDisclosure({
       visualEngineKind,
       usedSourceReferencePhotos,
       language,
     });
+
+    const resolvedTier = perEval?.tier ?? bp.feasibilityAssessment.tier;
+    const resolvedExplanation = perEval
+      ? isEn
+        ? perEval.explanationEn
+        : perEval.explanationPt
+      : isEn
+        ? bp.feasibilityAssessment.summaryEn
+        : bp.feasibilityAssessment.summaryPt;
 
     const creativeEngine: CreativeEngineMetadata = {
       engineVersion: ATELIER_ENGINE_VERSION,
@@ -419,9 +436,21 @@ export function attachCreativeEngineMetadata(params: {
       isGenerativeAiVisual,
       usedSourceReferencePhotos,
       visualDisclosure,
-      feasibilityTier: bp.feasibilityAssessment.tier,
-      adaptedFromCategory: bp.adaptedFromCategory,
-      adaptationNotice: isEn ? bp.adaptationNoticeEn : bp.adaptationNoticePt,
+      feasibilityTier: resolvedTier,
+      feasibilityExplanation: resolvedExplanation,
+      missingStructuralPieces: perEval?.missingStructuralPieces ?? [],
+      complementaryFabricM2: perEval?.complementaryFabricM2 ?? 0,
+      optionalAlternativeCategory:
+        perEval?.optionalAlternativeCategory ?? bp.feasibilityAssessment.recommendedAdaptedCategory,
+      adaptedFromCategory: undefined,
+      adaptationNotice:
+        resolvedTier === 'not_feasible_as_requested' ||
+        resolvedTier === 'feasible_with_additional_materials'
+          ? resolvedExplanation
+          : isEn
+            ? bp.adaptationNoticeEn
+            : bp.adaptationNoticePt,
+      visualManifest: manifest,
       generatedViews: concept.creativeEngine?.generatedViews,
     };
 

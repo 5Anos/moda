@@ -183,9 +183,19 @@ export function stripSourcePhotosForPersistence(project: DesignProject): DesignP
       !concept.previewImageUrl.startsWith('blob:')
         ? concept.previewImageUrl
         : undefined;
+    const sanitizedManifest = concept.creativeEngine?.visualManifest
+      ? {
+          ...concept.creativeEngine.visualManifest,
+          components: concept.creativeEngine.visualManifest.components.map((comp) => ({
+            ...comp,
+            sourcePhotoUrl: undefined,
+          })),
+        }
+      : undefined;
     const sanitizedCreativeEngine = concept.creativeEngine
       ? {
           ...concept.creativeEngine,
+          visualManifest: sanitizedManifest,
           generatedViews: undefined,
         }
       : undefined;

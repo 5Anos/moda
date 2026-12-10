@@ -1,12 +1,16 @@
 import type {
   BodyMeasurements,
   DesignBrief,
+  FashionConcept,
+  FeasibilityReport,
   FinalGarmentMeasurements,
   Language,
+  MaterialCompatibilityReport,
   PatternPiece,
   RecoveredPanel,
   SessionSourceGarment,
   TargetGarmentCategory,
+  ValidationStage,
 } from '../../types/studio';
 import {
   estimateTargetGarmentRequirements,
@@ -54,6 +58,7 @@ export interface FeasibilityDesignAssessment {
   shortfallM2: number;
   allPanelsPhysicallyMeasured: boolean;
   structuralPiecesPlacedRatio: number;
+  missingStructuralPieces: string[];
   panelDimensionBlockers: string[];
   additionalMaterialsRequired: string[];
   summaryPt: string;
@@ -79,6 +84,7 @@ function runGeometricTrialForCategory(params: {
   placedStructuralInstances: number;
   structuralPlacedRatio: number;
   unplacedStructuralCount: number;
+  unplacedStructuralNames: string[];
   structuralRequiredAreaCm2: number;
 } {
   const requirement = estimateTargetGarmentRequirements({
@@ -125,9 +131,13 @@ function runGeometricTrialForCategory(params: {
   );
   const totalStructuralInstances = structuralSpecs.reduce((s, rp) => s + rp.quantity, 0);
   const structuralRequiredAreaCm2 = structuralSpecs.reduce((s, rp) => s + rp.areaCm2, 0);
-  const unplacedStructuralCount = report.unplacedPieces.filter(
+  const unplacedStructuralItems = report.unplacedPieces.filter(
     (u) => u.componentRole !== 'small_detail',
-  ).length;
+  );
+  const unplacedStructuralCount = unplacedStructuralItems.length;
+  const unplacedStructuralNames = Array.from(
+    new Set(unplacedStructuralItems.map((u) => u.pieceName.replace(/\s*\(#\d+\)$/, '').trim())),
+  );
   const placedStructuralInstances = Math.max(0, totalStructuralInstances - unplacedStructuralCount);
   const structuralPlacedRatio =
     totalStructuralInstances > 0 ? placedStructuralInstances / totalStructuralInstances : 0;
@@ -138,6 +148,7 @@ function runGeometricTrialForCategory(params: {
     placedStructuralInstances,
     structuralPlacedRatio,
     unplacedStructuralCount,
+    unplacedStructuralNames,
     structuralRequiredAreaCm2,
   };
 }
@@ -314,6 +325,7 @@ export function evaluateFeasibilityForDesignBrief(params: {
       shortfallM2: Number((requiredMidCm2 / 10000).toFixed(2)),
       allPanelsPhysicallyMeasured: false,
       structuralPiecesPlacedRatio: 0,
+      missingStructuralPieces: trial.unplacedStructuralNames,
       panelDimensionBlockers,
       additionalMaterialsRequired,
       summaryPt:
@@ -439,23 +451,31 @@ export function evaluateFeasibilityForDesignBrief(params: {
 
   const detailsSuffixPt =
     detailsOnlySourceCm2 > 0
-      ? ` (+ ${detailsM2Str.replace('.', ',')} m² reservados exclusivamente para detalhes/acabamentos)`
+      ? `; +${detailsM2Str.replace('.', ',')} m² reservados exclusivamente para detalhes/acabamentos`
       : '';
   const detailsSuffixEn =
     detailsOnlySourceCm2 > 0
-      ? ` (+ ${detailsM2Str} m² reserved strictly for small details/trims)`
+      ? `; +${detailsM2Str} m² reserved strictly for small details/trims`
       : '';
 
   if (tier === 'not_feasible_as_requested') {
     const adaptedPt = adaptedPtMap[recommendedAdaptedCategory ?? 'top'];
     const adaptedEn = recommendedAdaptedCategory ?? 'top';
-    summaryPt = `Material insuficiente para a peça pedida: painéis estruturais úteis (${usableM2Str.replace('.', ',')} m²${detailsSuffixPt}) cobrem apenas ${Math.round(trial.structuralPlacedRatio * 100)}% das peças principais do molde (${reqMinStr.replace('.', ',')}–${reqMaxStr.replace('.', ',')} m²).`;
-    summaryEn = `Insufficient material for the requested garment: usable structural panels (${usableM2Str} m²${detailsSuffixEn}) geometrically cover only ${Math.round(trial.structuralPlacedRatio * 100)}% of main pattern pieces (${reqMinStr}–${reqMaxStr} m²).`;
+    const missingListPt =
+      trial.unplacedStructuralNames.length > 0
+        ? ` Peças estruturais sem painel suficiente: ${trial.unplacedStructuralNames.slice(0, 4).join(', ')}.`
+        : '';
+    const missingListEn =
+      trial.unplacedStructuralNames.length > 0
+        ? ` Unplaced structural pieces: ${trial.unplacedStructuralNames.slice(0, 4).join(', ')}.`
+        : '';
+    summaryPt = `Material insuficiente para a peça pedida: painéis estruturais úteis (${usableM2Str.replace('.', ',')} m²${detailsSuffixPt}) cobrem apenas ${Math.round(trial.structuralPlacedRatio * 100)}% das peças principais do molde (${reqMinStr.replace('.', ',')}–${reqMaxStr.replace('.', ',')} m²).${missingListPt}`;
+    summaryEn = `Insufficient material for the requested garment: usable structural panels (${usableM2Str} m²${detailsSuffixEn}) geometrically cover only ${Math.round(trial.structuralPlacedRatio * 100)}% of main pattern pieces (${reqMinStr}–${reqMaxStr} m²).${missingListEn}`;
     adaptationAdvicePt = recommendedAdaptedCategory
-      ? `Adaptação por geometria real: propomos (1) converter para um ${adaptedPt} exequível só com os painéis intactos disponíveis, (2) manter o pedido acrescentando +${Math.max(0.35, shortfallM2).toFixed(2).replace('.', ',')} m² de tecido complementar, e (3) uma construção modular compacta.`
+      ? `Todas as 3 propostas mantêm a categoria pedida com indicação honesta do défice (+${Math.max(0.35, shortfallM2).toFixed(2).replace('.', ',')} m² de tecido complementar). Se desejar, pode optar voluntariamente por explorar um(a) ${adaptedPt} com os tecidos atuais.`
       : `Material estrutural muito reduzido: adicione pelo menos +${Math.max(0.35, shortfallM2).toFixed(2).replace('.', ',')} m² de tecido complementar ou novas peças de origem.`;
     adaptationAdviceEn = recommendedAdaptedCategory
-      ? `Geometry-driven adaptation: we propose (1) adapting to a feasible ${adaptedEn} using only intact supplied panels, (2) keeping the requested garment by adding +${Math.max(0.35, shortfallM2).toFixed(2)} m² complementary fabric, and (3) a compact modular adaptation.`
+      ? `All 3 proposals remain in your requested category with honest shortfall disclosure (+${Math.max(0.35, shortfallM2).toFixed(2)} m² complementary fabric). Optionally, you may choose to explore a ${adaptedEn} using only your supplied textiles.`
       : `Structural cloth is very limited: supply at least +${Math.max(0.35, shortfallM2).toFixed(2)} m² complementary fabric or additional source garments.`;
   } else if (tier === 'feasible_with_additional_materials') {
     summaryPt = `Exequível com materiais adicionais: painéis estruturais úteis (~${usableM2Str.replace('.', ',')} m²${detailsSuffixPt}) cobrem ${Math.round(trial.structuralPlacedRatio * 100)}% dos moldes principais (${reqMinStr.replace('.', ',')}–${reqMaxStr.replace('.', ',')} m²).`;
@@ -495,11 +515,185 @@ export function evaluateFeasibilityForDesignBrief(params: {
     shortfallM2,
     allPanelsPhysicallyMeasured,
     structuralPiecesPlacedRatio: Number(trial.structuralPlacedRatio.toFixed(2)),
+    missingStructuralPieces: trial.unplacedStructuralNames,
     panelDimensionBlockers,
     additionalMaterialsRequired,
     summaryPt,
     summaryEn,
     adaptationAdvicePt,
     adaptationAdviceEn,
+  };
+}
+
+export interface ProposalFeasibilityEvaluation {
+  tier: MaterialFeasibilityTier;
+  validationStage: ValidationStage;
+  missingStructuralPieces: string[];
+  complementaryFabricM2: number;
+  optionalAlternativeCategory?: TargetGarmentCategory;
+  explanationPt: string;
+  explanationEn: string;
+}
+
+const CATEGORY_LABEL_PT: Record<TargetGarmentCategory, string> = {
+  dress: 'vestido',
+  jacket: 'casaco',
+  coat: 'sobretudo',
+  skirt: 'saia',
+  trousers: 'calças',
+  top: 'top',
+  blouse: 'blusa',
+  shirt: 'camisa',
+  corset: 'corpete',
+  two_piece: 'conjunto de 2 peças',
+  custom: 'peça personalizada',
+};
+
+/**
+ * Individually evaluates a SINGLE generated proposal against its OWN 2D FeasibilityReport,
+ * its OWN MaterialCompatibilityReport, and physical measurement status.
+ *
+ * Strict invariants:
+ * - NEVER shares Proposal 1's verdict with Proposals 2 or 3.
+ * - NEVER returns `feasible_from_supplied` unless EVERY pattern piece is placed inside valid
+ *   panel geometry, zero geometry violations exist, ALL relevant panels are physically measured
+ *   in cm (`provenance === 'physically_measured'`), and zero critical material incompatibilities exist.
+ */
+export function evaluateProposalFeasibility(params: {
+  concept: FashionConcept;
+  feasibilityReport: FeasibilityReport;
+  compatibility: MaterialCompatibilityReport;
+  garments: SessionSourceGarment[];
+  optionalAlternativeCategory?: TargetGarmentCategory;
+  language: Language;
+}): ProposalFeasibilityEvaluation {
+  const { concept, feasibilityReport, compatibility, optionalAlternativeCategory } = params;
+
+  const totalInstances = concept.patternPieces.reduce(
+    (s, p) => s + Math.max(1, Math.round(p.quantity)),
+    0,
+  );
+  const structuralTotal = concept.patternPieces
+    .filter((p) => p.componentRole !== 'small_detail')
+    .reduce((s, p) => s + Math.max(1, Math.round(p.quantity)), 0);
+
+  const unplacedStructural = feasibilityReport.unplacedPieces.filter(
+    (u) => u.componentRole !== 'small_detail',
+  );
+  const missingStructuralPieces = Array.from(
+    new Set(unplacedStructural.map((u) => u.pieceName.replace(/\s*\(#\d+\)$/, '').trim())),
+  );
+
+  const missingAreaCm2 = feasibilityReport.unplacedPieces.reduce(
+    (s, u) => s + Math.round(u.requiredWidthCm * u.requiredHeightCm),
+    0,
+  );
+  const complementaryFabricM2 =
+    feasibilityReport.unplacedPieces.length > 0
+      ? Math.max(0.25, Number((missingAreaCm2 / 10000).toFixed(2)))
+      : 0;
+
+  const criticalCompatibilityIssues = compatibility.issues.filter((i) => i.severity === 'critical');
+  const unplacedStructuralRatio =
+    structuralTotal > 0 ? unplacedStructural.length / structuralTotal : 0;
+  const unplacedAreaRatio =
+    feasibilityReport.totalRequiredAreaCm2 > 0
+      ? missingAreaCm2 / feasibilityReport.totalRequiredAreaCm2
+      : 0;
+
+  let tier: MaterialFeasibilityTier;
+  let validationStage: ValidationStage = feasibilityReport.validationStage;
+
+  if (
+    !feasibilityReport.geometryChecksPassed ||
+    feasibilityReport.status === 'NOT_FEASIBLE' ||
+    unplacedStructuralRatio > 0.35 ||
+    unplacedAreaRatio > 0.35
+  ) {
+    tier = 'not_feasible_as_requested';
+    validationStage = 'not_feasible';
+  } else if (
+    feasibilityReport.unplacedPieces.length > 0 ||
+    feasibilityReport.status === 'FEASIBLE_WITH_ADDITIONAL_MATERIALS'
+  ) {
+    tier = 'feasible_with_additional_materials';
+    validationStage = 'feasible_with_additional_materials';
+  } else if (
+    !feasibilityReport.allPanelsPhysicallyMeasured ||
+    feasibilityReport.status === 'MEASUREMENTS_REQUIRED'
+  ) {
+    tier = 'pending_physical_verification';
+    validationStage =
+      feasibilityReport.validationStage === 'standard_size_estimate'
+        ? 'standard_size_estimate'
+        : 'measurements_required';
+  } else if (
+    feasibilityReport.status === 'REQUIRES_ATELIER_VALIDATION' ||
+    feasibilityReport.materialCompatibilityIssues.length > 0 ||
+    criticalCompatibilityIssues.length > 0
+  ) {
+    tier = 'pending_physical_verification';
+    validationStage = 'requires_atelier_validation';
+  } else {
+    tier = 'feasible_from_supplied';
+    validationStage = feasibilityReport.atelierValidated
+      ? 'production_ready'
+      : 'technically_evaluated';
+  }
+
+  const catPt = CATEGORY_LABEL_PT[concept.targetCategory] ?? concept.targetCategory;
+  const catEn = concept.targetCategory;
+  const compPt = complementaryFabricM2.toFixed(2).replace('.', ',');
+  const compEn = complementaryFabricM2.toFixed(2);
+  const missingStrPt =
+    missingStructuralPieces.length > 0
+      ? missingStructuralPieces.join(', ')
+      : feasibilityReport.unplacedPieces
+          .map((u) => u.pieceName.replace(/\s*\(#\d+\)$/, '').trim())
+          .slice(0, 4)
+          .join(', ');
+  const missingStrEn = missingStrPt;
+  const altPt = optionalAlternativeCategory
+    ? ` Se preferir aproveitar apenas os tecidos atuais sem tecido extra, pode explorar opcionalmente um(a) ${CATEGORY_LABEL_PT[optionalAlternativeCategory]}.`
+    : '';
+  const altEn = optionalAlternativeCategory
+    ? ` If you prefer using only supplied textiles with zero extra fabric, you may optionally explore a ${optionalAlternativeCategory}.`
+    : '';
+
+  let explanationPt: string;
+  let explanationEn: string;
+
+  if (tier === 'not_feasible_as_requested') {
+    explanationPt = `Este ${catPt} não pode ser confecionado apenas com os tecidos atuais. Faltam painéis contínuos suficientes para: ${missingStrPt || 'peças estruturais principais'}. Para manter esta proposta, é necessário acrescentar aproximadamente +${compPt} m² de tecido complementar compatível.${altPt}`;
+    explanationEn = `This ${catEn} cannot be made using only your supplied textiles. Intact continuous panels are missing for: ${missingStrEn || 'main structural pieces'}. To keep this proposal, add approximately +${compEn} m² of compatible complementary fabric.${altEn}`;
+  } else if (tier === 'feasible_with_additional_materials') {
+    explanationPt = `Esta proposta de ${catPt} encaixa ${totalInstances - feasibilityReport.unplacedPieces.length} de ${totalInstances} moldes nos tecidos fornecidos, mas requer aproximadamente +${compPt} m² de tecido complementar para: ${missingStrPt || 'as peças restantes'}.`;
+    explanationEn = `This ${catEn} proposal fits ${totalInstances - feasibilityReport.unplacedPieces.length} of ${totalInstances} pattern pieces onto supplied textiles, requiring approximately +${compEn} m² of complementary fabric for: ${missingStrEn || 'remaining pieces'}.`;
+  } else if (tier === 'pending_physical_verification') {
+    if (
+      feasibilityReport.allPanelsPhysicallyMeasured &&
+      (criticalCompatibilityIssues.length > 0 ||
+        feasibilityReport.materialCompatibilityIssues.length > 0)
+    ) {
+      explanationPt = `O encaixe 2D deste ${catPt} foi concluído, mas existem alertas críticos de compatibilidade têxtil/elasticidade que exigem validação presencial de ateliê antes da confeção.`;
+      explanationEn = `2D nesting for this ${catEn} succeeded, but critical textile or stretch compatibility alerts require hands-on atelier review before cutting.`;
+    } else {
+      explanationPt = `Encaixe geométrico 2D preliminar concluído para este ${catPt}, mas ainda não existem medições físicas reais (cm) de todos os painéis desmanchados. Meça fisicamente os painéis antes de confirmar a exequibilidade técnica.`;
+      explanationEn = `Preliminary 2D geometric nesting succeeded for this ${catEn}, but physical centimeter measurements of all dismantled panels are still pending. Measure the real panels before confirming technical feasibility.`;
+    }
+  } else {
+    explanationPt = `Exequível a nível técnico 2D com os painéis medidos fisicamente (${totalInstances}/${totalInstances} peças encaixadas, sobreposição zero). A aprovação final de confeção requer validação de ateliê parceiro.`;
+    explanationEn = `Technically feasible in 2D using physically measured panels (${totalInstances}/${totalInstances} pieces placed, zero overlaps). Final production sign-off requires partner atelier validation.`;
+  }
+
+  return {
+    tier,
+    validationStage,
+    missingStructuralPieces,
+    complementaryFabricM2,
+    optionalAlternativeCategory:
+      tier === 'not_feasible_as_requested' ? optionalAlternativeCategory : undefined,
+    explanationPt,
+    explanationEn,
   };
 }

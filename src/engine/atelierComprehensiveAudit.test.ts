@@ -265,7 +265,7 @@ test('Audit 7: estimateTargetGarmentRequirements computes panel-level requiredPa
 });
 
 // TEST 8: Material Feasibility Controls Design — Two T-Shirts requested for a Dress!
-test('Audit 8: Two T-shirts requested for a dress triggers feasibility-controlled adaptation across 3 proposals', async () => {
+test('Audit 8: Two T-shirts requested for a dress strictly preserve requested category with honest deficit disclosure', async () => {
   const tshirt1 = buildSourceGarment({
     id: 'ts-1',
     name: 'T-shirt Algodão Branca',
@@ -311,24 +311,29 @@ test('Audit 8: Two T-shirts requested for a dress triggers feasibility-controlle
   assert.equal(result.proposals.length, 3);
   assert.equal(result.feasibilityAssessment.tier, 'not_feasible_as_requested');
 
-  // Proposal 1 MUST be adapted to a feasible top
-  assert.equal(result.proposals[0].targetCategory, 'top');
-  assert.equal(result.proposals[0].creativeEngine?.adaptedFromCategory, 'dress');
-  assert.ok(
-    Boolean(result.proposals[0].creativeEngine?.adaptationNotice),
-    'Adapted proposal must include clear adaptation notice',
-  );
+  // MANDATORY PRODUCT RULE: ALL 3 proposals MUST strictly remain 'dress' (NEVER auto-switched to top/skirt)
+  for (const proposal of result.proposals) {
+    assert.equal(proposal.targetCategory, 'dress');
+    assert.equal(proposal.creativeEngine?.adaptedFromCategory, undefined);
+    assert.notEqual(proposal.creativeEngine?.feasibilityTier, 'feasible_from_supplied');
+    assert.ok(
+      Boolean(proposal.creativeEngine?.feasibilityExplanation),
+      'Each proposal must include a clear per-proposal feasibility explanation',
+    );
+  }
 
-  // Proposal 2 keeps requested dress with explicit extra fabric requirement (+X.XX m²)
-  assert.equal(result.proposals[1].targetCategory, 'dress');
-  assert.ok(
-    result.proposals[1].additionalMaterials.some((m) => /m²/i.test(m)),
-    'Proposal 2 must explicitly specify required additional fabric in m²',
+  // Complementary fabric requirement in m² must be explicitly disclosed on proposals with unplaced pieces
+  const withShortfall = result.proposals.filter(
+    (p) => (p.feasibilityReport?.unplacedPieces.length ?? 0) > 0,
   );
-
-  // Proposal 3 offers compact modular adaptation
-  assert.equal(result.proposals[2].targetCategory, 'top');
-  assert.equal(result.proposals[2].creativeEngine?.adaptedFromCategory, 'dress');
+  assert.ok(withShortfall.length >= 1, 'At least one dress proposal must disclose unplaced pieces');
+  for (const p of withShortfall) {
+    assert.ok(
+      p.additionalMaterials.some((m) => /m²/i.test(m)),
+      'Proposal with unplaced pieces must explicitly specify required complementary fabric in m²',
+    );
+    assert.ok((p.creativeEngine?.complementaryFabricM2 ?? 0) > 0);
+  }
 });
 
 // TEST 9: Sufficient materials yield 3 genuinely distinct proposals with high differentiation

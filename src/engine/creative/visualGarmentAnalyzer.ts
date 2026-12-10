@@ -22,7 +22,22 @@ import type {
  *   confirmation or physical measurement.
  */
 
+export interface PerPhotoVisualFinding {
+  photoIndex: number;
+  angle: string;
+  pixelSampled: boolean;
+  dominantHex?: string;
+  secondaryHexes: string[];
+  edgeVariance?: number;
+  contrastStdDev?: number;
+  darkAnomalyRatio?: number;
+  aspectRatio?: number;
+  roleSummaryPt: string;
+  roleSummaryEn: string;
+}
+
 export interface InternalVisualGarmentAnalysis {
+  garmentId?: string;
   suggestedName: string;
   category: GarmentCategory;
   silhouette: string;
@@ -49,9 +64,14 @@ export interface InternalVisualGarmentAnalysis {
     damageLocation?: string;
   }>;
   missingMeasurements: string[];
+  userConfirmationQuestions: string[];
   confidenceNote: string;
   analysisProvenance: 'atelier_internal_vision_heuristic';
   analyzedPhotoCount: number;
+  analyzedAngles: string[];
+  perPhotoAnalyses: PerPhotoVisualFinding[];
+  /** Guarantees multiple photos of the same garment NEVER multiply fabric area (always 1 garment) */
+  representsSingleGarment: true;
 }
 
 interface PixelMetrics {
@@ -447,22 +467,120 @@ function buildCategoryConstructionProfile(
   }
 }
 
+function describePhotoAngleRole(angle: string): { pt: string; en: string } {
+  switch (angle) {
+    case 'front':
+      return {
+        pt: 'Vista frontal usada para proporção da silhueta, cor dominante e painéis frontais.',
+        en: 'Front view used for silhouette proportion, dominant tone, and front panel cues.',
+      };
+    case 'back':
+      return {
+        pt: 'Vista traseira usada para verificar painéis das costas, fechos e continuidade de tecido.',
+        en: 'Back view used to inspect back panels, closures, and cloth continuity.',
+      };
+    case 'side':
+      return {
+        pt: 'Vista de perfil usada para avaliar caimento, volume e costuras laterais.',
+        en: 'Side profile used to assess drape cues, volume, and side seam lines.',
+      };
+    case 'fabric_closeup':
+      return {
+        pt: 'Detalhe de tecido usado para amostrar trama, textura e variação de padrão/estampado.',
+        en: 'Fabric close-up used to sample weave, surface texture, and print/pattern variance.',
+      };
+    case 'damage_detail':
+      return {
+        pt: 'Foto de dano/desgaste usada para sinalizar zonas a excluir no painel afetado.',
+        en: 'Damage detail photo used to flag localized exclusion zones on the affected panel.',
+      };
+    case 'disassembled':
+      return {
+        pt: 'Foto da peça desmanchada usada para inspecionar contornos reais dos painéis (medição em cm continua obrigatória).',
+        en: 'Disassembled view used to inspect individual panel contours (physical cm measurement still required).',
+      };
+    default:
+      return {
+        pt: `Vista adicional (${angle}) integrada na análise da mesma peça sem duplicar área.`,
+        en: `Additional view (${angle}) integrated into the same garment analysis without duplicating area.`,
+      };
+  }
+}
+
 /**
  * Runs Atelier Reverie's proprietary internal visual + textile heuristic analyzer.
- * Works 100% locally (in browser via pixel sampling or in Node via note/metadata heuristics)
- * with ZERO Gemini or external AI API calls.
+ * Inspects ALL photographs attached to a single source garment (never ignoring back/detail/damage views)
+ * and combines findings into ONE garment profile (never multiplying fabric area across multiple photos).
+ * Works 100% locally with ZERO Gemini or external AI API calls.
  */
 export async function analyzeGarmentInternally(params: {
+  garmentId?: string;
   photos: Array<{ dataUrl: string; angle: string }>;
   notes: string;
   language: Language;
 }): Promise<InternalVisualGarmentAnalysis> {
   const isEn = params.language === 'en';
-  const primaryPhoto =
-    params.photos.find((p) => p.angle === 'front' && Boolean(p.dataUrl)) ??
-    params.photos.find((p) => Boolean(p.dataUrl));
+  const validPhotos = params.photos.filter((p) => Boolean(p.dataUrl));
 
-  const pixelMetrics = primaryPhoto ? await samplePhotoPixelsInBrowser(primaryPhoto.dataUrl) : null;
+  // Sample EVERY provided photo of this garment (never stopping at just the first photo!)
+  const sampledEntries: Array<{
+    photoIndex: number;
+    angle: string;
+    metrics: PixelMetrics | null;
+  }> = [];
+
+  for (let i = 0; i < validPhotos.length; i++) {
+    const p = validPhotos[i];
+    const metrics = await samplePhotoPixelsInBrowser(p.dataUrl);
+    sampledEntries.push({ photoIndex: i, angle: p.angle || 'other', metrics });
+  }
+
+  const perPhotoAnalyses: PerPhotoVisualFinding[] = sampledEntries.map((entry) => {
+    const role = describePhotoAngleRole(entry.angle);
+    return {
+      photoIndex: entry.photoIndex,
+      angle: entry.angle,
+      pixelSampled: Boolean(entry.metrics?.pixelSampled),
+      dominantHex: entry.metrics?.dominantHex,
+      secondaryHexes: entry.metrics?.secondaryHexes ?? [],
+      edgeVariance: entry.metrics?.edgeVariance,
+      contrastStdDev: entry.metrics?.contrastStdDev,
+      darkAnomalyRatio: entry.metrics?.darkAnomalyRatio,
+      aspectRatio: entry.metrics?.aspectRatio,
+      roleSummaryPt: role.pt,
+      roleSummaryEn: role.en,
+    };
+  });
+
+  const analyzedAngles = Array.from(new Set(sampledEntries.map((e) => e.angle)));
+
+  // Fuse multi-photo pixel metrics cleanly by angle role:
+  // - Front (or first sampled) drives overall silhouette aspect ratio & primary color
+  // - Fabric close-up (if present) refines surface texture / print variance
+  // - Damage detail photo (if present) flags localized damage confirmation
+  const frontEntry =
+    sampledEntries.find((e) => e.angle === 'front' && e.metrics) ??
+    sampledEntries.find((e) => Boolean(e.metrics));
+  const closeupEntry = sampledEntries.find((e) => e.angle === 'fabric_closeup' && e.metrics);
+  const damagePhotoPresent = sampledEntries.some((e) => e.angle === 'damage_detail');
+  const backPhotoPresent = sampledEntries.some((e) => e.angle === 'back');
+  const disassembledPhotoPresent = sampledEntries.some((e) => e.angle === 'disassembled');
+
+  const pixelMetrics = frontEntry?.metrics ?? null;
+  const textureMetrics = closeupEntry?.metrics ?? pixelMetrics;
+
+  // Combine unique secondary colors across ALL sampled photos of this garment
+  const secondaryColorSet = new Set<string>();
+  for (const e of sampledEntries) {
+    if (e.metrics?.dominantHex && e.metrics.dominantHex !== pixelMetrics?.dominantHex) {
+      secondaryColorSet.add(e.metrics.dominantHex);
+    }
+    for (const h of e.metrics?.secondaryHexes ?? []) {
+      if (h !== pixelMetrics?.dominantHex) secondaryColorSet.add(h);
+    }
+  }
+  const fusedSecondaryHexes = Array.from(secondaryColorSet).slice(0, 4);
+
   const category = inferCategoryFromNotesAndAspect(params.notes, pixelMetrics?.aspectRatio);
   const fabricHint = inferFabricHintsFromNotes(params.notes);
   const construction = buildCategoryConstructionProfile(category, isEn);
@@ -476,17 +594,17 @@ export async function analyzeGarmentInternally(params: {
       ? 'Confirm color visually'
       : 'Confirmar cor visualmente';
 
-  // Pattern / print heuristic from pixel edge variance & luminance spread
+  // Pattern / print heuristic from fused texture metrics (preferring fabric_closeup when available)
   let patternsAndPrints: string;
-  if (!pixelMetrics) {
+  if (!textureMetrics) {
     patternsAndPrints = isEn
       ? 'Not visually sampled (no browser pixel buffer); confirm solid vs. patterned.'
       : 'Sem amostragem visual de píxeis; confirme se o tecido é liso ou estampado.';
-  } else if (pixelMetrics.edgeVariance > 28 && pixelMetrics.contrastStdDev > 42) {
+  } else if (textureMetrics.edgeVariance > 28 && textureMetrics.contrastStdDev > 42) {
     patternsAndPrints = isEn
       ? 'High visual contrast detected — likely patterned, striped, plaid, or heavily textured weave.'
       : 'Elevado contraste visual detetado — provável estampado, riscas, xadrez ou textura marcada.';
-  } else if (pixelMetrics.edgeVariance > 15) {
+  } else if (textureMetrics.edgeVariance > 15) {
     patternsAndPrints = isEn
       ? 'Moderate surface variation — subtle texture, twill/denim grain, knit rib, or tonal print.'
       : 'Variação moderada de superfície — textura subtil, sarja/ganga, malha canelada ou padrão tonal.';
@@ -498,11 +616,11 @@ export async function analyzeGarmentInternally(params: {
 
   const fabricAppearance = pixelMetrics
     ? isEn
-      ? `Dominant tone ${pixelMetrics.colorNameEn} (${mainColorHex}), visual contrast σ=${pixelMetrics.contrastStdDev.toFixed(0)}. Exact fiber & GSM cannot be proven from an unscaled photo.`
-      : `Tom dominante ${pixelMetrics.colorNamePt} (${mainColorHex}), contraste visual σ=${pixelMetrics.contrastStdDev.toFixed(0)}. A fibra exata e gramagem (GSM) não podem ser comprovadas apenas por fotografia.`
+      ? `Dominant tone ${pixelMetrics.colorNameEn} (${mainColorHex}) across ${sampledEntries.filter((e) => e.metrics).length} sampled view(s), surface contrast σ=${(textureMetrics ?? pixelMetrics).contrastStdDev.toFixed(0)}. Exact fiber & GSM cannot be proven from unscaled photos.`
+      : `Tom dominante ${pixelMetrics.colorNamePt} (${mainColorHex}) em ${sampledEntries.filter((e) => e.metrics).length} vista(s) amostrada(s), contraste de superfície σ=${(textureMetrics ?? pixelMetrics).contrastStdDev.toFixed(0)}. A fibra exata e gramagem (GSM) não podem ser comprovadas apenas por fotografia.`
     : isEn
-      ? 'Preliminary analysis from customer notes (no pixel sample). Confirm fabric type and hand feel.'
-      : 'Análise preliminar pelas notas fornecidas (sem amostragem de píxeis). Confirme o tecido e o toque.';
+      ? `Preliminary analysis from customer notes across ${validPhotos.length} attached photo reference(s) (no browser pixel buffer). Confirm fabric type and hand feel.`
+      : `Análise preliminar pelas notas e ${validPhotos.length} referência(s) fotográfica(s) (sem amostragem de píxeis em navegador). Confirme o tecido e o toque.`;
 
   const drapeClues =
     fabricHint.fabricType === 'denim' || fabricHint.fabricType === 'leather'
@@ -514,8 +632,8 @@ export async function analyzeGarmentInternally(params: {
           ? 'Likely fluid / lightweight drape (confirm by touch).'
           : 'Provável caimento fluido / leve (confirmar ao toque).'
         : isEn
-          ? 'Drape stiffness cannot be measured from a still photo alone — verify flexibility before cutting.'
-          : 'A rigidez do caimento não pode ser medida apenas por foto estática — valide ao toque antes do corte.';
+          ? 'Drape stiffness cannot be measured from still photos alone — verify flexibility before cutting.'
+          : 'A rigidez do caimento não pode ser medida apenas por fotos estáticas — valide ao toque antes do corte.';
 
   const damageClues: string[] = [];
   if (/rasg|furo|mancha|desgast|stain|tear|hole|worn|damage/i.test(params.notes)) {
@@ -524,7 +642,18 @@ export async function analyzeGarmentInternally(params: {
         ? 'Customer notes indicate wear/damage — mark affected panels and exclude damaged area from cutting layout.'
         : 'As notas indicam desgaste/dano — sinalize os painéis afetados e exclua a zona danificada do plano de corte.',
     );
-  } else if (pixelMetrics && pixelMetrics.darkAnomalyRatio > 0.45 && pixelMetrics.contrastStdDev > 52) {
+  }
+  if (damagePhotoPresent) {
+    damageClues.push(
+      isEn
+        ? 'A dedicated wear/damage close-up photo was provided — confirm which exact panel(s) contain the defect so intact panels are not penalized.'
+        : 'Foi carregada fotografia específica de desgaste/dano — confirme qual o painel exato afetado para excluir essa zona sem penalizar os painéis intactos.',
+    );
+  } else if (
+    sampledEntries.some(
+      (e) => e.metrics && e.metrics.darkAnomalyRatio > 0.45 && e.metrics.contrastStdDev > 52,
+    )
+  ) {
     damageClues.push(
       isEn
         ? 'High shadow/tonal variation detected — verify visually whether caused by creases, prints, or localized staining.'
@@ -586,13 +715,44 @@ export async function analyzeGarmentInternally(params: {
     isEn ? 'Actual fabric stretch recovery %' : 'Percentagem real de elasticidade do tecido',
   ];
 
+  const userConfirmationQuestions: string[] = [];
+  if (validPhotos.length > 0 && !backPhotoPresent) {
+    userConfirmationQuestions.push(
+      isEn
+        ? 'No back photograph uploaded — confirm whether the back panel is intact or contains zippers, darts, or damage.'
+        : 'Não foi carregada fotografia das costas — confirme se o painel traseiro está intacto ou se tem fechos, recortes ou desgaste.',
+    );
+  }
+  if (damagePhotoPresent && !/manga|frente|costas|saia|perna|gola|bolso|sleeve|front|back|skirt|leg/i.test(params.notes)) {
+    userConfirmationQuestions.push(
+      isEn
+        ? 'Damage close-up detected without specifying the panel — indicate in the panel inspector which exact component is affected.'
+        : 'Detalhe de dano carregado sem indicação do painel — assinale no inspetor de painéis qual o componente exato afetado.',
+    );
+  }
+  if (disassembledPhotoPresent) {
+    userConfirmationQuestions.push(
+      isEn
+        ? 'Disassembled garment view detected — enter each panel’s physical width and length in cm to upgrade estimates to physically measured.'
+        : 'Fotografia de peça desmanchada detetada — introduza a largura e o comprimento reais em cm de cada painel para validar fisicamente.',
+    );
+  }
+  if (!fabricHint.userMentionedFabric) {
+    userConfirmationQuestions.push(
+      isEn
+        ? 'Confirm the fabric type and stretch by checking the care label and hand feel.'
+        : 'Confirme o tipo de tecido e a elasticidade consultando a etiqueta e o toque da peça.',
+    );
+  }
+
+  const anglesLabel = analyzedAngles.length > 0 ? analyzedAngles.join(', ') : (isEn ? 'notes only' : 'apenas notas');
   const confidenceNote = pixelMetrics
     ? isEn
-      ? `Atelier Reverie internal visual analyzer sampled ${params.photos.length} photo(s) locally (zero external AI). Color and surface contrast are measured from pixels; exact fiber, GSM, stretch, and cm dimensions require customer confirmation or physical measurement.`
-      : `O analisador visual interno do Atelier Reverie analisou ${params.photos.length} fotografia(s) localmente (zero IA externa). A cor e o contraste de superfície foram amostrados dos píxeis; fibra exata, GSM, elasticidade e medidas em cm requerem confirmação ou medição física.`
+      ? `Atelier Reverie internal visual analyzer inspected all ${validPhotos.length} photo(s) (${anglesLabel}) as ONE source garment locally (zero external AI, zero area duplication). Color and surface contrast come from pixels; exact fiber, GSM, stretch, and cm dimensions require customer confirmation or physical measurement.`
+      : `O analisador visual interno do Atelier Reverie analisou todas as ${validPhotos.length} fotografia(s) (${anglesLabel}) como UMA única peça localmente (zero IA externa, sem duplicar área). Cor e contraste provêm dos píxeis; fibra exata, GSM, elasticidade e medidas em cm requerem confirmação ou medição física.`
     : isEn
-      ? 'Atelier Reverie internal analyzer derived preliminary cues from your garment notes (zero external AI). Add a photo or confirm fabric/size details to refine.'
-      : 'O analisador interno do Atelier Reverie obteve pistas preliminares das suas notas (zero IA externa). Carregue fotografia ou confirme tecido e tamanho para afinar.';
+      ? `Atelier Reverie internal analyzer inspected ${validPhotos.length} photo reference(s) (${anglesLabel}) and notes as ONE garment (zero external AI). Confirm fabric, size, and panel dimensions to refine.`
+      : `O analisador interno do Atelier Reverie processou ${validPhotos.length} referência(s) fotográfica(s) (${anglesLabel}) e notas como UMA única peça (zero IA externa). Confirme tecido, tamanho e dimensões reais dos painéis para afinar.`;
 
   const componentFindings: InternalVisualGarmentAnalysis['componentFindings'] = [];
   const lowerNotes = params.notes.toLowerCase();
@@ -618,7 +778,7 @@ export async function analyzeGarmentInternally(params: {
   }
   if (/(frente|front|peito|chest).*(furo|mancha|rasg|stain|hole|tear)|(furo|mancha|rasg|stain|hole|tear).*(frente|front|peito|chest)/i.test(lowerNotes)) {
     componentFindings.push({
-      sectionType: category === 'tshirt' ? 'front_body' : 'front_panel',
+      sectionType: category === 'tshirt' ? 'front_body' : category === 'dress' ? 'front_bodice' : 'front_panel',
       conditionNote: isEn
         ? 'Localized defect noted on front panel — exclude damaged zone while keeping intact subregions.'
         : 'Defeito localizado assinalado na frente — excluir zona danificada mantendo as sub-regiões intactas.',
@@ -628,12 +788,22 @@ export async function analyzeGarmentInternally(params: {
   }
   if (/(costas|back).*(furo|mancha|rasg|stain|hole|tear)|(furo|mancha|rasg|stain|hole|tear).*(costas|back)/i.test(lowerNotes)) {
     componentFindings.push({
-      sectionType: category === 'tshirt' ? 'back_body' : 'back_panel',
+      sectionType: category === 'tshirt' ? 'back_body' : category === 'dress' ? 'back_bodice' : 'back_panel',
       conditionNote: isEn
         ? 'Localized defect noted on back panel — exclude damaged zone while keeping intact subregions.'
         : 'Defeito localizado assinalado nas costas — excluir zona danificada mantendo as sub-regiões intactas.',
       suggestedUsability: 'partial_use',
       damageLocation: isEn ? 'Back panel' : 'Painel traseiro',
+    });
+  }
+  if (/(saia|bainha|skirt|hem).*(furo|mancha|rasg|desgast|stain|hole|tear|worn)|(furo|mancha|rasg|desgast|stain|hole|tear|worn).*(saia|bainha|skirt|hem)/i.test(lowerNotes)) {
+    componentFindings.push({
+      sectionType: category === 'dress' ? 'skirt_front' : 'front_panel',
+      conditionNote: isEn
+        ? 'Localized wear/defect noted on lower skirt/hem — exclude lower zone while keeping intact upper panel.'
+        : 'Desgaste/defeito localizado assinalado na saia/bainha — excluir a zona inferior preservando o painel superior intacto.',
+      suggestedUsability: 'partial_use',
+      damageLocation: isEn ? 'Lower skirt / hem' : 'Saia / bainha inferior',
     });
   }
   if (category === 'tshirt') {
@@ -647,6 +817,7 @@ export async function analyzeGarmentInternally(params: {
   }
 
   return {
+    garmentId: params.garmentId,
     suggestedName,
     category,
     silhouette: construction.silhouette,
@@ -655,7 +826,7 @@ export async function analyzeGarmentInternally(params: {
     drapeClues,
     mainColor,
     mainColorHex,
-    secondaryColorsHex: pixelMetrics?.secondaryHexes ?? [],
+    secondaryColorsHex: fusedSecondaryHexes,
     estimatedFabricType: fabricHint.fabricType,
     suggestedComposition,
     estimatedThickness: fabricHint.thickness,
@@ -668,8 +839,12 @@ export async function analyzeGarmentInternally(params: {
     damageClues,
     componentFindings,
     missingMeasurements,
+    userConfirmationQuestions,
     confidenceNote,
     analysisProvenance: 'atelier_internal_vision_heuristic',
-    analyzedPhotoCount: params.photos.length,
+    analyzedPhotoCount: validPhotos.length,
+    analyzedAngles,
+    perPhotoAnalyses,
+    representsSingleGarment: true,
   };
 }
