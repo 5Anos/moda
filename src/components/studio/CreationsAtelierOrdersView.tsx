@@ -42,6 +42,7 @@ import {
   type ProjectSortOrder,
 } from '../../lib/authValidation';
 import { STUDIO_ASSETS } from '../../data/seedStudio';
+import { formatEur } from '../../lib/billingCatalog';
 import { StudioImage, TechnicalFlatIllustration } from '../GarmentIllustration';
 import { PatternsView } from './PatternsView';
 import { CostEstimatorView } from './CostEstimatorView';
@@ -80,10 +81,10 @@ const ORDER_STEP_LABELS: Record<Order['productionStatus'], { pt: string; en: str
 
 const PAYMENT_STATUS_LABELS: Record<Order['paymentStatus'], { pt: string; en: string }> = {
   pending_gateway_config: {
-    pt: 'Gateway de pagamento por configurar (sem cobrança online)',
-    en: 'Payment gateway not configured (no online charge)',
+    pt: 'Pagamento online ainda não ativo — nenhuma cobrança efetuada',
+    en: 'Online payment not yet active — no charge made',
   },
-  awaiting_payment: { pt: 'A aguardar pagamento', en: 'Awaiting payment' },
+  awaiting_payment: { pt: 'Valor em aberto — a aguardar pagamento', en: 'Balance due — awaiting payment' },
   paid: { pt: 'Pago', en: 'Paid' },
 };
 
@@ -114,7 +115,13 @@ export const CreationsView: React.FC = () => {
   const [quoteNotes, setQuoteNotes] = useState('');
   const [submittingAtelierId, setSubmittingAtelierId] = useState<string | null>(null);
   const [checkoutBusyId, setCheckoutBusyId] = useState<string | null>(null);
-  const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
+  const [paymentSummary, setPaymentSummary] = useState<{
+    orderId: string;
+    title: string;
+    atelierName: string;
+    amountEur: number;
+    note: string;
+  } | null>(null);
 
   // Reference 5: Filter, Search, Sort & Grid/List controls (backed by real project data)
   const [filterTab, setFilterTab] = useState<ProjectLifecycleFilter>('all');
@@ -221,13 +228,17 @@ export const CreationsView: React.FC = () => {
   };
 
   const handleStartOrderCheckout = async (order: Order) => {
-    setCheckoutNotice(null);
+    setPaymentSummary(null);
     if (!firebaseUser) {
-      setCheckoutNotice(
-        isEn
-          ? 'Sign in with Google to initiate Stripe Checkout.'
-          : 'Inicie sessão com Google para iniciar o pagamento Stripe.',
-      );
+      setPaymentSummary({
+        orderId: order.id,
+        title: order.projectTitle,
+        atelierName: order.atelierName,
+        amountEur: order.totalPriceEur,
+        note: isEn
+          ? 'Online payment is not yet active and you are in Preview Mode. No charge has been made — when payments are enabled, sign in to settle this amount.'
+          : 'O sistema de pagamento online ainda não está ativo e encontra-se em Modo de Demonstração. Nenhuma cobrança foi efetuada — este é o valor total a pagar quando o pagamento for ativado.',
+      });
       return;
     }
     setCheckoutBusyId(order.id);
@@ -244,12 +255,17 @@ export const CreationsView: React.FC = () => {
       if (res.available && res.checkoutUrl) {
         window.location.href = res.checkoutUrl;
       } else {
-        setCheckoutNotice(
-          res.reason ||
+        setPaymentSummary({
+          orderId: order.id,
+          title: order.projectTitle,
+          atelierName: order.atelierName,
+          amountEur: res.amountDueEur ?? order.totalPriceEur,
+          note:
+            res.reason ||
             (isEn
-              ? 'Stripe Checkout is not configured on this server (missing STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET).'
-              : 'O Stripe Checkout não está configurado neste servidor (em falta STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET).'),
-        );
+              ? 'Online payment processing is not yet active on this server. No charge has been made.'
+              : 'O sistema de pagamento online ainda não está ativo neste servidor. Nenhuma cobrança foi efetuada.'),
+        });
       }
     } finally {
       setCheckoutBusyId(null);
@@ -831,29 +847,29 @@ export const CreationsView: React.FC = () => {
                     )}
 
                     {activeProject.atelierApproval && (
-                      <div className="border border-[#1B6B4A]/35 bg-[#1B6B4A]/5 p-4 text-xs space-y-1">
-                        <p className="font-medium text-[#1B6B4A] inline-flex items-center gap-1.5">
+                      <div className="rounded-xl border border-[#C6DEC9] bg-[#F1F6F2] p-4 text-xs space-y-1">
+                        <p className="font-medium text-[#2F5A3B] inline-flex items-center gap-1.5">
                           <ShieldCheck className="w-4 h-4" />
                           <span>
                             {isEn ? 'Professional Atelier Validation Issued' : 'Validação Profissional de Ateliê Emitida'}
                           </span>
                         </p>
-                        <p className="text-[#5C564F]">
+                        <p className="text-[#5F5950]">
                           {activeProject.atelierApproval.approvedByEmail} ({activeProject.atelierApproval.approvedByRole}) ·{' '}
                           {new Date(activeProject.atelierApproval.approvedAt).toLocaleDateString(language)}
                         </p>
-                        <p className="text-[#5C564F]">{activeProject.atelierApproval.conditions}</p>
+                        <p className="text-[#5F5950]">{activeProject.atelierApproval.conditions}</p>
                       </div>
                     )}
 
-                    <div className="space-y-2 border-t border-[#E5DFD5] pt-4">
-                      <p className="text-xs font-medium text-[#141413]">
+                    <div className="space-y-2 border-t border-[#E3DBD0] pt-4">
+                      <p className="text-xs font-medium text-[#1D1C19]">
                         {isEn ? 'Sewing Sequence' : 'Sequência de Costura'}
                       </p>
-                      <ol className="space-y-1.5 text-xs text-[#5C564F]">
+                      <ol className="space-y-1.5 text-xs text-[#5F5950]">
                         {selectedConcept.sewingSequence.map((step, i) => (
                           <li key={i} className="flex gap-2">
-                            <Scissors className="w-3.5 h-3.5 text-[#8C7355] shrink-0 mt-0.5" />
+                            <Scissors className="w-3.5 h-3.5 text-[#3A4222] shrink-0 mt-0.5" />
                             <span>{step}</span>
                           </li>
                         ))}
@@ -950,8 +966,8 @@ export const CreationsView: React.FC = () => {
                 <div className="space-y-6">
                   {/* Honest Partner & Payment Disclosures */}
                   <div className="grid md:grid-cols-2 gap-4 text-xs">
-                    <div className="bg-[#F2EDE6] border border-[#E5DFD5] p-4 flex items-start gap-2.5 text-[#5C564F]">
-                      <AlertTriangle className="w-4 h-4 text-[#8C7355] shrink-0 mt-0.5" />
+                    <div className="rounded-xl bg-[#EFE9DE] border border-[#E3DBD0] p-4 flex items-start gap-2.5 text-[#5F5950]">
+                      <AlertTriangle className="w-4 h-4 text-[#7F6B4E] shrink-0 mt-0.5" />
                       <span>
                         {realPartners.length > 0
                           ? isEn
@@ -960,19 +976,47 @@ export const CreationsView: React.FC = () => {
                           : t.atelier.unconfiguredPartnersNotice}
                       </span>
                     </div>
-                    <div className="bg-white border border-[#E5DFD5] p-4 flex items-start gap-2.5 text-[#5C564F]">
-                      <ShieldCheck className="w-4 h-4 text-[#1B6B4A] shrink-0 mt-0.5" />
+                    <div className="rounded-xl bg-[#FDFBF7] border border-[#E3DBD0] p-4 flex items-start gap-2.5 text-[#5F5950]">
+                      <ShieldCheck className="w-4 h-4 text-[#2F5A3B] shrink-0 mt-0.5" />
                       <span>{t.atelier.paymentNotice}</span>
                     </div>
                   </div>
 
-                  {checkoutNotice && (
+                  {paymentSummary && (
                     <div
-                      role="alert"
-                      className="border border-[#A15C07]/40 bg-[#FEF6EC] p-4 text-xs text-[#A15C07] flex items-start gap-2"
+                      role="status"
+                      className="rounded-2xl border border-[#3A4222]/35 bg-[#FDFBF7] p-5 space-y-3 shadow-xs"
                     >
-                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{checkoutNotice}</span>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <p className="text-[11px] font-mono uppercase tracking-wider text-[#7F6B4E]">
+                            {isEn ? 'Payment Summary — Amount Due' : 'Resumo de Pagamento — Valor a Pagar'}
+                          </p>
+                          <h4 className="font-editorial text-xl text-[#1D1C19]">
+                            {paymentSummary.title} · {paymentSummary.atelierName}
+                          </h4>
+                        </div>
+                        <div className="text-right">
+                          <span className="block text-[11px] text-[#5F5950]">
+                            {isEn ? 'Total amount due' : 'Valor total a pagar'}
+                          </span>
+                          <span className="font-mono text-2xl font-semibold text-[#3A4222] tabular-nums">
+                            {formatEur(paymentSummary.amountEur, language)}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-xs text-[#5F5950] leading-relaxed bg-[#F7F3EC] border border-[#E3DBD0] rounded-xl p-3">
+                        {paymentSummary.note}
+                      </p>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setPaymentSummary(null)}
+                          className="px-3.5 py-1.5 rounded-lg border border-[#D8CFC2] bg-white text-xs text-[#5F5950] hover:text-[#1D1C19] cursor-pointer"
+                        >
+                          {t.common.close}
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -1067,7 +1111,7 @@ export const CreationsView: React.FC = () => {
                             <tr className="border-b border-[#E3DBD0] text-[#5F5950]">
                               <th className="py-3 px-4 font-medium">Ateliê</th>
                               <th className="py-3 px-3 font-medium text-right">
-                                {isEn ? 'Indicative / Quoted' : 'Estimado / Proposto'}
+                                {isEn ? 'Estimated / Amount Due' : 'Valor Estimado / Proposto'}
                               </th>
                               <th className="py-3 px-3 font-medium">{isEn ? 'Status' : 'Estado'}</th>
                               <th className="py-3 px-4 font-medium text-right">{isEn ? 'Action' : 'Ação'}</th>
@@ -1084,15 +1128,15 @@ export const CreationsView: React.FC = () => {
                                     </span>
                                   )}
                                 </td>
-                                <td className="py-3 px-3 font-mono text-right text-[#1D1C19]">
+                                <td className="py-3 px-3 font-mono text-right text-[#1D1C19] tabular-nums">
                                   {q.quotedTotalEur !== null
-                                    ? `€${q.quotedTotalEur.toFixed(2)}`
-                                    : `~€${q.estimatedTotalEur.toFixed(2)}`}
+                                    ? formatEur(q.quotedTotalEur, language)
+                                    : `~${formatEur(q.estimatedTotalEur, language)}`}
                                 </td>
                                 <td className="py-3 px-3 font-mono text-[#7A6347]">{q.status}</td>
                                 <td className="py-3 px-4 text-right">
                                   {q.status === 'approved' ? (
-                                    <span className="text-[#2F4F2F] inline-flex items-center gap-1">
+                                    <span className="text-[#2F5A3B] inline-flex items-center gap-1 font-medium">
                                       <CheckCircle2 className="w-3.5 h-3.5" />
                                       {isEn ? 'Approved' : 'Aprovado'}
                                     </span>
@@ -1114,45 +1158,56 @@ export const CreationsView: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Project Orders & Stripe Payment Trigger */}
+                  {/* Project Orders & Transparent Amount Due */}
                   {projectOrders.length > 0 && (
                     <div className="space-y-4">
-                      <h3 className="font-editorial text-xl text-[#141413]">
+                      <h3 className="font-editorial text-xl text-[#1D1C19]">
                         {t.atelier.ordersTitle} ({projectOrders.length})
                       </h3>
                       {projectOrders.map((ord) => {
                         const currentIdx = ORDER_STEPS.indexOf(ord.productionStatus);
+                        const formattedTotal = formatEur(ord.totalPriceEur, language);
                         return (
-                          <article key={ord.id} className="bg-white border border-[#E5DFD5] p-5 space-y-4">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              <div>
-                                <p className="font-mono text-xs text-[#8C7355]">
+                          <article
+                            key={ord.id}
+                            className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-5 space-y-5"
+                          >
+                            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                              <div className="space-y-1">
+                                <p className="font-mono text-xs text-[#7F6B4E]">
                                   {ord.id} · {ord.atelierName}
                                 </p>
-                                <p className="text-xs text-[#5C564F] mt-0.5">
+                                <p className="text-xs text-[#5F5950]">
                                   {isEn
                                     ? PAYMENT_STATUS_LABELS[ord.paymentStatus].en
                                     : PAYMENT_STATUS_LABELS[ord.paymentStatus].pt}
                                 </p>
                               </div>
-                              <div className="flex items-center gap-3">
-                                <span className="font-mono text-lg text-[#141413]">
-                                  €{ord.totalPriceEur.toFixed(2)}
-                                </span>
+
+                              {/* Editorial Amount Due Box */}
+                              <div className="rounded-xl bg-[#F7F3EC] border border-[#3A4222]/30 px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+                                <div>
+                                  <span className="block text-[10px] font-mono uppercase tracking-wider text-[#7F6B4E]">
+                                    {isEn ? 'Amount Due (VAT incl.)' : 'Valor a Pagar (IVA incl.)'}
+                                  </span>
+                                  <span className="font-mono text-xl font-semibold text-[#1D1C19] tabular-nums">
+                                    {formattedTotal}
+                                  </span>
+                                </div>
                                 {ord.paymentStatus !== 'paid' && (
                                   <button
                                     type="button"
                                     disabled={checkoutBusyId === ord.id}
                                     onClick={() => void handleStartOrderCheckout(ord)}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
+                                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-xs font-medium hover:bg-[#2E351A] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
                                   >
                                     <CreditCard className="w-3.5 h-3.5" />
                                     <span>
                                       {checkoutBusyId === ord.id
                                         ? t.common.loading
                                         : isEn
-                                          ? 'Pay via Stripe'
-                                          : 'Pagar via Stripe'}
+                                          ? `Pay ${formattedTotal}`
+                                          : `Pagar ${formattedTotal}`}
                                     </span>
                                   </button>
                                 )}
@@ -1163,11 +1218,11 @@ export const CreationsView: React.FC = () => {
                               {ORDER_STEPS.map((step, idx) => (
                                 <div key={step} className="space-y-1">
                                   <div
-                                    className={`h-1.5 ${
-                                      idx <= currentIdx ? 'bg-[#141413]' : 'bg-[#E5DFD5]'
+                                    className={`h-1.5 rounded-full ${
+                                      idx <= currentIdx ? 'bg-[#3A4222]' : 'bg-[#E3DBD0]'
                                     }`}
                                   />
-                                  <p className="text-[10px] truncate text-[#5C564F]">
+                                  <p className="text-[10px] truncate text-[#5F5950]">
                                     {isEn ? ORDER_STEP_LABELS[step].en : ORDER_STEP_LABELS[step].pt}
                                   </p>
                                 </div>
@@ -1241,9 +1296,9 @@ export const PartnerPortalView: React.FC = () => {
 
   if (!isPartner && !isAdmin) {
     return (
-      <div className="bg-white border border-[#E5DFD5] p-10 text-center space-y-2">
-        <Briefcase className="w-6 h-6 text-[#8C7355] mx-auto" />
-        <p className="text-sm text-[#A82424]">
+      <div className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-10 text-center space-y-2.5">
+        <Briefcase className="w-6 h-6 text-[#7F6B4E] mx-auto" />
+        <p className="text-sm text-[#9E2A2B]">
           {isEn
             ? 'Partner Portal access is restricted to verified partner ateliers and administrators.'
             : 'O acesso ao Portal de Ateliê está reservado a ateliês parceiros verificados e administradores.'}
@@ -1315,52 +1370,61 @@ export const PartnerPortalView: React.FC = () => {
 
   return (
     <div className="space-y-8">
-      <div className="pb-6 border-b border-[#E5DFD5] space-y-1.5">
-        <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
+      <div className="pb-6 border-b border-[#E3DBD0] space-y-1.5">
+        <h1 className="font-editorial text-3xl sm:text-4xl text-[#1D1C19] font-normal">
           {t.nav.partner}
         </h1>
-        <p className="text-sm text-[#5C564F] max-w-2xl">
+        <p className="text-sm text-[#5F5950] max-w-2xl">
           {isEn
             ? 'Manage your real atelier profile, submit binding quotations, issue auditable technical sign-offs, and update production milestones.'
-            : 'Gerir o perfil real do ateliê, enviar orçamentos vinculativos, emitir validações técnicas auditáveis e atualizar etapas de confeção.'}
+            : 'Gira o perfil real do ateliê, envie orçamentos vinculativos, emita validações técnicas auditáveis e atualize etapas de confeção.'}
         </p>
       </div>
 
       {portalError && (
-        <div className="border border-[#A82424]/35 bg-[#FEF2F2] p-4 text-xs text-[#A82424]">
+        <div className="rounded-xl border border-[#ECCACA] bg-[#FDF3F2] p-4 text-xs text-[#9E2A2B]">
           {portalError}
         </div>
       )}
 
       {/* Partner Profile Editor */}
-      <form onSubmit={handleSavePartner} className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-        <h2 className="font-editorial text-2xl text-[#141413]">
+      <form onSubmit={handleSavePartner} className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-6 space-y-4">
+        <h2 className="font-editorial text-2xl text-[#1D1C19]">
           {isEn ? 'Atelier Profile' : 'Perfil do Ateliê Parceiro'}
         </h2>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
           <div>
-            <label className="block text-[#5C564F] mb-1">{isEn ? 'Atelier Name' : 'Nome do Ateliê'}</label>
+            <label htmlFor="partner-name" className="block text-[#5F5950] mb-1">
+              {isEn ? 'Atelier Name' : 'Nome do Ateliê'}
+            </label>
             <input
+              id="partner-name"
               type="text"
               required
               value={partnerForm.name}
               onChange={(e) => setPartnerForm((p) => ({ ...p, name: e.target.value }))}
               placeholder={isEn ? 'e.g. Atelier Chiado' : 'ex.: Atelier Chiado'}
-              className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3 py-2"
+              className="w-full rounded-lg border border-[#D8CFC2] bg-white px-3 py-2 text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
             />
           </div>
           <div>
-            <label className="block text-[#5C564F] mb-1">{isEn ? 'City' : 'Cidade'}</label>
+            <label htmlFor="partner-city" className="block text-[#5F5950] mb-1">
+              {isEn ? 'City' : 'Cidade'}
+            </label>
             <input
+              id="partner-city"
               type="text"
               value={partnerForm.city}
               onChange={(e) => setPartnerForm((p) => ({ ...p, city: e.target.value }))}
-              className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3 py-2"
+              className="w-full rounded-lg border border-[#D8CFC2] bg-white px-3 py-2 text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
             />
           </div>
           <div>
-            <label className="block text-[#5C564F] mb-1">{isEn ? 'Hourly Rate (€/h)' : 'Taxa Horária (€/h)'}</label>
+            <label htmlFor="partner-rate" className="block text-[#5F5950] mb-1">
+              {isEn ? 'Hourly Rate (€/h)' : 'Taxa Horária (€/h)'}
+            </label>
             <input
+              id="partner-rate"
               type="number"
               min={10}
               step="0.5"
@@ -1368,70 +1432,75 @@ export const PartnerPortalView: React.FC = () => {
               onChange={(e) =>
                 setPartnerForm((p) => ({ ...p, hourlyRateEur: Number(e.target.value) || 25 }))
               }
-              className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3 py-2 font-mono"
+              className="w-full rounded-lg border border-[#D8CFC2] bg-white px-3 py-2 font-mono text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
             />
           </div>
           <div>
-            <label className="block text-[#5C564F] mb-1">{isEn ? 'Lead Time (days)' : 'Prazo Médio (dias)'}</label>
+            <label htmlFor="partner-lead" className="block text-[#5F5950] mb-1">
+              {isEn ? 'Lead Time (days)' : 'Prazo Médio (dias)'}
+            </label>
             <input
+              id="partner-lead"
               type="number"
               min={1}
               value={partnerForm.leadTimeDays}
               onChange={(e) =>
                 setPartnerForm((p) => ({ ...p, leadTimeDays: Number(e.target.value) || 14 }))
               }
-              className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3 py-2 font-mono"
+              className="w-full rounded-lg border border-[#D8CFC2] bg-white px-3 py-2 font-mono text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
             />
           </div>
         </div>
         <div className="grid sm:grid-cols-2 gap-4 text-xs">
           <div>
-            <label className="block text-[#5C564F] mb-1">
+            <label htmlFor="partner-specialties" className="block text-[#5F5950] mb-1">
               {isEn ? 'Specialties (comma-separated)' : 'Especialidades (separadas por vírgula)'}
             </label>
             <input
+              id="partner-specialties"
               type="text"
               value={specialtiesText}
               onChange={(e) => setSpecialtiesText(e.target.value)}
-              className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3 py-2"
+              className="w-full rounded-lg border border-[#D8CFC2] bg-white px-3 py-2 text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
             />
           </div>
           <div>
-            <label className="block text-[#5C564F] mb-1">
+            <label htmlFor="partner-bio" className="block text-[#5F5950] mb-1">
               {isEn ? 'Atelier Bio (PT)' : 'Descrição do Ateliê (PT)'}
             </label>
             <input
+              id="partner-bio"
               type="text"
               value={partnerForm.bioPt}
               onChange={(e) => setPartnerForm((p) => ({ ...p, bioPt: e.target.value }))}
-              className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3 py-2"
+              className="w-full rounded-lg border border-[#D8CFC2] bg-white px-3 py-2 text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
             />
           </div>
         </div>
         <button
           type="submit"
-          className="px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] cursor-pointer"
+          className="px-5 py-2.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-xs font-medium hover:bg-[#2E351A] transition-colors cursor-pointer"
         >
           {isEn ? 'Save Real Atelier Profile' : 'Guardar Perfil Real de Ateliê'}
         </button>
       </form>
 
       {/* Technical Review & Professional Sign-Off Queue */}
-      <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-        <h2 className="font-editorial text-2xl text-[#141413]">
+      <section className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-6 space-y-4">
+        <h2 className="font-editorial text-2xl text-[#1D1C19]">
           {isEn ? 'Project Technical Reviews' : 'Revisão Técnica de Projetos'} ({projects.length})
         </h2>
         {projects.length === 0 ? (
-          <p className="text-xs text-[#5C564F]">
+          <p className="text-xs text-[#5F5950]">
             {isEn ? 'No saved projects awaiting review.' : 'Sem projetos guardados a aguardar revisão.'}
           </p>
         ) : (
-          <div className="divide-y divide-[#F2EDE6]">
+          <div className="divide-y divide-[#EFE9DE]">
             {projects.map((proj) => (
               <div key={proj.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div>
-                  <p className="font-medium text-[#141413]">{proj.title}</p>
-                  <p className="text-[#5C564F]">
+                  <p className="font-medium text-[#1D1C19]">{proj.title}</p>
+                  <p className="text-[#5F5950]">
                     {t.validationStages[proj.validationStage]} ·{' '}
                     {proj.feasibilityReport?.allPanelsPhysicallyMeasured
                       ? isEn
@@ -1443,7 +1512,7 @@ export const PartnerPortalView: React.FC = () => {
                   </p>
                 </div>
                 {proj.atelierApproval ? (
-                  <span className="text-[#1B6B4A] inline-flex items-center gap-1 font-medium">
+                  <span className="text-[#2F5A3B] inline-flex items-center gap-1 font-medium">
                     <ShieldCheck className="w-4 h-4" />
                     {isEn ? 'Signed Off' : 'Validado'}
                   </span>
@@ -1452,7 +1521,7 @@ export const PartnerPortalView: React.FC = () => {
                     type="button"
                     disabled={approvingProjectId === proj.id}
                     onClick={() => void handleApproveProject(proj)}
-                    className="px-3.5 py-2 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] disabled:opacity-50 cursor-pointer"
+                    className="px-3.5 py-2 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-xs font-medium hover:bg-[#2E351A] disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     {approvingProjectId === proj.id
                       ? t.common.loading
@@ -1468,32 +1537,34 @@ export const PartnerPortalView: React.FC = () => {
       </section>
 
       {/* Incoming Quotations to Price */}
-      <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-        <h2 className="font-editorial text-2xl text-[#141413]">
+      <section className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-6 space-y-4">
+        <h2 className="font-editorial text-2xl text-[#1D1C19]">
           {isEn ? 'Quotation Requests' : 'Pedidos de Orçamento Recebidos'} ({quotations.length})
         </h2>
         {quotations.length === 0 ? (
-          <p className="text-xs text-[#5C564F]">
+          <p className="text-xs text-[#5F5950]">
             {isEn ? 'No quotation requests yet.' : 'Ainda não existem pedidos de orçamento.'}
           </p>
         ) : (
           <div className="space-y-3">
             {quotations.map((q) => (
-              <div key={q.id} className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 space-y-3 text-xs">
+              <div key={q.id} className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-4 space-y-3 text-xs">
                 <div className="flex flex-wrap justify-between gap-2">
-                  <span className="font-medium text-[#141413]">
+                  <span className="font-medium text-[#1D1C19]">
                     {q.projectTitle} — {q.atelierName}
                   </span>
-                  <span className="font-mono text-[#8C7355]">{q.status}</span>
+                  <span className="font-mono text-[#7F6B4E]">
+                    {q.status} · {formatEur(q.quotedTotalEur ?? q.estimatedTotalEur, language)}
+                  </span>
                 </div>
                 <div className="grid sm:grid-cols-4 gap-2">
                   <input
                     type="number"
                     step="1"
-                    placeholder={`€${q.estimatedTotalEur.toFixed(0)}`}
+                    placeholder={formatEur(q.estimatedTotalEur, language)}
                     value={quoteAmounts[q.id] ?? ''}
                     onChange={(e) => setQuoteAmounts((m) => ({ ...m, [q.id]: e.target.value }))}
-                    className="border border-[#E5DFD5] bg-white px-2.5 py-1.5 font-mono"
+                    className="rounded-lg border border-[#D8CFC2] bg-white px-2.5 py-1.5 font-mono text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                   />
                   <input
                     type="number"
@@ -1501,14 +1572,14 @@ export const PartnerPortalView: React.FC = () => {
                     placeholder={`${q.leadTimeDays}d`}
                     value={quoteDays[q.id] ?? ''}
                     onChange={(e) => setQuoteDays((m) => ({ ...m, [q.id]: e.target.value }))}
-                    className="border border-[#E5DFD5] bg-white px-2.5 py-1.5 font-mono"
+                    className="rounded-lg border border-[#D8CFC2] bg-white px-2.5 py-1.5 font-mono text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                   />
                   <input
                     type="text"
                     placeholder={isEn ? 'Quote notes...' : 'Notas do orçamento...'}
                     value={quoteNotesMap[q.id] ?? q.notes}
                     onChange={(e) => setQuoteNotesMap((m) => ({ ...m, [q.id]: e.target.value }))}
-                    className="border border-[#E5DFD5] bg-white px-2.5 py-1.5"
+                    className="rounded-lg border border-[#D8CFC2] bg-white px-2.5 py-1.5 text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1520,7 +1591,7 @@ export const PartnerPortalView: React.FC = () => {
                         notes: quoteNotesMap[q.id] ?? q.notes,
                       })
                     }
-                    className="px-3 py-1.5 bg-[#141413] text-[#FAF8F5] font-medium hover:bg-[#2B2A27] cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] font-medium hover:bg-[#2E351A] transition-colors cursor-pointer"
                   >
                     {isEn ? 'Submit Quote' : 'Enviar Orçamento'}
                   </button>
@@ -1533,8 +1604,8 @@ export const PartnerPortalView: React.FC = () => {
 
       {/* Active Production Orders Milestone Controls */}
       {orders.length > 0 && (
-        <section className="bg-white border border-[#E5DFD5] p-6 space-y-4">
-          <h2 className="font-editorial text-2xl text-[#141413]">
+        <section className="rounded-2xl bg-[#FDFBF7] border border-[#E3DBD0] p-6 space-y-4">
+          <h2 className="font-editorial text-2xl text-[#1D1C19]">
             {isEn ? 'Production Orders' : 'Encomendas em Produção'} ({orders.length})
           </h2>
           <div className="space-y-3">
@@ -1544,12 +1615,12 @@ export const PartnerPortalView: React.FC = () => {
               return (
                 <div
                   key={ord.id}
-                  className="border border-[#E5DFD5] bg-[#FAF8F5] p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
                 >
                   <div>
-                    <p className="font-medium text-[#141413]">{ord.projectTitle}</p>
-                    <p className="text-[#5C564F]">
-                      {ord.id} ·{' '}
+                    <p className="font-medium text-[#1D1C19]">{ord.projectTitle}</p>
+                    <p className="text-[#5F5950]">
+                      {ord.id} · {formatEur(ord.totalPriceEur, language)} ·{' '}
                       {isEn
                         ? ORDER_STEP_LABELS[ord.productionStatus].en
                         : ORDER_STEP_LABELS[ord.productionStatus].pt}
@@ -1559,7 +1630,7 @@ export const PartnerPortalView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void advanceOrderStatus(ord.id, nextStep)}
-                      className="px-3.5 py-2 border border-[#141413] bg-white text-[#141413] hover:bg-[#F2EDE6] cursor-pointer"
+                      className="px-3.5 py-2 rounded-lg border border-[#3A4222] bg-white text-[#3A4222] font-medium hover:bg-[#E9ECE0] transition-colors cursor-pointer"
                     >
                       {isEn
                         ? `Advance → ${ORDER_STEP_LABELS[nextStep].en}`

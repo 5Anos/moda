@@ -12,6 +12,7 @@ import {
   browserSessionPersistence,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
@@ -35,6 +36,7 @@ import {
   loadPlatformConfig,
   loadUserProfile,
   markNotificationReadDoc,
+  saveAtelierApprovalDoc,
   saveNotificationDoc,
   saveOrderDoc,
   savePartnerAtelierDoc,
@@ -42,6 +44,8 @@ import {
   saveProjectDoc,
   saveQuotationDoc,
   saveUserProfile,
+  updateProjectFavoriteDoc,
+  updateProjectStatusDoc,
   uploadAcceptedDesignVisualToStorage,
 } from '../lib/firestoreStore';
 import {
@@ -166,7 +170,12 @@ interface StudioContextValue {
     password: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ ok: boolean; error?: string }>;
+  emailVerificationNeeded: boolean;
+  resendVerificationEmail: () => Promise<{ ok: boolean; error?: string }>;
   enterDemoMode: () => void;
+  exitDemoToAuth: (mode?: 'login' | 'signup') => void;
+  pendingAuthMode: 'login' | 'signup' | null;
+  clearPendingAuthMode: () => void;
   signOutUser: () => Promise<void>;
   saveProject: (project: DesignProject) => Promise<void>;
   removeProject: (projectId: string) => Promise<void>;
@@ -203,7 +212,7 @@ const DEMO_PROFILE: UserProfile = {
   email: 'convidada@atelierreverie.pt',
   displayName: 'Convidada Atelier (Demo)',
   preferredLanguage: 'pt-PT',
-  role: 'admin',
+  role: 'customer',
   aiCredits: 15,
   planId: 'free',
   gdprConsent: false,
@@ -250,6 +259,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [toast, setToast] = useState<{ type: 'info' | 'success' | 'warning'; text: string } | null>(
     null,
   );
+  const [pendingAuthMode, setPendingAuthMode] = useState<'login' | 'signup' | null>(null);
 
   const openProjectWorkspace = useCallback(
     (projectId: string, tab: ProjectWorkspaceTab = 'design') => {
@@ -259,6 +269,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [],
   );
+
+  // Refs to avoid stale closures inside onAuthStateChanged & signup race conditions
+  const languageRef = useRef<Language>(language);
+  languageRef.current = language;
+  const pendingSignUpNameRef = useRef<string | null>(null);
 
   // Keep ref to latest session garments so unmount/sign-out always revokes Object URLs
   const sessionGarmentsRef = useRef<SessionSourceGarment[]>(session.sourceGarments);
@@ -332,9 +347,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       setIsDemoMode(false);
       setSyncingCloud(true);
+      const activeLang = languageRef.current;
       try {
         const [sessionRoleRes, connReport] = await Promise.all([
-          fetchVerifiedSessionRole(language),
+          fetchVerifiedSessionRole(activeLang),
           testFirestoreConnection(),
         ]);
         setFirestoreConnection(connReport);
@@ -344,13 +360,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         let loadedProfile = await loadUserProfile(user.uid);
         if (!loadedProfile) {
           const now = new Date().toISOString();
+          const resolvedDisplayName =
+            pendingSignUpNameRef.current?.trim() ||
+            user.displayName?.trim() ||
+            'Membro Atelier';
+          pendingSignUpNameRef.current = null;
           // PRIVACY: Explicit consents start FALSE until customer opts in explicitly
           loadedProfile = {
             uid: user.uid,
             email: user.email || '',
-            displayName: user.displayName || 'Membro Atelier',
+            displayName: resolvedDisplayName,
             photoURL: user.photoURL || undefined,
-            preferredLanguage: language,
+            preferredLanguage: activeLang,
             role: resolvedRole === 'admin' ? 'admin' : 'customer',
             aiCredits: 15,
             planId: 'free',
@@ -360,10 +381,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             updatedAt: now,
           };
           await saveUserProfile(loadedProfile, true);
+        } else {
+          pendingSignUpNameRef.current = null;
         }
         setProfile(loadedProfile);
         if (loadedProfile.preferredLanguage) {
           setLanguageState(loadedProfile.preferredLanguage);
+          document.documentElement.lang = loadedProfile.preferredLanguage;
         }
 
         const [
@@ -397,7 +421,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         console.error('Error hydrating Firebase workspace:', error);
         showToast(
           'warning',
-          language === 'en'
+          languageRef.current === 'en'
             ? 'Could not fully sync with Firebase Firestore. Please check your connection or rules.'
             : 'Não foi possível sincronizar totalmente com o Firebase Firestore. Verifique a ligação ou permissões.',
         );
@@ -460,26 +484,34 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       email: string;
       password: string;
     }): Promise<{ ok: boolean; error?: string }> => {
+      const cleanName = params.displayName.trim();
+      pendingSignUpNameRef.current = cleanName || null;
       try {
         const cred = await createUserWithEmailAndPassword(
           auth,
           params.email.trim(),
           params.password,
         );
-        if (params.displayName.trim()) {
+        if (cleanName) {
           await updateFirebaseAuthProfile(cred.user, {
-            displayName: params.displayName.trim(),
+            displayName: cleanName,
           });
+        }
+        try {
+          await sendEmailVerification(cred.user);
+        } catch {
+          // Non-blocking: verification email can be resent from the Atelier banner
         }
         setActiveSection('dashboard');
         showToast(
           'success',
           language === 'en'
-            ? 'Your Atelier Reverie account is ready.'
-            : 'A sua conta Atelier Reverie foi criada com sucesso.',
+            ? 'Your Atelier Reverie account is ready. Please check your email to verify your address.'
+            : 'A sua conta Atelier Reverie foi criada. Verifique a sua caixa de entrada para confirmar o email.',
         );
         return { ok: true };
       } catch (error: any) {
+        pendingSignUpNameRef.current = null;
         const msg = mapFirebaseAuthError(error?.code, error?.message, language);
         return { ok: false, error: msg };
       }
@@ -506,9 +538,39 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [language, showToast],
   );
 
+  const resendVerificationEmail = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!auth.currentUser) {
+      return { ok: false, error: language === 'en' ? 'Not signed in.' : 'Sem sessão iniciada.' };
+    }
+    try {
+      await sendEmailVerification(auth.currentUser);
+      showToast(
+        'success',
+        language === 'en'
+          ? 'Verification email resent. Please check your inbox.'
+          : 'Email de verificação reenviado. Por favor verifique a sua caixa de entrada.',
+      );
+      return { ok: true };
+    } catch (error: any) {
+      const msg = mapFirebaseAuthError(error?.code, error?.message, language);
+      showToast('warning', msg);
+      return { ok: false, error: msg };
+    }
+  }, [language, showToast]);
+
   const enterDemoMode = useCallback(() => {
+    setPendingAuthMode(null);
     setIsDemoMode(true);
     setActiveSection('dashboard');
+  }, []);
+
+  const exitDemoToAuth = useCallback((mode: 'login' | 'signup' = 'login') => {
+    setIsDemoMode(false);
+    setPendingAuthMode(mode);
+  }, []);
+
+  const clearPendingAuthMode = useCallback(() => {
+    setPendingAuthMode(null);
   }, []);
 
   const discardCreationSession = useCallback(() => {
@@ -804,12 +866,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         additionalMaterialsCount: chosen.additionalMaterials.length,
       });
 
-      // ONLY upload accepted AI-generated visual if user explicitly consented AND signed in
+      // ONLY upload accepted proprietary generated visual if user explicitly consented AND signed in
+      const isGeneratedVisual =
+        chosen.visualKind === 'local_realistic' || chosen.visualKind === 'ai_generated';
       let acceptedVisualUrl: string | undefined;
+      let demoInMemoryVisualUrl: string | undefined;
       if (
         options.saveGeneratedVisualWithConsent &&
         chosen.previewImageUrl &&
-        chosen.visualKind === 'ai_generated' &&
+        isGeneratedVisual &&
         firebaseUser
       ) {
         const uploaded = await uploadAcceptedDesignVisualToStorage(
@@ -818,6 +883,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           chosen.previewImageUrl,
         );
         if (uploaded) acceptedVisualUrl = uploaded;
+      } else if (
+        options.saveGeneratedVisualWithConsent &&
+        chosen.previewImageUrl &&
+        isGeneratedVisual &&
+        !firebaseUser &&
+        chosen.previewImageUrl.startsWith('data:image/')
+      ) {
+        // Demo mode only (strictly in-memory; never persisted to Firestore/localStorage)
+        demoInMemoryVisualUrl = chosen.previewImageUrl;
       } else if (
         options.saveGeneratedVisualWithConsent &&
         chosen.previewImageUrl &&
@@ -841,7 +915,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })),
         selectedConceptId: chosen.id,
         acceptedVisualUrl,
-        acceptedVisualSavedWithConsent: Boolean(acceptedVisualUrl),
+        acceptedVisualSavedWithConsent: Boolean(acceptedVisualUrl || demoInMemoryVisualUrl),
         validationStage: feasibility.validationStage,
         feasibilityReport: feasibility,
         costEstimateDiy,
@@ -883,8 +957,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }));
       }
 
-      setProjects((prev) => [cleanProject, ...prev]);
-      setActiveProjectId(cleanProject.id);
+      const inMemoryProject: DesignProject = demoInMemoryVisualUrl
+        ? {
+            ...cleanProject,
+            acceptedVisualUrl: demoInMemoryVisualUrl,
+            acceptedVisualSavedWithConsent: true,
+          }
+        : cleanProject;
+
+      setProjects((prev) => [inMemoryProject, ...prev]);
+      setActiveProjectId(inMemoryProject.id);
 
       // Clean up temporary session & revoke all source photo Object URLs immediately upon completion
       revokeGarmentPhotoUrls(sessionGarmentsRef.current);
@@ -899,20 +981,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         'success',
         language === 'en' ? 'Creation accepted & saved' : 'Criação aceite e guardada',
         language === 'en'
-          ? `"${cleanProject.title}" was saved to My Creations. Temporary source photographs were cleared from memory.`
-          : `"${cleanProject.title}" foi guardada em As Minhas Criações. As fotografias temporárias de origem foram removidas da memória.`,
+          ? `"${inMemoryProject.title}" was saved to My Projects. Temporary source photographs were cleared from memory.`
+          : `"${inMemoryProject.title}" foi guardada em Os Meus Projetos. As fotografias temporárias de origem foram removidas da memória.`,
       );
       showToast(
         'success',
         firebaseUser
           ? language === 'en'
-            ? `"${cleanProject.title}" saved to Firebase (source photos cleared).`
-            : `"${cleanProject.title}" guardada no Firebase (fotografias de origem limpas).`
+            ? `"${inMemoryProject.title}" saved to Firebase (source photos cleared).`
+            : `"${inMemoryProject.title}" guardada no Firebase (fotografias de origem limpas).`
           : language === 'en'
-            ? `"${cleanProject.title}" saved in preview session (source photos cleared).`
-            : `"${cleanProject.title}" guardada na sessão de demonstração (fotografias de origem limpas).`,
+            ? `"${inMemoryProject.title}" saved in preview session (source photos cleared).`
+            : `"${inMemoryProject.title}" guardada na sessão de demonstração (fotografias de origem limpas).`,
       );
-      return cleanProject;
+      return inMemoryProject;
     },
     [
       firebaseUser,
@@ -974,9 +1056,27 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (projectId: string) => {
       const target = projects.find((p) => p.id === projectId);
       if (!target) return;
-      await saveProject({ ...target, isFavorite: !target.isFavorite });
+      const nextFav = !target.isFavorite;
+      if (firebaseUser) {
+        await updateProjectFavoriteDoc(projectId, nextFav);
+      }
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId ? { ...p, isFavorite: nextFav, updatedAt: new Date().toISOString() } : p,
+        ),
+      );
+      showToast(
+        'success',
+        nextFav
+          ? language === 'en'
+            ? `Added "${target.title}" to favorites.`
+            : `"${target.title}" adicionada aos favoritos.`
+          : language === 'en'
+            ? `Removed "${target.title}" from favorites.`
+            : `"${target.title}" removida dos favoritos.`,
+      );
     },
-    [projects, saveProject],
+    [firebaseUser, language, projects, showToast],
   );
 
   // ==================== PARTNER ATELIER ACTIONS ====================
@@ -1061,9 +1161,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         validationStage: feasibility?.validationStage ?? target.validationStage,
         updatedAt: new Date().toISOString(),
       };
+      if (firebaseUser) {
+        await saveAtelierApprovalDoc(approval, target.ownerId);
+      }
       await saveProject(updated);
     },
-    [language, projects, saveProject],
+    [firebaseUser, language, projects, saveProject],
   );
 
   // ==================== QUOTATIONS & ORDERS (HONEST DEMO / UNCONFIGURED SEPARATION) ====================
@@ -1079,12 +1182,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const rateRatio =
         params.atelier.hourlyRateEur / Math.max(1, platformConfig.defaultHourlyRateEur);
       const isDemo = params.atelier.isDemoExample || !platformConfig.partnerNetworkConfigured;
-      const simulatedTotal = Math.round(params.estimatedTotalEur * rateRatio * 100) / 100;
+      const atelierAdjustedEstimate = Math.round(params.estimatedTotalEur * rateRatio * 100) / 100;
 
       if (firebaseUser) {
-        await saveProjectDoc({ ...params.project, ownerId, status: 'quotation_requested' });
+        await updateProjectStatusDoc(params.project.id, 'quotation_requested');
       }
 
+      // SECURITY: Customer-created quotations always keep quotedTotalEur = null (only verified partner/admin may set official partner quotes)
       const quotation: Quotation = {
         id: `quot_${Date.now()}`,
         ownerId,
@@ -1093,8 +1197,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         atelierId: params.atelier.id,
         atelierName: params.atelier.name,
         requestedAt: now,
-        estimatedTotalEur: params.estimatedTotalEur,
-        quotedTotalEur: isDemo ? simulatedTotal : null,
+        estimatedTotalEur: atelierAdjustedEstimate,
+        quotedTotalEur: null,
         leadTimeDays: params.atelier.leadTimeDays,
         status: isDemo ? 'requested' : 'awaiting_atelier_response',
         isDemoSimulation: isDemo,
@@ -1116,8 +1220,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         'info',
         language === 'en' ? 'Quotation request logged' : 'Pedido de orçamento registado',
         language === 'en'
-          ? `Request logged for "${params.project.title}" (${isDemo ? 'demo simulation' : 'awaiting partner response'}).`
-          : `Pedido registado para "${params.project.title}" (${isDemo ? 'simulação de demonstração' : 'a aguardar resposta do ateliê'}).`,
+          ? `Request logged for "${params.project.title}" — indicative amount €${atelierAdjustedEstimate.toFixed(2)}.`
+          : `Pedido registado para "${params.project.title}" — valor estimado €${atelierAdjustedEstimate.toFixed(2)}.`,
       );
       showToast(
         'success',
@@ -1165,6 +1269,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (firebaseUser) {
         await saveQuotationDoc(updatedQuote);
         await saveOrderDoc(newOrder);
+        await updateProjectStatusDoc(q.projectId, 'in_production');
       }
 
       setQuotations((prev) => prev.map((item) => (item.id === quotationId ? updatedQuote : item)));
@@ -1175,9 +1280,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       showToast(
         'success',
-        language === 'en'
-          ? 'Demo order recorded (no live payment charged).'
-          : 'Encomenda de demonstração registada (nenhum pagamento cobrado).',
+        q.isDemoSimulation
+          ? language === 'en'
+            ? `Order recorded — Amount due: €${newOrder.totalPriceEur.toFixed(2)} (online payment not yet active).`
+            : `Encomenda registada — Valor a pagar: €${newOrder.totalPriceEur.toFixed(2)} (pagamento online ainda não ativo).`
+          : language === 'en'
+            ? `Order confirmed — Amount due: €${newOrder.totalPriceEur.toFixed(2)}.`
+            : `Encomenda confirmada — Valor a pagar: €${newOrder.totalPriceEur.toFixed(2)}.`,
       );
     },
     [firebaseUser, language, platformConfig.paymentGatewayConfigured, profile.uid, quotations, showToast],
@@ -1378,6 +1487,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [realPartners],
   );
 
+  const emailVerificationNeeded = Boolean(firebaseUser && !firebaseUser.emailVerified);
+
   const value: StudioContextValue = {
     language,
     setLanguage,
@@ -1429,7 +1540,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     signInWithEmail,
     signUpWithEmail,
     sendPasswordReset,
+    emailVerificationNeeded,
+    resendVerificationEmail,
     enterDemoMode,
+    exitDemoToAuth,
+    pendingAuthMode,
+    clearPendingAuthMode,
     signOutUser,
     saveProject,
     removeProject,

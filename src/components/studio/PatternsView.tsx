@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -135,6 +135,14 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
     lengthCm: string;
     widthCm: string;
   } | null>(null);
+
+  useEffect(() => {
+    setBodyDraft(
+      activeProject?.bodyMeasurements ?? profile.bodyMeasurements ?? EMPTY_BODY_MEASUREMENTS,
+    );
+    setEditingPanel(null);
+    setApprovalError(null);
+  }, [activeProject?.id]);
 
   const selectedConcept = useMemo(() => {
     if (!activeProject) return null;
@@ -367,18 +375,18 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
 
   if (!activeProject || !selectedConcept || !report) {
     return (
-      <div className="bg-white border border-[#E5DFD5] p-10 text-center space-y-4">
-        <Ruler className="w-6 h-6 text-[#8C7355] mx-auto" />
-        <h2 className="font-editorial text-3xl text-[#141413] font-normal">
+      <div className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-10 text-center space-y-4">
+        <Ruler className="w-6 h-6 text-[#6B7349] mx-auto" />
+        <h2 className="font-editorial text-3xl text-[#1D1C19] font-normal">
           {t.patterns.title}
         </h2>
-        <p className="text-sm text-[#5C564F] max-w-xl mx-auto">
+        <p className="text-sm text-[#5F5950] max-w-xl mx-auto">
           {t.patterns.noProjectSelected}
         </p>
         <button
           type="button"
           onClick={startNewCreationSession}
-          className="px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium cursor-pointer"
+          className="px-5 py-2.5 rounded-lg bg-[#3A4222] hover:bg-[#2E351A] text-[#FAF7F2] text-xs font-medium cursor-pointer"
         >
           {t.nav.create}
         </button>
@@ -394,28 +402,28 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
     <div className="space-y-8">
       <div
         className={`flex flex-col md:flex-row md:items-end md:justify-between gap-4 ${
-          embedded ? '' : 'pb-6 border-b border-[#E5DFD5]'
+          embedded ? '' : 'pb-6 border-b border-[#E3DBD0]'
         }`}
       >
         {!embedded ? (
           <div className="space-y-1.5">
-            <p className="text-xs text-[#8C7355]">
+            <p className="text-xs text-[#7F6B4E]">
               {activeProject.title} · {t.validationStages[activeProject.validationStage]}
             </p>
-            <h1 className="font-editorial text-3xl sm:text-4xl text-[#141413] font-normal">
+            <h1 className="font-editorial text-3xl sm:text-4xl text-[#1D1C19] font-normal">
               {t.patterns.title}
             </h1>
-            <p className="text-sm text-[#5C564F] max-w-2xl">{t.patterns.subtitle}</p>
+            <p className="text-sm text-[#5F5950] max-w-2xl">{t.patterns.subtitle}</p>
           </div>
         ) : (
-          <p className="text-xs text-[#5C564F] max-w-xl">{t.patterns.subtitle}</p>
+          <p className="text-xs text-[#5F5950] max-w-xl">{t.patterns.subtitle}</p>
         )}
 
         <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
           <button
             type="button"
             onClick={() => void handleRecalculate()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 border border-[#141413] text-[#141413] text-xs font-medium hover:bg-[#F2EDE6] whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-[#3A4222] text-[#3A4222] bg-[#FDFBF7] text-xs font-medium hover:bg-[#EFE9DE] whitespace-nowrap transition-colors cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>{t.patterns.runOptimizer}</span>
@@ -423,7 +431,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
           <button
             type="button"
             onClick={handleExportSvg}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 border border-[#E5DFD5] bg-white text-[#141413] text-xs font-medium hover:bg-[#FAF8F5] whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-[#C9BFAF] bg-[#FDFBF7] text-[#1D1C19] text-xs font-medium hover:bg-[#EFE9DE] whitespace-nowrap transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{t.patterns.exportSvgLayout}</span>
@@ -431,7 +439,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#3A4222] hover:bg-[#2E351A] text-[#FAF7F2] text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>{t.patterns.printPatternSheet}</span>
@@ -440,31 +448,31 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
       </div>
 
       {/* Rectangular Approximation Disclaimer */}
-      <div className="bg-[#F2EDE6] border border-[#E5DFD5] p-4 flex items-start gap-3 text-xs text-[#5C564F]">
-        <AlertTriangle className="w-4 h-4 text-[#8C7355] shrink-0 mt-0.5" />
+      <div className="rounded-xl bg-[#EFE9DE]/80 border border-[#E3DBD0] p-4 flex items-start gap-3 text-xs text-[#5F5950]">
+        <AlertTriangle className="w-4 h-4 text-[#7F6B4E] shrink-0 mt-0.5" />
         <span>{t.patterns.rectangularDisclaimer}</span>
       </div>
 
       {/* Garment Feasibility Report */}
-      <section className="bg-white border border-[#E5DFD5] p-6 space-y-5">
+      <section className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-2.5">
             {report.status === 'FEASIBLE' ? (
-              <CheckCircle2 className="w-5 h-5 text-[#1B6B4A] shrink-0" />
+              <CheckCircle2 className="w-5 h-5 text-[#2F5A3B] shrink-0" />
             ) : report.status === 'NOT_FEASIBLE' ? (
-              <XCircle className="w-5 h-5 text-[#A82424] shrink-0" />
+              <XCircle className="w-5 h-5 text-[#9E2A2B] shrink-0" />
             ) : (
-              <AlertTriangle className="w-5 h-5 text-[#A15C07] shrink-0" />
+              <AlertTriangle className="w-5 h-5 text-[#8A5A12] shrink-0" />
             )}
             <div>
-              <p className="text-xs text-[#5C564F]">{t.patterns.feasibilityTitle}</p>
+              <p className="text-xs text-[#5F5950]">{t.patterns.feasibilityTitle}</p>
               <h2
                 className={`font-mono text-base font-medium ${
                   report.status === 'FEASIBLE'
-                    ? 'text-[#1B6B4A]'
+                    ? 'text-[#2F5A3B]'
                     : report.status === 'NOT_FEASIBLE'
-                      ? 'text-[#A82424]'
-                      : 'text-[#A15C07]'
+                      ? 'text-[#9E2A2B]'
+                      : 'text-[#8A5A12]'
                 }`}
               >
                 {t.feasibilityStatuses[report.status]}
@@ -474,11 +482,11 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
 
           {/* Verified Professional Atelier Validation Status (ZERO customer self-certification checkbox) */}
           <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs text-[#5C564F] font-mono">
+            <span className="text-xs text-[#5F5950] font-mono">
               {t.validationStages[activeProject.validationStage]}
             </span>
             {activeProject.atelierApproval ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-[#1B6B4A] border border-[#1B6B4A]/35 px-3 py-1.5 bg-[#1B6B4A]/5">
+              <span className="inline-flex items-center gap-1.5 text-xs text-[#2F5A3B] rounded-lg border border-[#2F5A3B]/35 px-3 py-1.5 bg-[#F1F6F2]">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>
                   {isEn ? 'Verified by Atelier' : 'Validado por Ateliê'} (
@@ -490,7 +498,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                 type="button"
                 disabled={approvingAtelier || !report.allPanelsPhysicallyMeasured || !report.geometryChecksPassed}
                 onClick={() => void handleIssueAtelierApproval()}
-                className="inline-flex items-center gap-1.5 text-xs text-[#FAF8F5] bg-[#141413] px-3 py-1.5 hover:bg-[#2B2A27] disabled:opacity-40 cursor-pointer no-print"
+                className="inline-flex items-center gap-1.5 text-xs text-[#FAF7F2] rounded-lg bg-[#3A4222] px-3.5 py-2 hover:bg-[#2E351A] disabled:opacity-40 cursor-pointer no-print"
                 title={
                   !report.allPanelsPhysicallyMeasured
                     ? isEn
@@ -499,7 +507,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                     : undefined
                 }
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-[#C7B8A1]" />
+                <ShieldCheck className="w-3.5 h-3.5 text-[#D8D1C2]" />
                 <span>
                   {approvingAtelier
                     ? t.common.loading
@@ -509,7 +517,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                 </span>
               </button>
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-xs text-[#8C7355] border border-[#E5DFD5] px-3 py-1.5 bg-[#FAF8F5]">
+              <span className="inline-flex items-center gap-1.5 text-xs text-[#7F6B4E] rounded-lg border border-[#E3DBD0] px-3 py-1.5 bg-[#F7F3EC]">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>
                   {isEn
@@ -522,59 +530,59 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
         </div>
 
         {approvalError && (
-          <p className="text-xs text-[#A82424] border border-[#A82424]/30 bg-[#FEF2F2] px-3 py-2">
+          <p className="text-xs text-[#7F1D1D] rounded-lg border border-[#9E2A2B]/30 bg-[#FDF3F2] px-3 py-2">
             {approvalError}
           </p>
         )}
 
-        <p className="text-sm text-[#141413] leading-relaxed">{report.summary}</p>
+        <p className="text-sm text-[#1D1C19] leading-relaxed">{report.summary}</p>
 
-        <div className="grid grid-cols-2 sm:grid-cols-6 gap-4 pt-4 border-t border-[#E5DFD5]">
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-4 pt-4 border-t border-[#E3DBD0]">
           <div>
-            <span className="text-[11px] text-[#5C564F] block">
+            <span className="text-[11px] text-[#5F5950] block">
               {isEn ? 'Structural Panels' : 'Painéis Principais'}
             </span>
-            <span className="font-mono text-base tabular-nums text-[#141413]">
+            <span className="font-mono text-base tabular-nums text-[#1D1C19]">
               {cm2ToM2(report.fullPanelAvailableAreaCm2 ?? report.totalAvailableAreaCm2).toFixed(2)} m²
             </span>
           </div>
           <div>
-            <span className="text-[11px] text-[#5C564F] block">
+            <span className="text-[11px] text-[#5F5950] block">
               {isEn ? 'Details Pool' : 'Apenas Detalhes'}
             </span>
-            <span className="font-mono text-base tabular-nums text-[#8C7355]">
+            <span className="font-mono text-base tabular-nums text-[#7F6B4E]">
               {cm2ToM2(report.detailsOnlyAvailableAreaCm2 ?? 0).toFixed(2)} m²
             </span>
           </div>
           <div>
-            <span className="text-[11px] text-[#5C564F] block">
+            <span className="text-[11px] text-[#5F5950] block">
               {isEn ? 'Required Area' : 'Área Necessária'}
             </span>
-            <span className="font-mono text-base tabular-nums text-[#141413]">
+            <span className="font-mono text-base tabular-nums text-[#1D1C19]">
               {cm2ToM2(report.totalRequiredAreaCm2).toFixed(2)} m²
             </span>
           </div>
           <div>
-            <span className="text-[11px] text-[#5C564F] block">
+            <span className="text-[11px] text-[#5F5950] block">
               {isEn ? 'Allocated Area' : 'Área Alocada'}
             </span>
-            <span className="font-mono text-base tabular-nums text-[#1B6B4A]">
+            <span className="font-mono text-base tabular-nums text-[#2F5A3B]">
               {cm2ToM2(report.totalAllocatedAreaCm2).toFixed(2)} m²
             </span>
           </div>
           <div>
-            <span className="text-[11px] text-[#5C564F] block">
+            <span className="text-[11px] text-[#5F5950] block">
               {isEn ? 'Damage / Dismantling' : 'Dano / Desmanche'}
             </span>
-            <span className="font-mono text-base tabular-nums text-[#5C564F]">
+            <span className="font-mono text-base tabular-nums text-[#5F5950]">
               {cm2ToM2((report.excludedDamageAreaCm2 ?? 0) + (report.dismantlingLossAreaCm2 ?? 0)).toFixed(2)} m²
             </span>
           </div>
           <div>
-            <span className="text-[11px] text-[#5C564F] block">
+            <span className="text-[11px] text-[#5F5950] block">
               {isEn ? 'Utilization' : 'Aproveitamento'}
             </span>
-            <span className="font-mono text-base tabular-nums text-[#141413] font-medium">
+            <span className="font-mono text-base tabular-nums text-[#1D1C19] font-medium">
               {report.utilizationPercent}%
             </span>
           </div>
@@ -623,8 +631,8 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
 
       {/* Inline Physical Panel Measurement Editor on the Accepted Project */}
       {sourceMaterials.length > 0 && (
-        <section className="bg-white border border-[#E5DFD5] p-6 space-y-4 no-print">
-          <h2 className="font-editorial text-xl text-[#141413] font-normal">
+        <section className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 space-y-4 no-print">
+          <h2 className="font-editorial text-xl text-[#1D1C19] font-normal">
             {isEn
               ? 'Source Fabric Panels (confirm physical measurements in cm)'
               : 'Painéis dos Materiais de Origem (confirmar medições físicas em cm)'}
@@ -632,7 +640,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead>
-                <tr className="border-b border-[#E5DFD5] text-[#5C564F]">
+                <tr className="border-b border-[#E3DBD0] text-[#5F5950]">
                   <th className="py-2 px-3 font-medium">{isEn ? 'Material' : 'Material'}</th>
                   <th className="py-2 px-3 font-medium">{isEn ? 'Panel' : 'Painel'}</th>
                   <th className="py-2 px-3 font-medium">{isEn ? 'Usability' : 'Aproveitamento'}</th>
@@ -641,17 +649,17 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                   <th className="py-2 px-3 text-right font-medium">{t.common.edit}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#F2EDE6]">
+              <tbody className="divide-y divide-[#EFE9DE]">
                 {sourceMaterials.flatMap((m) =>
                   m.recoveredPanels.map((p) => {
                     const isEdit =
                       editingPanel?.materialId === m.id && editingPanel?.panelId === p.id;
                     const tier = normalizePanelUsability(p);
                     return (
-                      <tr key={p.id} className={tier === 'unusable' ? 'opacity-60 bg-[#FEF2F2]/40' : ''}>
-                        <td className="py-2 px-3 text-[#5C564F]">{m.name}</td>
-                        <td className="py-2 px-3 font-medium text-[#141413]">{p.name}</td>
-                        <td className="py-2 px-3">
+                      <tr key={p.id} className={tier === 'unusable' ? 'opacity-60 bg-[#FDF3F2]/50' : ''}>
+                        <td className="py-2.5 px-3 text-[#5F5950]">{m.name}</td>
+                        <td className="py-2.5 px-3 font-medium text-[#1D1C19]">{p.name}</td>
+                        <td className="py-2.5 px-3">
                           <select
                             value={tier}
                             onChange={(e) =>
@@ -662,7 +670,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                               )
                             }
                             aria-label={`${p.name} usability`}
-                            className="bg-[#FAF8F5] border border-[#E5DFD5] px-2 py-1 text-[11px] text-[#141413]"
+                            className="rounded-md bg-[#F7F3EC] border border-[#D8CFC2] px-2 py-1 text-[11px] text-[#1D1C19]"
                           >
                             <option value="full_panel">
                               {isEn ? 'Usable (full)' : 'Aproveitável'}
@@ -678,7 +686,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                             </option>
                           </select>
                         </td>
-                        <td className="py-2 px-3 font-mono tabular-nums">
+                        <td className="py-2.5 px-3 font-mono tabular-nums">
                           {isEdit ? (
                             <div className="flex items-center gap-1">
                               <input
@@ -687,7 +695,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                                 onChange={(e) =>
                                   setEditingPanel({ ...editingPanel, lengthCm: e.target.value })
                                 }
-                                className="w-16 border border-[#141413] px-1.5 py-0.5"
+                                className="w-16 rounded border border-[#3A4222] bg-[#F7F3EC] px-1.5 py-0.5"
                               />
                               <span>×</span>
                               <input
@@ -696,30 +704,30 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                                 onChange={(e) =>
                                   setEditingPanel({ ...editingPanel, widthCm: e.target.value })
                                 }
-                                className="w-16 border border-[#141413] px-1.5 py-0.5"
+                                className="w-16 rounded border border-[#3A4222] bg-[#F7F3EC] px-1.5 py-0.5"
                               />
                             </div>
                           ) : (
                             `${p.lengthCm} × ${p.widthCm} cm`
                           )}
                         </td>
-                        <td className="py-2 px-3 font-mono text-[10px]">
+                        <td className="py-2.5 px-3 font-mono text-[10px] text-[#5F5950]">
                           {t.provenance[p.provenance]}
                         </td>
-                        <td className="py-2 px-3 text-right">
+                        <td className="py-2.5 px-3 text-right">
                           {isEdit ? (
                             <div className="inline-flex gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => void handleSaveMeasuredPanel()}
-                                className="px-2 py-0.5 bg-[#141413] text-white cursor-pointer"
+                                className="px-2.5 py-1 rounded bg-[#3A4222] text-[#FAF7F2] cursor-pointer"
                               >
                                 {t.common.save}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingPanel(null)}
-                                className="px-2 py-0.5 border border-[#E5DFD5] cursor-pointer"
+                                className="px-2.5 py-1 rounded border border-[#D8CFC2] cursor-pointer"
                               >
                                 {t.common.cancel}
                               </button>
@@ -735,7 +743,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                                   widthCm: String(p.widthCm),
                                 })
                               }
-                              className="underline text-[#141413] hover:text-[#8C7355] cursor-pointer"
+                              className="underline underline-offset-4 text-[#3A4222] hover:text-[#1D1C19] cursor-pointer"
                             >
                               {isEn ? 'Measure' : 'Medir'}
                             </button>
@@ -754,10 +762,10 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
       {/* Real 2D SVG Cutting Layout Nesting Diagrams */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="font-editorial text-2xl text-[#141413] font-normal">
+          <h2 className="font-editorial text-2xl text-[#1D1C19] font-normal">
             {t.patterns.cuttingLayoutTitle}
           </h2>
-          <span className="font-mono text-xs text-[#5C564F] tabular-nums">
+          <span className="font-mono text-xs text-[#5F5950] tabular-nums">
             {activeLayouts.length} {isEn ? 'active panels' : 'painéis ativos'}
           </span>
         </div>
@@ -778,20 +786,23 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
             const svgH = Math.max(120, Math.round(layout.panelHeightCm * scale));
 
             return (
-              <div key={layout.panelId} className="bg-white border border-[#E5DFD5] p-5 space-y-3">
+              <div
+                key={layout.panelId}
+                className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-5 space-y-3"
+              >
                 <div className="flex items-start justify-between gap-2 text-xs">
                   <div>
-                    <p className="font-medium text-[#141413]">{layout.panelName}</p>
-                    <p className="text-[#5C564F]">
+                    <p className="font-medium text-[#1D1C19]">{layout.panelName}</p>
+                    <p className="text-[#5F5950]">
                       {layout.garmentName} · {layout.panelWidthCm}×{layout.panelHeightCm} cm
                     </p>
                   </div>
-                  <span className="font-mono tabular-nums text-[#1B6B4A]">
+                  <span className="font-mono tabular-nums text-[#2F5A3B]">
                     {layout.utilizationPercent}%
                   </span>
                 </div>
 
-                <div className="bg-[#FAF8F5] border border-[#E5DFD5] p-4 flex items-center justify-center min-h-[220px]">
+                <div className="rounded-xl bg-[#F7F3EC] border border-[#E3DBD0] p-4 flex items-center justify-center min-h-[220px]">
                   <svg
                     width={svgW + 20}
                     height={svgH + 24}
@@ -932,21 +943,21 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
 
       {/* Technical Front & Back Drawings + Body vs Garment Measurements */}
       <div className="grid lg:grid-cols-12 gap-8 items-start">
-        <div className="lg:col-span-7 bg-white border border-[#E5DFD5] p-6 space-y-4">
-          <h2 className="font-editorial text-2xl text-[#141413] font-normal">
+        <div className="lg:col-span-7 bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 space-y-4">
+          <h2 className="font-editorial text-2xl text-[#1D1C19] font-normal">
             {isEn
               ? 'Technical Front & Back Drawings'
               : 'Desenhos Técnicos Frontal e Traseiro'}
           </h2>
           <div className="grid sm:grid-cols-2 gap-4">
-            <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-2">
+            <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-2">
               <TechnicalFlatIllustration
                 concept={selectedConcept}
                 view="front"
                 targetCategory={activeProject.brief.targetCategory}
               />
             </div>
-            <div className="border border-[#E5DFD5] bg-[#FAF8F5] p-2">
+            <div className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-2">
               <TechnicalFlatIllustration
                 concept={selectedConcept}
                 view="back"
@@ -959,18 +970,18 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
         {/* Body Measurements vs Garment Measurements */}
         <form
           onSubmit={handleSaveBodyMeasurements}
-          className="lg:col-span-5 bg-white border border-[#E5DFD5] p-6 space-y-4"
+          className="lg:col-span-5 bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 space-y-4"
         >
           <div className="space-y-1">
-            <h2 className="font-editorial text-2xl text-[#141413] font-normal">
+            <h2 className="font-editorial text-2xl text-[#1D1C19] font-normal">
               {t.patterns.bodyMeasurementsTitle}
             </h2>
-            <p className="text-xs text-[#5C564F]">{t.patterns.bodyVsGarmentNotice}</p>
+            <p className="text-xs text-[#5F5950]">{t.patterns.bodyVsGarmentNotice}</p>
           </div>
 
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div>
-              <label htmlFor="bm-bust" className="block text-[#5C564F] mb-1">
+              <label htmlFor="bm-bust" className="block text-[#5F5950] mb-1">
                 {isEn ? 'Body Bust (cm)' : 'Peito Corporal (cm)'}
               </label>
               <input
@@ -983,10 +994,10 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                     bustCm: e.target.value ? Number(e.target.value) : undefined,
                   }))
                 }
-                className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3 py-2 font-mono tabular-nums"
+                className="w-full rounded-lg border border-[#D8CFC2] bg-[#F7F3EC] px-3 py-2 font-mono tabular-nums focus:outline-none focus:border-[#3A4222]"
               />
               {bodyDraft.bustCm && (
-                <span className="text-[11px] text-[#8C7355] font-mono tabular-nums">
+                <span className="text-[11px] text-[#7F6B4E] font-mono tabular-nums">
                   {isEn ? 'Garment: ' : 'Molde: '}
                   {bodyDraft.bustCm + easeCm} cm
                 </span>
@@ -994,7 +1005,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
             </div>
 
             <div>
-              <label htmlFor="bm-waist" className="block text-[#5C564F] mb-1">
+              <label htmlFor="bm-waist" className="block text-[#5F5950] mb-1">
                 {isEn ? 'Body Waist (cm)' : 'Cintura Corporal (cm)'}
               </label>
               <input
@@ -1007,10 +1018,10 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                     waistCm: e.target.value ? Number(e.target.value) : undefined,
                   }))
                 }
-                className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3 py-2 font-mono tabular-nums"
+                className="w-full rounded-lg border border-[#D8CFC2] bg-[#F7F3EC] px-3 py-2 font-mono tabular-nums focus:outline-none focus:border-[#3A4222]"
               />
               {bodyDraft.waistCm && (
-                <span className="text-[11px] text-[#8C7355] font-mono tabular-nums">
+                <span className="text-[11px] text-[#7F6B4E] font-mono tabular-nums">
                   {isEn ? 'Garment: ' : 'Molde: '}
                   {bodyDraft.waistCm + Math.round(easeCm * 0.6)} cm
                 </span>
@@ -1018,7 +1029,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
             </div>
 
             <div>
-              <label htmlFor="bm-hips" className="block text-[#5C564F] mb-1">
+              <label htmlFor="bm-hips" className="block text-[#5F5950] mb-1">
                 {isEn ? 'Body Hips (cm)' : 'Anca Corporal (cm)'}
               </label>
               <input
@@ -1031,10 +1042,10 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                     hipsCm: e.target.value ? Number(e.target.value) : undefined,
                   }))
                 }
-                className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3 py-2 font-mono tabular-nums"
+                className="w-full rounded-lg border border-[#D8CFC2] bg-[#F7F3EC] px-3 py-2 font-mono tabular-nums focus:outline-none focus:border-[#3A4222]"
               />
               {bodyDraft.hipsCm && (
-                <span className="text-[11px] text-[#8C7355] font-mono tabular-nums">
+                <span className="text-[11px] text-[#7F6B4E] font-mono tabular-nums">
                   {isEn ? 'Garment: ' : 'Molde: '}
                   {bodyDraft.hipsCm + easeCm + 2} cm
                 </span>
@@ -1042,7 +1053,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
             </div>
 
             <div>
-              <label htmlFor="bm-ease" className="block text-[#5C564F] mb-1">
+              <label htmlFor="bm-ease" className="block text-[#5F5950] mb-1">
                 {isEn ? 'Wearing Ease' : 'Folga de Vestibilidade'}
               </label>
               <select
@@ -1054,7 +1065,7 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                     easePreference: e.target.value as BodyMeasurements['easePreference'],
                   }))
                 }
-                className="w-full border border-[#E5DFD5] bg-[#FAF8F5] px-3 py-2 text-xs"
+                className="w-full rounded-lg border border-[#D8CFC2] bg-[#F7F3EC] px-3 py-2 text-xs focus:outline-none focus:border-[#3A4222]"
               >
                 <option value="close">{isEn ? 'Close (+2 cm)' : 'Ajustada (+2 cm)'}</option>
                 <option value="standard">{isEn ? 'Standard (+4 cm)' : 'Clássica (+4 cm)'}</option>
@@ -1066,28 +1077,28 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
           <button
             type="submit"
             disabled={savingBody}
-            className="w-full py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] cursor-pointer no-print"
+            className="w-full py-2.5 rounded-lg bg-[#3A4222] hover:bg-[#2E351A] text-[#FAF7F2] text-xs font-medium transition-colors cursor-pointer no-print"
           >
             {savingBody
               ? t.common.loading
               : isEn
-                ? 'Save Measurements to Creation'
-                : 'Guardar Medidas nesta Criação'}
+                ? 'Save Measurements to Project'
+                : 'Guardar Medidas neste Projeto'}
           </button>
         </form>
       </div>
 
       {/* Pattern Piece Inventory & Sewing Sequence */}
       <div className="grid lg:grid-cols-12 gap-8 items-start">
-        <div className="lg:col-span-7 bg-white border border-[#E5DFD5] overflow-x-auto">
-          <div className="p-5 border-b border-[#E5DFD5]">
-            <h2 className="font-editorial text-2xl text-[#141413] font-normal">
+        <div className="lg:col-span-7 bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl overflow-x-auto">
+          <div className="p-5 border-b border-[#E3DBD0]">
+            <h2 className="font-editorial text-2xl text-[#1D1C19] font-normal">
               {t.patterns.patternInventoryTitle}
             </h2>
           </div>
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-[#E5DFD5] text-[#5C564F]">
+              <tr className="border-b border-[#E3DBD0] text-[#5F5950] bg-[#F7F3EC]/60">
                 <th className="py-3 px-4 font-medium">
                   {isEn ? 'Pattern Piece' : 'Peça de Molde'}
                 </th>
@@ -1105,11 +1116,11 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#F2EDE6]">
+            <tbody className="divide-y divide-[#EFE9DE]">
               {selectedConcept.patternPieces.map((pp) => (
                 <tr key={pp.id}>
-                  <td className="py-3 px-4 font-medium text-[#141413]">{pp.name}</td>
-                  <td className="py-3 px-3 text-[#5C564F]">{pp.sourceGarmentName}</td>
+                  <td className="py-3 px-4 font-medium text-[#1D1C19]">{pp.name}</td>
+                  <td className="py-3 px-3 text-[#5F5950]">{pp.sourceGarmentName}</td>
                   <td className="py-3 px-3 font-mono tabular-nums text-right">×{pp.quantity}</td>
                   <td className="py-3 px-3 font-mono tabular-nums text-right">
                     {pp.widthCm !== null && pp.heightCm !== null
@@ -1125,32 +1136,32 @@ export const PatternsView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
           </table>
         </div>
 
-        <div className="lg:col-span-5 bg-white border border-[#E5DFD5] p-6 space-y-5">
-          <h2 className="font-editorial text-2xl text-[#141413] font-normal">
+        <div className="lg:col-span-5 bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 space-y-5">
+          <h2 className="font-editorial text-2xl text-[#1D1C19] font-normal">
             {t.patterns.sewingSequenceTitle}
           </h2>
           <div className="space-y-3 text-xs">
-            <p className="font-medium text-[#141413]">
+            <p className="font-medium text-[#1D1C19]">
               {isEn ? 'Cutting Instructions' : 'Instruções de Corte'}
             </p>
-            <ul className="space-y-1.5 text-[#5C564F] list-disc pl-4">
+            <ul className="space-y-1.5 text-[#5F5950] list-disc pl-4">
               {selectedConcept.cuttingInstructions.map((step, i) => (
                 <li key={i}>{step}</li>
               ))}
             </ul>
           </div>
-          <div className="space-y-3 pt-4 border-t border-[#E5DFD5] text-xs">
-            <p className="font-medium text-[#141413]">
+          <div className="space-y-3 pt-4 border-t border-[#E3DBD0] text-xs">
+            <p className="font-medium text-[#1D1C19]">
               {isEn ? 'Sewing & Assembly Order' : 'Sequência de Costura e Montagem'}
             </p>
-            <ol className="space-y-2 text-[#5C564F]">
+            <ol className="space-y-2 text-[#5F5950]">
               {selectedConcept.sewingSequence.map((step, i) => (
                 <li key={i} className="leading-relaxed">
                   {step}
                 </li>
               ))}
             </ol>
-            <p className="pt-2 text-[#8C7355]">{selectedConcept.assemblyNotes}</p>
+            <p className="pt-2 text-[#7F6B4E]">{selectedConcept.assemblyNotes}</p>
           </div>
         </div>
       </div>

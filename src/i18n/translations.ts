@@ -220,40 +220,40 @@ export const TRANSLATIONS: Record<
       ctaStartFree: 'Criar Nova Peça',
       ctaExploreDemo: 'Explorar Demonstração',
       heroKicker: 'Sessões Privadas de Upcycling · Engenharia Têxtil · Moda Circular',
-      heroTitle: 'A tua roupa antiga. A tua imaginação. Uma criação completamente nova.',
+      heroTitle: 'A sua roupa antiga. A sua imaginação. Uma criação completamente nova.',
       heroSubtitle:
-        'Carrega fotografias temporárias das peças que queres transformar, escolhe a peça alvo, o corte e o estilo, e recebe 3 propostas originais com avaliação técnica independente — sem guarda-roupa digital nem retenção das tuas fotografias originais.',
+        'Carregue fotografias temporárias das peças que pretende transformar, escolha a peça alvo, o corte e o estilo, e receba 3 propostas originais com avaliação técnica independente — sem guarda-roupa digital nem retenção das suas fotografias originais.',
       journeyTitle: 'Da sessão temporária à peça validada em seis etapas claras',
       journeySteps: [
         {
           step: '01',
           title: 'Fotografias Temporárias',
-          desc: 'Carrega fotografias das peças a transformar apenas na memória da sessão ativa. Nunca são guardadas permanentemente.',
+          desc: 'Carregue fotografias das peças a transformar apenas na memória da sessão ativa. Nunca são guardadas permanentemente.',
         },
         {
           step: '02',
           title: 'Materiais e Medidas',
-          desc: 'Identifica tecidos, danos e 4 tipos de medidas distintos (peça original, painéis recuperados, corpo e peça final).',
+          desc: 'Identifique tecidos, danos e 4 tipos de medidas distintos (peça original, painéis recuperados, corpo e peça final).',
         },
         {
           step: '03',
           title: 'Peça, Corte e Estilo',
-          desc: 'Escolhe a nova peça e seleciona cortes dinâmicos específicos da categoria (ou deixa a IA recomendar).',
+          desc: 'Escolha a nova peça e selecione cortes dinâmicos específicos da categoria (ou deixe o motor recomendar).',
         },
         {
           step: '04',
-          title: '3 Propostas IA',
-          desc: 'Compara 3 propostas distintas, refina por texto livre e avalia limitações técnicas honestas.',
+          title: '3 Propostas Atelier',
+          desc: 'Compare 3 propostas distintas, refine por texto livre e avalie limitações técnicas honestas.',
         },
         {
           step: '05',
           title: 'Aceitação Explícita',
-          desc: 'Só quando aceitares uma criação é que o projeto é guardado — sempre sem as fotografias originais.',
+          desc: 'Só quando aceitar uma criação é que o projeto é guardado — sempre sem as fotografias originais.',
         },
         {
           step: '06',
           title: 'Moldes e Custos',
-          desc: 'Exporta plano de corte 2D SVG, ficha técnica imprimível, estimativa DIY ou dossier para ateliê.',
+          desc: 'Exporte plano de corte 2D SVG, ficha técnica imprimível, estimativa DIY ou dossier para ateliê.',
         },
       ],
       showcaseKicker: 'Caso Ilustrativo de Estúdio · 4 Peças Reaproveitadas',
@@ -266,11 +266,11 @@ export const TRANSLATIONS: Record<
       pillars: [
         {
           title: 'Zero Retenção de Fotografias Originais',
-          desc: 'As fotografias das tuas roupas antigas existem apenas durante a sessão de criação para análise IA e são descartadas automaticamente. Apenas criações que aceites são guardadas.',
+          desc: 'As fotografias das suas roupas antigas existem apenas durante a sessão de criação para análise interna e são descartadas automaticamente. Apenas os projetos que aceitar são guardados.',
         },
         {
           title: 'Validação Técnica Independente e Honesta',
-          desc: 'A criatividade IA e a verificação geométrica 2D correm em camadas separadas. Nunca declaramos uma peça pronta para produção sem medições físicas dos painéis.',
+          desc: 'A geração de propostas e a verificação geométrica 2D correm em camadas separadas. Nunca declaramos uma peça pronta para produção sem medições físicas dos painéis.',
         },
         {
           title: 'Cortes Dinâmicos e Custos Transparentes',
@@ -281,17 +281,17 @@ export const TRANSLATIONS: Record<
       gdprLink: 'Privacidade e RGPD',
     },
     auth: {
-      signInTitle: 'Aceder ao teu Estúdio Privado',
+      signInTitle: 'Aceda ao seu Estúdio Privado',
       signInSubtitle:
-        'Guarda apenas as criações que aceitares explicitamente, com sincronização segura na nuvem Firebase e zero armazenamento permanente de fotografias de origem.',
+        'Guarde apenas os projetos que aceitar explicitamente, com sincronização segura na nuvem Firebase e zero armazenamento permanente de fotografias de origem.',
       continueWithGoogle: 'Continuar com Google',
       continueDemoMode: 'Explorar Estúdio em Modo Demonstração',
       signOut: 'Terminar Sessão',
       previewBanner:
-        'Modo de demonstração local — o Motor Proprietário Atelier Reverie funciona localmente; inicia sessão com Google para guardar projetos no Firebase.',
+        'Modo de demonstração local — o Motor Proprietário Atelier Reverie funciona localmente; inicie sessão ou crie conta para guardar projetos no Firebase.',
       cloudSynced: 'Sincronizado com Firebase',
       passwordRecoveryNote:
-        'Autenticação segura via conta Google gerida pelo Firebase Authentication.',
+        'Autenticação segura via Email/Password ou conta Google gerida pelo Firebase Authentication.',
     },
     nav: {
       dashboard: 'O Meu Atelier',
@@ -348,8 +348,8 @@ export const TRANSLATIONS: Record<
       targetCategoryLabel: 'Peça a Criar (Categoria Alvo)',
       dynamicCutLabel: 'Corte / Silhueta Específico da Categoria',
       aiRecommendCutLabel: 'Deixar o motor Atelier recomendar o corte adequado aos tecidos',
-      stylesLabel: 'Estilos Estéticos (seleciona 1 ou mais)',
-      dreamLabel: 'Descreve a peça que imaginas',
+      stylesLabel: 'Estilos Estéticos (selecione 1 ou mais)',
+      dreamLabel: 'Descreva a peça que imagina',
       dreamPlaceholder:
         'Ex.: Quero um vestido de noite sofisticado de estilo rock com corte assimétrico, cintura marcada e contraste de texturas entre a ganga e a lã preta...',
       generateLocalBtn: 'Gerar 3 Propostas (Motor Atelier)',
@@ -360,7 +360,7 @@ export const TRANSLATIONS: Record<
       proposalsTitle: '3 Propostas Geradas para Comparação',
       compareBtn: 'Comparar Lado a Lado',
       refinePlaceholder:
-        'Ex.: Encurta 10 cm na bainha, reforça a cintura em ganga ou simplifica as mangas...',
+        'Ex.: Encurte 10 cm na bainha, reforce a cintura em ganga ou simplifique as mangas...',
       refineBtn: 'Refinar Proposta',
       refining: 'A aplicar refinamento...',
       acceptAndSaveBtn: 'Aceitar e Guardar Projeto',
@@ -395,7 +395,7 @@ export const TRANSLATIONS: Record<
       unplacedTitle: 'Peças sem Encaixe nos Painéis Atuais',
       alternativesTitle: 'Alternativas Recomendadas para os Tecidos Disponíveis',
       noProjectSelected:
-        'Aceita primeiro uma criação em "Criar Nova Peça" ou seleciona uma em "As Minhas Criações".',
+        'Aceite primeiro uma criação em "Criar Peça" ou selecione um projeto em "Os Meus Projetos".',
     },
     cost: {
       title: 'Estimativa de Custos da Criação',
@@ -403,7 +403,7 @@ export const TRANSLATIONS: Record<
         'Comparação transparente entre confeção própria (DIY) e confeção em ateliê, separando estimativa indicativa de orçamento confirmado.',
       optionA: 'Opção A · Confeção Própria (DIY)',
       optionB: 'Opção B · Ateliê Profissional',
-      recoveredMaterials: 'Materiais recuperados das tuas peças',
+      recoveredMaterials: 'Materiais recuperados das suas peças',
       additionalFabric: 'Tecido complementar',
       accessories: 'Forro, linhas, fechos e retrosaria',
       labor: 'Mão-de-obra especializada',
@@ -411,7 +411,7 @@ export const TRANSLATIONS: Record<
       delivery: 'Envio e recolha',
       platformFee: 'Comissão da plataforma',
       taxes: 'IVA aplicável',
-      estimatedTotal: 'Total Estimado',
+      estimatedTotal: 'Valor Estimado a Pagar',
       assumptionsTitle: 'Pressupostos Configuráveis',
       priceStageNotice:
         'Estimativa indicativa — não constitui preço vinculativo até orçamento formal confirmado por um ateliê parceiro.',
@@ -421,24 +421,24 @@ export const TRANSLATIONS: Record<
     atelier: {
       title: 'Orçamentos e Encomendas',
       subtitle:
-        'Exporta o dossier técnico da tua criação aceite ou acompanha pedidos de orçamento e estados de confeção.',
+        'Exporte o dossier técnico do seu projeto aceite ou acompanhe pedidos de orçamento, valores a pagar e estados de confeção.',
       requestQuoteBtn: 'Registar Pedido de Orçamento (Demonstração)',
       exportPackageBtn: 'Exportar Dossier Técnico (JSON)',
       quotationsTitle: 'Pedidos de Orçamento',
-      approveQuote: 'Aprovar Orçamento (Simulação)',
-      ordersTitle: 'Encomendas de Confeção',
+      approveQuote: 'Confirmar Orçamento e Ver Valor a Pagar',
+      ordersTitle: 'Encomendas e Valor a Pagar',
       paymentNotice:
-        'Pagamentos online ainda não configurados (gateway externo por integrar). Nenhum pagamento real é cobrado nesta versão.',
+        'O valor a pagar é apresentado de forma transparente em cada encomenda. O pagamento online ainda não está ativo — nenhuma cobrança é efetuada nesta versão.',
       unconfiguredPartnersNotice:
         'Rede de ateliês parceiros reais ainda por configurar. Os perfis abaixo estão assinalados como exemplos de demonstração para testar o fluxo de orçamentos.',
     },
     creations: {
-      title: 'Os meus projetos',
+      title: 'Os Meus Projetos',
       subtitle:
-        'Projetos que aceitaste e guardaste explicitamente — sempre sem armazenamento das fotografias originais de origem.',
-      emptyTitle: 'Ainda não tens projetos guardados',
+        'Projetos que aceitou e guardou explicitamente — sempre sem armazenamento das fotografias originais de origem.',
+      emptyTitle: 'Ainda não tem projetos guardados',
       emptyDesc:
-        'Vai a "Criar peça", compara 3 propostas e clica em "Aceitar e Guardar Projeto" para manteres o projeto aqui.',
+        'Vá a "Criar Peça", compare 3 propostas e clique em "Aceitar e Guardar Projeto" para manter o seu projeto aqui.',
       openInPatterns: 'Moldes e Corte 2D',
       openInCost: 'Custos',
       openInQuotes: 'Orçamentos',
@@ -450,8 +450,8 @@ export const TRANSLATIONS: Record<
       gdprSection: 'Privacidade e Proteção de Dados (RGPD)',
       exportMyData: 'Exportar Os Meus Dados (JSON)',
       deleteMyData: 'Eliminar Todos os Meus Dados',
-      creditsSection: 'Créditos de IA',
-      plansSection: 'Planos (Arquitetura Comercial — Em Breve)',
+      creditsSection: 'Créditos Atelier',
+      plansSection: 'Planos e Valores Mensais Indicativos',
       notificationsSection: 'Notificações',
     },
     admin: {
@@ -652,7 +652,7 @@ export const TRANSLATIONS: Record<
       continueDemoMode: 'Explore Studio in Demo Mode',
       signOut: 'Sign Out',
       previewBanner:
-        'Local demonstration mode — Atelier Reverie’s proprietary engine runs locally; sign in with Google to save projects to Firebase.',
+        'Local demonstration mode — Atelier Reverie’s proprietary engine runs locally; sign in or create an account to save projects to Firebase.',
       cloudSynced: 'Synced with Firebase',
       passwordRecoveryNote:
         'Secure Google authentication managed by Firebase Authentication.',
@@ -759,7 +759,7 @@ export const TRANSLATIONS: Record<
       unplacedTitle: 'Unplaced Pattern Pieces',
       alternativesTitle: 'Recommended Alternatives for Available Fabrics',
       noProjectSelected:
-        'Accept a creation in "Create New Garment" or open one from "My Creations" first.',
+        'Accept a creation in "Create Garment" or open one from "My Projects" first.',
     },
     cost: {
       title: 'Creation Cost Estimator',
@@ -775,7 +775,7 @@ export const TRANSLATIONS: Record<
       delivery: 'Collection & delivery',
       platformFee: 'Platform service fee',
       taxes: 'Applicable VAT / Taxes',
-      estimatedTotal: 'Estimated Total',
+      estimatedTotal: 'Estimated Amount Due',
       assumptionsTitle: 'Configurable Pricing Assumptions',
       priceStageNotice:
         'Indicative estimate only — not a binding price until formally confirmed by an atelier quotation.',
@@ -785,14 +785,14 @@ export const TRANSLATIONS: Record<
     atelier: {
       title: 'Quotations & Orders',
       subtitle:
-        'Export your accepted creation technical dossier or track quotation requests and tailoring orders.',
+        'Export your accepted project technical dossier or track quotation requests, amounts due, and tailoring milestones.',
       requestQuoteBtn: 'Log Demo Quotation Request',
       exportPackageBtn: 'Export Technical Dossier (JSON)',
       quotationsTitle: 'Quotation Requests',
-      approveQuote: 'Approve Quote (Simulation)',
-      ordersTitle: 'Tailoring Orders',
+      approveQuote: 'Confirm Quote & View Amount Due',
+      ordersTitle: 'Orders & Amount Due',
       paymentNotice:
-        'Online payments are not yet configured (external payment gateway pending). No live payment is processed in this version.',
+        'The amount due is transparently displayed on each order. Online payment processing is not yet active — no charge is made in this version.',
       unconfiguredPartnersNotice:
         'Live partner atelier network is not yet configured. Entries below are explicitly marked as demonstration examples for testing the workflow.',
     },
@@ -814,8 +814,8 @@ export const TRANSLATIONS: Record<
       gdprSection: 'Personal Data Protection (GDPR)',
       exportMyData: 'Export My Data (JSON)',
       deleteMyData: 'Delete All My Personal Data',
-      creditsSection: 'AI Credits',
-      plansSection: 'Plans (Commercial Architecture — Forthcoming)',
+      creditsSection: 'Atelier Credits',
+      plansSection: 'Plans & Indicative Monthly Pricing',
       notificationsSection: 'Notifications',
     },
     admin: {

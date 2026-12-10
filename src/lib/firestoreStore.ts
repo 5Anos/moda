@@ -17,6 +17,7 @@ import { deleteUser, type User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType, storage } from './firebase';
 import { stripSourcePhotosForPersistence } from './imagePrivacy';
 import type {
+  AtelierApprovalRecord,
   DesignProject,
   NotificationItem,
   Order,
@@ -209,6 +210,62 @@ export async function deleteProjectDoc(projectId: string): Promise<void> {
     await deleteDoc(doc(db, 'projects', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateProjectFavoriteDoc(
+  projectId: string,
+  isFavorite: boolean,
+): Promise<void> {
+  const id = SAFE_ID(projectId);
+  const path = `projects/${id}`;
+  try {
+    await updateDoc(doc(db, 'projects', id), {
+      isFavorite: Boolean(isFavorite),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateProjectStatusDoc(
+  projectId: string,
+  status: DesignProject['status'],
+): Promise<void> {
+  const id = SAFE_ID(projectId);
+  const path = `projects/${id}`;
+  try {
+    await updateDoc(doc(db, 'projects', id), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveAtelierApprovalDoc(
+  approval: AtelierApprovalRecord,
+  ownerId: string,
+): Promise<void> {
+  const id = SAFE_ID(approval.id);
+  const path = `atelierApprovals/${id}`;
+  try {
+    await setDoc(doc(db, 'atelierApprovals', id), {
+      id,
+      ownerId: SAFE_ID(ownerId),
+      projectId: SAFE_ID(approval.projectId),
+      approvedByUid: SAFE_ID(approval.approvedByUid),
+      approvedByEmail: MAX_STR(approval.approvedByEmail, 254),
+      approvedByRole: approval.approvedByRole === 'admin' ? 'admin' : 'partner',
+      projectVersion: Math.max(1, Number(approval.projectVersion) || 1),
+      checksCompleted: (approval.checksCompleted ?? []).slice(0, 12),
+      conditions: MAX_STR(approval.conditions, 600),
+      approvedAt: MAX_STR(approval.approvedAt, 64),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 

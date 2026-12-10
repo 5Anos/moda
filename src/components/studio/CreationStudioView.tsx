@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Calculator,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -49,6 +50,8 @@ import {
 import { AtelierReverieCreativeEngine } from '../../engine/creative/atelierCreativeEngine';
 import { sampleDominantColorFromPhotoUrl } from '../../engine/realisticGarmentCompositor';
 import { cm2ToM2 } from '../../engine/textileRecovery';
+import { calculateGarmentCost, DEFAULT_COST_ASSUMPTIONS } from '../../engine/costEstimator';
+import { formatEur } from '../../lib/billingCatalog';
 import { STUDIO_ASSETS } from '../../data/seedStudio';
 import { StudioImage, TechnicalFlatIllustration } from '../GarmentIllustration';
 import { PanelInspectionDrawer } from './PanelInspectionDrawer';
@@ -222,6 +225,7 @@ export const CreationStudioView: React.FC = () => {
     updateSessionProposal,
     acceptAndSaveSessionProposal,
     openProjectWorkspace,
+    recordLocalCreditUsage,
   } = useStudio();
 
   const isEn = language === 'en';
@@ -235,6 +239,7 @@ export const CreationStudioView: React.FC = () => {
   const [analyzingAi, setAnalyzingAi] = useState(false);
   const [aiAnalyzeError, setAiAnalyzeError] = useState<string | null>(null);
   const [showExactMeasurementsDrawer, setShowExactMeasurementsDrawer] = useState(false);
+  const [inspectedGarmentId, setInspectedGarmentId] = useState<string | null>(null);
   const [editingPanelsGarmentId, setEditingPanelsGarmentId] = useState<string | null>(null);
 
   // Step 2 — Optional body measurements drawer
@@ -392,6 +397,56 @@ export const CreationStudioView: React.FC = () => {
       null,
     [session.proposals, session.selectedProposalId],
   );
+
+  // Sync editable project title cleanly when the selected proposal changes (allows full clearing & editing)
+  useEffect(() => {
+    setCustomTitle(selectedProposal?.name ?? '');
+  }, [selectedProposal?.id, selectedProposal?.name]);
+
+  // Keep inspected garment pointing to a valid garment (defaulting to the first garment in session)
+  useEffect(() => {
+    if (session.sourceGarments.length === 0) {
+      setInspectedGarmentId(null);
+      return;
+    }
+    if (!inspectedGarmentId || !session.sourceGarments.some((g) => g.id === inspectedGarmentId)) {
+      setInspectedGarmentId(session.sourceGarments[0].id);
+    }
+  }, [session.sourceGarments, inspectedGarmentId]);
+
+  // Close compare modal with Escape key
+  useEffect(() => {
+    if (!showCompareModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCompareModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCompareModal]);
+
+  // Live indicative cost preview for the currently selected proposal (DIY vs Professional Atelier)
+  const selectedProposalCostPreview = useMemo(() => {
+    if (!selectedProposal) return null;
+    const diy = calculateGarmentCost({
+      concept: selectedProposal,
+      feasibility: selectedProposal.feasibilityReport,
+      assumptions: DEFAULT_COST_ASSUMPTIONS,
+      productionMode: 'diy',
+      sourceGarmentsCount: session.sourceGarments.length,
+      priceStage: 'estimated',
+      language,
+    });
+    const atelier = calculateGarmentCost({
+      concept: selectedProposal,
+      feasibility: selectedProposal.feasibilityReport,
+      assumptions: DEFAULT_COST_ASSUMPTIONS,
+      productionMode: 'atelier',
+      sourceGarmentsCount: session.sourceGarments.length,
+      priceStage: 'estimated',
+      language,
+    });
+    return { diy, atelier };
+  }, [selectedProposal, session.sourceGarments.length, language]);
 
   const formatM2 = (cm2: number) => {
     const val = (cm2 / 10000).toFixed(2);
@@ -736,6 +791,12 @@ export const CreationStudioView: React.FC = () => {
 
       setSessionProposals(result.proposals, result.mode);
       setPreviewTab('realistic');
+      recordLocalCreditUsage(
+        1,
+        isEn
+          ? `Generated 3 proposals (${t.targetCategories[session.brief.targetCategory]})`
+          : `Geração de 3 propostas (${t.targetCategories[session.brief.targetCategory]})`,
+      );
     } catch (err) {
       setGenerationError(
         err instanceof Error
@@ -746,6 +807,13 @@ export const CreationStudioView: React.FC = () => {
       );
     } finally {
       setGeneratingProposals(false);
+    }
+  };
+
+  const handleProceedFromBriefToProposals = async () => {
+    setSessionStep('proposals');
+    if (session.proposals.length === 0) {
+      await handleRunProprietaryEngine({ nextSeedOffset: 0 });
     }
   };
 
@@ -847,7 +915,7 @@ export const CreationStudioView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Editorial Atelier Hero Banner (Reference 4) */}
+      {/* Editorial Atelier Hero Banner (clean, zero duplicate buttons over mannequin) */}
       <section className="relative overflow-hidden rounded-2xl border border-[#292F17]/20 bg-[#292F17] min-h-[168px] sm:min-h-[192px] flex items-center">
         <img
           src={STUDIO_ASSETS.editorialBannerAtelier}
@@ -856,9 +924,9 @@ export const CreationStudioView: React.FC = () => {
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#232914]/96 via-[#2A3117]/86 via-56% to-[#2A3117]/25 pointer-events-none"
+          className="absolute inset-0 bg-gradient-to-r from-[#232914]/96 via-[#2A3117]/88 via-58% to-[#2A3117]/20 pointer-events-none"
         />
-        <div className="relative z-10 w-full px-6 sm:px-9 py-6 sm:py-7 flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+        <div className="relative z-10 w-full px-6 sm:px-9 py-6 sm:py-7">
           <div className="max-w-xl space-y-2">
             <h1 className="font-editorial text-3xl sm:text-4xl lg:text-[2.65rem] text-[#FAF7F2] font-normal leading-tight tracking-tight">
               {isEn ? 'Create a New Garment' : 'Criar uma Nova Peça'}
@@ -868,41 +936,20 @@ export const CreationStudioView: React.FC = () => {
                 ? 'Transform your existing clothes into a unique, sustainable, made-to-measure design.'
                 : 'Transforme as suas roupas num design único, sustentável e feito à sua medida.'}
             </p>
-            <p className="text-[11px] text-[#C7D2B3] flex items-center gap-1.5 pt-0.5">
+            <p className="text-[11px] text-[#DCE4CA] flex items-center gap-1.5 pt-0.5">
               <Lock className="w-3.5 h-3.5 shrink-0" />
               <span>{t.create.privacyBanner}</span>
             </p>
           </div>
-
-          <div className="flex flex-wrap gap-2.5 shrink-0">
-            {session.sourceGarments.length === 0 && (
-              <button
-                type="button"
-                onClick={loadDemoSessionGarments}
-                className="px-4 py-2.5 rounded-lg bg-[#FAF7F2] text-[#1D1C19] text-xs font-medium hover:bg-[#EFE9DE] transition-colors cursor-pointer"
-              >
-                {t.create.loadDemoPack}
-              </button>
-            )}
-            {session.hasUnsavedChanges && (
-              <button
-                type="button"
-                onClick={discardCreationSession}
-                className="px-4 py-2.5 rounded-lg border border-[#FAF7F2]/30 bg-[#232914]/55 text-[#FAF7F2] text-xs hover:bg-[#9E2A2B]/80 hover:border-transparent transition-colors cursor-pointer"
-              >
-                {t.create.discardSession}
-              </button>
-            )}
-          </div>
         </div>
       </section>
 
-      {/* Refined Horizontal Numbered Stepper (Reference 4) */}
+      {/* Refined Horizontal Numbered Stepper + Inline Discard Action */}
       <nav
         aria-label={isEn ? 'Creation steps' : 'Passos de criação'}
-        className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl px-4 sm:px-6 py-4"
+        className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl px-4 sm:px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
       >
-        <ol className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4">
+        <ol className="flex-1 flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4">
           {steps.map((s, idx) => {
             const active = session.step === s.id;
             const completed = idx < currentStepIndex;
@@ -948,12 +995,24 @@ export const CreationStudioView: React.FC = () => {
                   </button>
                 </li>
                 {idx < steps.length - 1 && (
-                  <li aria-hidden="true" className="hidden md:block w-10 lg:w-16 h-px bg-[#E3DBD0] shrink-0" />
+                  <li aria-hidden="true" className="hidden md:block w-8 lg:w-12 h-px bg-[#E3DBD0] shrink-0" />
                 )}
               </React.Fragment>
             );
           })}
         </ol>
+
+        {session.hasUnsavedChanges && (
+          <div className="pt-2 lg:pt-0 lg:pl-4 lg:border-l border-[#E3DBD0] shrink-0">
+            <button
+              type="button"
+              onClick={discardCreationSession}
+              className="px-3.5 py-2 rounded-lg border border-[#E3DBD0] bg-[#F7F3EC] text-[#5F5950] text-xs font-medium hover:border-[#9E2A2B] hover:text-[#9E2A2B] hover:bg-[#FDF3F2] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {t.create.discardSession}
+            </button>
+          </div>
+        )}
       </nav>
 
       {/* ==================== STEP 1: SOURCE GARMENTS ==================== */}
@@ -1120,10 +1179,11 @@ export const CreationStudioView: React.FC = () => {
             {/* Core Simple Fields */}
             <div className="grid sm:grid-cols-2 gap-4 text-xs">
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="draft-category" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Garment Type' : 'Tipo de Peça'}
                 </label>
                 <select
+                  id="draft-category"
                   value={draft.category}
                   onChange={(e) =>
                     setDraft((prev) => ({ ...prev, category: e.target.value as GarmentCategory }))
@@ -1139,10 +1199,11 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="draft-name" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Garment Name (Optional)' : 'Nome da Peça (Opcional)'}
                 </label>
                 <input
+                  id="draft-name"
                   type="text"
                   value={draft.name}
                   onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
@@ -1152,10 +1213,11 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="draft-size" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Commercial Size' : 'Tamanho Comercial'}
                 </label>
                 <select
+                  id="draft-size"
                   value={draft.commercialSize}
                   onChange={(e) =>
                     setDraft((prev) => ({
@@ -1182,10 +1244,11 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="draft-sizing-profile" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'European Sizing Profile' : 'Perfil de Tamanhos (EU)'}
                 </label>
                 <select
+                  id="draft-sizing-profile"
                   value={draft.sizingProfile}
                   onChange={(e) =>
                     setDraft((prev) => ({
@@ -1204,10 +1267,11 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="draft-fabric" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Main Fabric' : 'Tecido Principal'}
                 </label>
                 <select
+                  id="draft-fabric"
                   value={draft.fabricType}
                   onChange={(e) =>
                     setDraft((prev) => ({ ...prev, fabricType: e.target.value as FabricType }))
@@ -1223,10 +1287,11 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="draft-condition" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Condition' : 'Estado da Peça'}
                 </label>
                 <select
+                  id="draft-condition"
                   value={draft.condition}
                   onChange={(e) =>
                     setDraft((prev) => ({
@@ -1245,12 +1310,13 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="draft-color" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Color & Swatch' : 'Cor Principal'}
                 </label>
                 <div className="flex items-center gap-2">
                   <input
                     type="color"
+                    aria-label={isEn ? 'Color swatch' : 'Amostra de cor'}
                     value={draft.mainColorHex}
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, mainColorHex: e.target.value }))
@@ -1258,6 +1324,7 @@ export const CreationStudioView: React.FC = () => {
                     className="w-11 h-10 bg-white border border-[#DDD4C6] rounded-lg p-0.5 cursor-pointer"
                   />
                   <input
+                    id="draft-color"
                     type="text"
                     value={draft.mainColor}
                     onChange={(e) => setDraft((prev) => ({ ...prev, mainColor: e.target.value }))}
@@ -1267,10 +1334,11 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="draft-brand" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Brand (Optional)' : 'Marca (Opcional)'}
                 </label>
                 <input
+                  id="draft-brand"
                   type="text"
                   value={draft.brand}
                   onChange={(e) => setDraft((prev) => ({ ...prev, brand: e.target.value }))}
@@ -1407,7 +1475,7 @@ export const CreationStudioView: React.FC = () => {
             </button>
           </form>
 
-          {/* Right: Session Garments Summary + Material Analysis Cards */}
+          {/* Right: Session Garments Summary + Accordion Material Analysis */}
           <div className="lg:col-span-5 space-y-5">
             <div className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl p-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
@@ -1415,11 +1483,23 @@ export const CreationStudioView: React.FC = () => {
                   {isEn ? 'Selected Clothes' : 'Roupa Selecionada'} ({session.sourceGarments.length})
                 </h2>
                 {session.sourceGarments.length > 0 && (
-                  <span className="text-xs font-mono font-medium px-2.5 py-1 rounded-full bg-[#E9ECE0] text-[#2F4F2F] tabular-nums">
+                  <span className="text-xs font-mono font-medium px-2.5 py-1 rounded-full bg-[#E9ECE0] text-[#2F4F2F] tabular-nums shrink-0">
                     {formatM2(sessionRecoveryTotals.minCm2)}–{formatM2(sessionRecoveryTotals.maxCm2)} m²
                   </span>
                 )}
               </div>
+
+              {/* Primary CTA always visible above the fold as soon as 1+ garment is added */}
+              {session.sourceGarments.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSessionStep('design_brief')}
+                  className="w-full py-3 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>{isEn ? 'Continue to Preferences' : 'Continuar para Preferências'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              )}
 
               {session.sourceGarments.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[#CFC5B5] bg-[#F7F3EC] p-6 text-center space-y-3">
@@ -1431,80 +1511,109 @@ export const CreationStudioView: React.FC = () => {
                   <button
                     type="button"
                     onClick={loadDemoSessionGarments}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#3A4222] bg-white text-[#3A4222] text-xs font-medium hover:bg-[#E9ECE0] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-[#3A4222] bg-white text-[#3A4222] text-xs font-medium hover:bg-[#E9ECE0] transition-colors cursor-pointer"
                   >
                     {t.create.loadDemoPack}
                   </button>
                 </div>
               ) : (
-                <div className="space-y-3.5">
-                  {session.sourceGarments.map((g) => (
-                    <div
-                      key={g.id}
-                      className="rounded-xl border border-[#E3DBD0] bg-[#F7F3EC] p-4 space-y-3"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          {g.tempPhotos[0]?.objectUrl ? (
-                            <img
-                              src={g.tempPhotos[0].objectUrl}
-                              alt={g.name}
-                              className="w-12 h-12 rounded-lg object-cover border border-[#E3DBD0] shrink-0"
-                            />
-                          ) : (
-                            <span
-                              className="w-11 h-11 rounded-lg border border-[#E3DBD0] shrink-0"
-                              style={{ backgroundColor: g.mainColorHex }}
-                            />
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-[#1D1C19] truncate">{g.name}</p>
-                            <p className="text-[11px] text-[#5F5950]">
-                              {t.categories[g.category]} · {g.commercialSize} · {t.fabrics[g.fabricType]}
-                            </p>
-                            <p className="text-[11px] font-mono text-[#3A4222] mt-0.5 tabular-nums">
-                              {g.recoveryRange
-                                ? `${isEn ? 'Approx.' : 'Aprox.'} ${formatM2(
-                                    g.recoveryRange.usableMinCm2,
-                                  )}–${formatM2(g.recoveryRange.usableMaxCm2)} m²`
-                                : `${cm2ToM2(g.usableCuttingAreaCm2)} m²`}
-                            </p>
+                <div className="space-y-3">
+                  {session.sourceGarments.map((g) => {
+                    const isInspected = inspectedGarmentId === g.id;
+                    return (
+                      <div
+                        key={g.id}
+                        className={`rounded-xl border p-4 space-y-3 transition-colors ${
+                          isInspected
+                            ? 'border-[#3A4222]/45 bg-[#F7F3EC]'
+                            : 'border-[#E3DBD0] bg-[#FDFBF7]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {g.tempPhotos[0]?.objectUrl ? (
+                              <img
+                                src={g.tempPhotos[0].objectUrl}
+                                alt={g.name}
+                                className="w-12 h-12 rounded-lg object-cover border border-[#E3DBD0] shrink-0"
+                              />
+                            ) : (
+                              <span
+                                className="w-11 h-11 rounded-lg border border-[#E3DBD0] shrink-0"
+                                style={{ backgroundColor: g.mainColorHex }}
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-[#1D1C19] truncate">{g.name}</p>
+                              <p className="text-[11px] text-[#5F5950]">
+                                {t.categories[g.category]} · {g.commercialSize} · {t.fabrics[g.fabricType]}
+                              </p>
+                              <p className="text-[11px] font-mono text-[#3A4222] mt-0.5 tabular-nums">
+                                {g.recoveryRange
+                                  ? `${isEn ? 'Approx.' : 'Aprox.'} ${formatM2(
+                                      g.recoveryRange.usableMinCm2,
+                                    )}–${formatM2(g.recoveryRange.usableMaxCm2)} m²`
+                                  : `${cm2ToM2(g.usableCuttingAreaCm2)} m²`}
+                                {' · '}
+                                {g.recoveredPanels.length}{' '}
+                                {isEn ? 'panels' : 'painéis'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleEditExistingGarment(g)}
+                              className="p-1.5 rounded-md text-[#5F5950] hover:text-[#1D1C19] hover:bg-white cursor-pointer transition-colors"
+                              aria-label={`${t.common.edit} ${g.name}`}
+                              title={t.common.edit}
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeSessionSourceGarment(g.id)}
+                              className="p-1.5 rounded-md text-[#5F5950] hover:text-[#9E2A2B] hover:bg-white cursor-pointer transition-colors"
+                              aria-label={`${t.common.delete} ${g.name}`}
+                              title={t.common.delete}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
+                        {isInspected ? (
+                          <PanelInspectionDrawer
+                            garment={g}
+                            isExpanded={editingPanelsGarmentId === g.id}
+                            onToggle={() =>
+                              setEditingPanelsGarmentId((cur) => (cur === g.id ? null : g.id))
+                            }
+                            onUpdatePanel={updateSessionGarmentPanel}
+                            language={language}
+                            provenanceLabels={t.provenance}
+                          />
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => handleEditExistingGarment(g)}
-                            className="p-1.5 rounded-md text-[#5F5950] hover:text-[#1D1C19] hover:bg-white cursor-pointer transition-colors"
-                            title={t.common.edit}
+                            onClick={() => {
+                              setInspectedGarmentId(g.id);
+                              setEditingPanelsGarmentId(null);
+                            }}
+                            className="w-full flex items-center justify-between pt-2.5 border-t border-[#EFE9DE] text-[11px] font-medium text-[#3A4222] hover:text-[#1D1C19] transition-colors cursor-pointer"
                           >
-                            <Edit3 className="w-4 h-4" />
+                            <span>
+                              {isEn
+                                ? `Inspect ${g.recoveredPanels.length} recovered panels`
+                                : `Inspecionar ${g.recoveredPanels.length} painéis recuperados`}
+                            </span>
+                            <ChevronDown className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => removeSessionSourceGarment(g.id)}
-                            className="p-1.5 rounded-md text-[#5F5950] hover:text-[#9E2A2B] hover:bg-white cursor-pointer transition-colors"
-                            title={t.common.delete}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                        )}
                       </div>
-
-                      {/* Editorial Visual Material Analysis + Expandable Panel Editor */}
-                      <PanelInspectionDrawer
-                        garment={g}
-                        isExpanded={editingPanelsGarmentId === g.id}
-                        onToggle={() =>
-                          setEditingPanelsGarmentId((cur) => (cur === g.id ? null : g.id))
-                        }
-                        onUpdatePanel={updateSessionGarmentPanel}
-                        language={language}
-                        provenanceLabels={t.provenance}
-                      />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -1514,7 +1623,7 @@ export const CreationStudioView: React.FC = () => {
                 onClick={() => setSessionStep('design_brief')}
                 className="w-full py-3.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span>{isEn ? 'Continue to Preferences' : 'Continuar'}</span>
+                <span>{isEn ? 'Continue to Preferences' : 'Continuar para Preferências'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -1540,10 +1649,10 @@ export const CreationStudioView: React.FC = () => {
 
             {/* Target Category */}
             <div className="space-y-2.5">
-              <label className="block text-xs font-medium text-[#1D1C19]">
+              <p className="block text-xs font-medium text-[#1D1C19]">
                 {t.create.targetCategoryLabel}
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {TARGET_CATEGORIES.map((cat) => {
                   const active = session.brief.targetCategory === cat;
                   return (
@@ -1557,7 +1666,7 @@ export const CreationStudioView: React.FC = () => {
                           : 'border-[#DDD4C6] bg-white text-[#1D1C19] hover:border-[#3A4222]/60'
                       }`}
                     >
-                      <span className="truncate">{t.targetCategories[cat]}</span>
+                      <span className="leading-tight">{t.targetCategories[cat]}</span>
                       {active && <Check className="w-3.5 h-3.5 shrink-0" />}
                     </button>
                   );
@@ -1568,10 +1677,11 @@ export const CreationStudioView: React.FC = () => {
             {/* Independent Target Size, Profile & Fit */}
             <div className="grid sm:grid-cols-3 gap-4 border-t border-[#E3DBD0] pt-5 text-xs">
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="brief-target-size" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Target Size (EU)' : 'Tamanho (EU)'}
                 </label>
                 <select
+                  id="brief-target-size"
                   value={session.brief.targetSize || 'M'}
                   onChange={(e) =>
                     updateSessionBrief({ targetSize: e.target.value as CommercialSize })
@@ -1587,10 +1697,11 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="brief-sizing-profile" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Target Sizing Profile' : 'Perfil de Tamanhos Alvo'}
                 </label>
                 <select
+                  id="brief-sizing-profile"
                   value={session.brief.targetSizingProfile || 'womenswear'}
                   onChange={(e) =>
                     updateSessionBrief({
@@ -1608,10 +1719,11 @@ export const CreationStudioView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#5F5950] font-medium mb-1.5">
+                <label htmlFor="brief-target-fit" className="block text-[#5F5950] font-medium mb-1.5">
                   {isEn ? 'Desired Fit' : 'Caimento Pretendido'}
                 </label>
                 <select
+                  id="brief-target-fit"
                   value={session.brief.targetFit || 'regular'}
                   onChange={(e) =>
                     updateSessionBrief({ targetFit: e.target.value as TargetFit })
@@ -1888,18 +2000,27 @@ export const CreationStudioView: React.FC = () => {
                       <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                       <span>
                         {briefFeasibilityAssessment.tier === 'not_feasible_as_requested'
-                          ? isEn
-                            ? 'Material Feasibility Gate: Insufficient fabric for full requested garment'
-                            : 'Controlo de Viabilidade Têxtil: Tecido insuficiente para a peça pedida'
+                          ? sessionRecoveryTotals.expectedCm2 >= targetRequirement.requiredAreaMinCm2
+                            ? isEn
+                              ? 'Panel Geometry Gate: Recovered strips need piecing or adaptation'
+                              : 'Geometria dos Painéis: Área total suficiente, mas painéis estreitos para moldes inteiros'
+                            : isEn
+                              ? 'Material Feasibility Gate: Insufficient fabric for full requested garment'
+                              : 'Controlo de Viabilidade Têxtil: Tecido insuficiente para a peça pedida'
                           : isEn
                             ? 'Additional Complementary Fabric Needed'
                             : 'Necessário Tecido Complementar'}
                       </span>
                     </div>
                     <p className="leading-relaxed">
-                      {isEn
-                        ? briefFeasibilityAssessment.summaryEn
-                        : briefFeasibilityAssessment.summaryPt}
+                      {briefFeasibilityAssessment.tier === 'not_feasible_as_requested' &&
+                      sessionRecoveryTotals.expectedCm2 >= targetRequirement.requiredAreaMinCm2
+                        ? isEn
+                          ? 'Although the summed area across pieces is high, individual dismantled panels (such as trouser legs or sleeves) are narrower than the continuous pattern pieces required. Step 3 adapts the silhouette or indicates complementary fabric.'
+                          : 'Embora a área total somada seja elevada, os painéis individuais desmanchados (como pernas ou mangas) são mais estreitos do que os moldes inteiros exigidos. No Passo 3 adaptamos a silhueta ou indicamos tecido complementar.'
+                        : isEn
+                          ? briefFeasibilityAssessment.summaryEn
+                          : briefFeasibilityAssessment.summaryPt}
                     </p>
                     {briefFeasibilityAssessment.recommendedAdaptedCategory && (
                       <p className="font-medium text-[#1D1C19]">
@@ -1949,10 +2070,22 @@ export const CreationStudioView: React.FC = () => {
               <div className="flex flex-col gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => setSessionStep('proposals')}
-                  className="w-full py-3.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={generatingProposals}
+                  onClick={() => void handleProceedFromBriefToProposals()}
+                  className="w-full py-3.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-sm font-medium hover:bg-[#2E351A] disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <span>{isEn ? 'Continue to Proposals' : 'Continuar para Propostas'}</span>
+                  <Sparkles className="w-4 h-4 text-[#DCE3C8]" />
+                  <span>
+                    {generatingProposals
+                      ? t.create.generating
+                      : session.proposals.length > 0
+                        ? isEn
+                          ? 'View 3 Proposals'
+                          : 'Ver as 3 Propostas'
+                        : isEn
+                          ? 'Generate 3 Proposals'
+                          : 'Gerar 3 Propostas'}
+                  </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <button
@@ -2450,16 +2583,54 @@ export const CreationStudioView: React.FC = () => {
                   )}
                 </form>
 
+                {/* Indicative Estimated Amount Due Preview (DIY vs Professional Atelier) */}
+                {selectedProposalCostPreview && (
+                  <div className="rounded-xl border border-[#3A4222]/30 bg-[#F7F3EC] p-4 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[#1D1C19]">
+                        <Calculator className="w-3.5 h-3.5 text-[#3A4222]" />
+                        {isEn ? 'Indicative Estimated Amount' : 'Valor Estimado Indicativo'}
+                      </span>
+                      <span className="text-[10px] font-mono text-[#7A6347]">
+                        {isEn ? 'IVA incl. · No charge now' : 'IVA incl. · Sem cobrança agora'}
+                      </span>
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-2.5">
+                      <div className="rounded-lg bg-[#FDFBF7] border border-[#E3DBD0] px-3 py-2 flex items-center justify-between">
+                        <span className="text-[#5F5950]">
+                          {isEn ? 'Option A · DIY Materials' : 'Opção A · Materiais DIY'}
+                        </span>
+                        <span className="font-mono font-semibold text-[#1D1C19] tabular-nums">
+                          ~{formatEur(selectedProposalCostPreview.diy.finalPriceEur, language)}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-[#FDFBF7] border border-[#3A4222]/35 px-3 py-2 flex items-center justify-between">
+                        <span className="text-[#3A4222] font-medium">
+                          {isEn ? 'Option B · Atelier Tailoring' : 'Opção B · Ateliê Parceiro'}
+                        </span>
+                        <span className="font-mono font-semibold text-[#3A4222] tabular-nums">
+                          ~{formatEur(selectedProposalCostPreview.atelier.finalPriceEur, language)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Accept & Save to Unified Project Workspace */}
                 <div className="border-t border-[#E3DBD0] pt-5 space-y-3">
                   <div>
-                    <label className="block text-xs font-medium text-[#5F5950] mb-1.5">
+                    <label
+                      htmlFor="proposal-custom-title"
+                      className="block text-xs font-medium text-[#5F5950] mb-1.5"
+                    >
                       {isEn ? 'Project Title' : 'Título do Projeto'}
                     </label>
                     <input
+                      id="proposal-custom-title"
                       type="text"
-                      value={customTitle || selectedProposal.name}
+                      value={customTitle}
                       onChange={(e) => setCustomTitle(e.target.value)}
+                      placeholder={selectedProposal.name}
                       className="w-full bg-white border border-[#DDD4C6] rounded-lg px-3.5 py-2.5 text-sm text-[#1D1C19] focus:border-[#3A4222] focus:outline-none"
                     />
                   </div>
@@ -2513,11 +2684,16 @@ export const CreationStudioView: React.FC = () => {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          aria-labelledby="compare-proposals-heading"
+          onClick={() => setShowCompareModal(false)}
+          className="fixed inset-0 z-50 bg-[#1D1C19]/60 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-5xl max-h-[88vh] overflow-y-auto rounded-2xl border border-[#E3DBD0] bg-[#F7F3EC] p-6 space-y-5">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-5xl max-h-[88vh] overflow-y-auto rounded-2xl border border-[#E3DBD0] bg-[#F7F3EC] p-6 space-y-5 shadow-xl"
+          >
             <div className="flex items-center justify-between border-b border-[#E3DBD0] pb-3">
-              <h3 className="font-editorial text-2xl text-[#1D1C19] font-normal">
+              <h3 id="compare-proposals-heading" className="font-editorial text-2xl text-[#1D1C19] font-normal">
                 {isEn ? 'Compare 3 Proposals' : 'Comparação das 3 Propostas'}
               </h3>
               <button

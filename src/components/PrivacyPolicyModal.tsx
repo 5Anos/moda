@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, ShieldCheck, Lock, Database, Trash2, Sparkles } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 
@@ -9,24 +9,37 @@ interface PrivacyPolicyModalProps {
 
 export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, onClose }) => {
   const { language, t } = useStudio();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const isEn = language === 'en';
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#1D1C19]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="privacy-policy-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="bg-[#FAF8F5] border border-[#E5DFD5] max-w-2xl w-full max-h-[88vh] flex flex-col relative">
-        <div className="px-7 py-5 border-b border-[#E5DFD5] flex items-center justify-between gap-4">
+      <div className="bg-[#FDFBF7] border border-[#E3DBD0] rounded-2xl shadow-xl max-w-2xl w-full max-h-[88vh] flex flex-col relative overflow-hidden">
+        <div className="px-7 py-5 border-b border-[#E3DBD0] bg-[#F7F3EC] flex items-center justify-between gap-4">
           <div className="space-y-0.5">
-            <p className="font-editorial text-xs tracking-[0.16em] text-[#8C7355]">{t.brand}</p>
+            <p className="font-editorial text-xs tracking-[0.18em] text-[#7F6B4E]">{t.brand}</p>
             <h2
               id="privacy-policy-title"
-              className="font-editorial text-2xl sm:text-3xl text-[#141413] font-normal"
+              className="font-editorial text-2xl sm:text-3xl text-[#1D1C19] font-normal"
             >
               {isEn ? 'Privacy Policy & GDPR Notice' : 'Política de Privacidade e RGPD'}
             </h2>
@@ -35,16 +48,16 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, on
             type="button"
             onClick={onClose}
             aria-label={t.common.close}
-            className="p-2 text-[#5C564F] hover:text-[#141413] cursor-pointer"
+            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#5F5950] hover:text-[#1D1C19] hover:bg-[#EFE9DE] cursor-pointer focus-visible:outline-2 focus-visible:outline-[#3A4222]"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="overflow-y-auto px-7 py-6 space-y-6 text-sm text-[#3F3B36] leading-relaxed">
+        <div className="overflow-y-auto px-7 py-6 space-y-6 text-sm text-[#4A453E] leading-relaxed">
           <section className="space-y-2">
-            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#141413]">
-              <Lock className="w-4 h-4 text-[#1B6B4A]" />
+            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#1D1C19]">
+              <Lock className="w-4 h-4 text-[#2F5A3B]" />
               <span>
                 {isEn
                   ? '1. Temporary Source Garment Photographs'
@@ -59,8 +72,8 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, on
           </section>
 
           <section className="space-y-2">
-            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#141413]">
-              <Sparkles className="w-4 h-4 text-[#8C7355]" />
+            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#1D1C19]">
+              <Sparkles className="w-4 h-4 text-[#6B7349]" />
               <span>
                 {isEn
                   ? '2. Internal Proprietary Processing (Zero External AI)'
@@ -75,8 +88,8 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, on
           </section>
 
           <section className="space-y-2">
-            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#141413]">
-              <Database className="w-4 h-4 text-[#141413]" />
+            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#1D1C19]">
+              <Database className="w-4 h-4 text-[#3A4222]" />
               <span>
                 {isEn
                   ? '3. What Is Stored When You Explicitly Accept a Project'
@@ -91,13 +104,13 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, on
           </section>
 
           <section className="space-y-2">
-            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#141413]">
-              <ShieldCheck className="w-4 h-4 text-[#1B6B4A]" />
+            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#1D1C19]">
+              <ShieldCheck className="w-4 h-4 text-[#2F5A3B]" />
               <span>
                 {isEn ? '4. Your GDPR Rights (EU 2016/679)' : '4. Os Seus Direitos ao Abrigo do RGPD (UE 2016/679)'}
               </span>
             </h3>
-            <ul className="list-disc pl-5 space-y-1 text-xs text-[#5C564F]">
+            <ul className="list-disc pl-5 space-y-1 text-xs text-[#5F5950]">
               <li>
                 {isEn
                   ? 'Explicit consent & withdrawal: manage GDPR and local visual analysis consent anytime in Account.'
@@ -116,8 +129,8 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, on
             </ul>
           </section>
 
-          <div className="bg-white border border-[#E5DFD5] p-4 flex items-start gap-3 text-xs text-[#5C564F]">
-            <Trash2 className="w-4 h-4 text-[#8C7355] shrink-0 mt-0.5" />
+          <div className="bg-[#EFE9DE]/70 border border-[#E3DBD0] rounded-xl p-4 flex items-start gap-3 text-xs text-[#5F5950]">
+            <Trash2 className="w-4 h-4 text-[#7F6B4E] shrink-0 mt-0.5" />
             <p>
               {isEn
                 ? 'Zero external AI transmission: source garment images are analyzed strictly in your browser memory and purged on discard or save.'
@@ -126,11 +139,11 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ open, on
           </div>
         </div>
 
-        <div className="px-7 py-4 border-t border-[#E5DFD5] flex justify-end">
+        <div className="px-7 py-4 border-t border-[#E3DBD0] bg-[#F7F3EC] flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2.5 bg-[#141413] text-[#FAF8F5] text-xs font-medium hover:bg-[#2B2A27] cursor-pointer"
+            className="px-5 py-2.5 rounded-lg bg-[#3A4222] text-[#FAF7F2] text-xs font-medium hover:bg-[#2E351A] transition-colors cursor-pointer"
           >
             {isEn ? 'Understood' : 'Compreendi'}
           </button>

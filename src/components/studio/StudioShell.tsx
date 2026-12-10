@@ -65,12 +65,17 @@ export const StudioShell: React.FC = () => {
     toast,
     clearToast,
     signInWithGoogle,
+    exitDemoToAuth,
+    emailVerificationNeeded,
+    resendVerificationEmail,
     signOutUser,
   } = useStudio();
 
   const isEn = language === 'en';
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [verificationDismissed, setVerificationDismissed] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -375,18 +380,32 @@ export const StudioShell: React.FC = () => {
                   </button>
 
                   {!firebaseUser ? (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setProfileMenuOpen(false);
-                        void signInWithGoogle();
-                      }}
-                      className="w-full px-4 py-2 text-left text-[#3A4222] font-medium hover:bg-[#EFE9DE] flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                      <span>{t.auth.continueWithGoogle}</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          exitDemoToAuth('login');
+                        }}
+                        className="w-full px-4 py-2 text-left text-[#3A4222] font-medium hover:bg-[#EFE9DE] flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <User className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'Sign in / Create account' : 'Iniciar sessão / Criar conta'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          void signInWithGoogle();
+                        }}
+                        className="w-full px-4 py-2 text-left text-[#5F5950] hover:bg-[#EFE9DE] flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>{t.auth.continueWithGoogle}</span>
+                      </button>
+                    </>
                   ) : (
                     <div className="px-4 py-1.5 text-[11px] text-[#5F5950]">
                       {firestoreConnection?.reachable
@@ -419,13 +438,62 @@ export const StudioShell: React.FC = () => {
         {!firebaseUser && (
           <div className="bg-[#EFE9DE] border-b border-[#E3DBD0] px-4 sm:px-8 py-2 text-xs text-[#5F5950] flex flex-wrap items-center justify-between gap-2 no-print">
             <span>{t.auth.previewBanner}</span>
-            <button
-              type="button"
-              onClick={() => void signInWithGoogle()}
-              className="text-[#3A4222] font-medium underline underline-offset-4 hover:text-[#1D1C19] cursor-pointer"
-            >
-              {t.auth.continueWithGoogle}
-            </button>
+            <div className="flex items-center gap-4 shrink-0">
+              <button
+                type="button"
+                onClick={() => exitDemoToAuth('login')}
+                className="text-[#3A4222] font-medium underline underline-offset-4 hover:text-[#1D1C19] whitespace-nowrap cursor-pointer"
+              >
+                {isEn ? 'Sign in / Create account' : 'Iniciar sessão / Criar conta'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void signInWithGoogle()}
+                className="text-[#5F5950] hover:text-[#1D1C19] whitespace-nowrap cursor-pointer"
+              >
+                {t.auth.continueWithGoogle}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Email Verification Banner for newly created Email/Password accounts */}
+        {emailVerificationNeeded && !verificationDismissed && (
+          <div className="bg-[#F6F1E4] border-b border-[#DFD2B8] px-4 sm:px-8 py-2.5 text-xs text-[#5B4828] flex flex-wrap items-center justify-between gap-3 no-print">
+            <span>
+              {isEn
+                ? 'Please verify your email address via the link we sent you to unlock full account security.'
+                : 'Confirme o seu endereço de email através da ligação que enviámos para reforçar a segurança da sua conta.'}
+            </span>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                disabled={resendingVerification}
+                onClick={async () => {
+                  setResendingVerification(true);
+                  try {
+                    await resendVerificationEmail();
+                  } finally {
+                    setResendingVerification(false);
+                  }
+                }}
+                className="font-medium text-[#3A4222] underline underline-offset-4 hover:text-[#1D1C19] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                {resendingVerification
+                  ? t.common.loading
+                  : isEn
+                    ? 'Resend verification email'
+                    : 'Reenviar email de verificação'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setVerificationDismissed(true)}
+                aria-label={t.common.close}
+                className="p-1 text-[#7F6B4E] hover:text-[#1D1C19] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 

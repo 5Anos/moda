@@ -28,6 +28,8 @@ export interface StripeCheckoutResponse {
   available: boolean;
   checkoutUrl?: string;
   sessionId?: string;
+  amountDueEur?: number;
+  billingCycle?: 'one_time' | 'monthly';
   missingEnvVars?: string[];
   reason?: string;
 }
@@ -145,6 +147,11 @@ export async function createStripeCheckoutSession(params: {
   if (!res.ok) {
     return {
       available: false,
+      amountDueEur: typeof parsed.amountDueEur === 'number' ? parsed.amountDueEur : params.amountEur,
+      billingCycle:
+        parsed.billingCycle === 'monthly' || parsed.billingCycle === 'one_time'
+          ? parsed.billingCycle
+          : undefined,
       missingEnvVars: Array.isArray(parsed.missingEnvVars)
         ? (parsed.missingEnvVars as string[])
         : undefined,
@@ -154,8 +161,8 @@ export async function createStripeCheckoutSession(params: {
           : typeof parsed.reason === 'string'
             ? parsed.reason
             : params.language === 'en'
-              ? 'Stripe payments are not configured on this server.'
-              : 'Os pagamentos Stripe não estão configurados neste servidor.',
+              ? 'Online payments are not yet configured on this server.'
+              : 'Os pagamentos online ainda não estão configurados neste servidor.',
     };
   }
   return {

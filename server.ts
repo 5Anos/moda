@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { resolveCheckoutItem } from './src/lib/billingCatalog.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -288,6 +289,7 @@ app.post(
       return res.status(200).json({
         received: true,
         verified: true,
+        settlementStatus: 'signature_verified_pending_billing_activation',
         eventId: event.id ?? null,
         eventType: event.type ?? 'unknown',
       });
@@ -463,6 +465,24 @@ app.post('/api/payments/checkout', requireVerifiedFirebaseUser, async (req: Auth
     language = 'pt-PT',
   } = req.body ?? {};
   const isPt = language !== 'en';
+  const lang = isPt ? 'pt-PT' : 'en';
+
+  // Always resolve & validate item price server-side (prevents client price tampering on plans/credits)
+  const resolved = resolveCheckoutItem({
+    mode,
+    itemId,
+    title,
+    amountEur,
+    orderId,
+    language: lang,
+  });
+
+  if (!resolved.ok) {
+    return res.status(400).json({
+      available: false,
+      error: isPt ? resolved.errorPt : resolved.errorEn,
+    });
+  }
 
   const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim() || '';
   const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim() || '';
@@ -473,22 +493,13 @@ app.post('/api/payments/checkout', requireVerifiedFirebaseUser, async (req: Auth
   if (missingEnvVars.length > 0) {
     return res.status(503).json({
       available: false,
+      amountDueEur: resolved.amountEur,
+      billingCycle: resolved.billingCycle,
+      itemTitle: resolved.title,
       missingEnvVars,
       error: isPt
-        ? `Pagamentos Stripe não configurados neste servidor. Variáveis em falta: ${missingEnvVars.join(', ')}. Nenhum valor foi cobrado.`
-        : `Stripe payments are not configured on this server. Missing environment variables: ${missingEnvVars.join(', ')}. No charge was made.`,
-    });
-  }
-
-  const parsedAmount = Number(amountEur);
-  const safeTitle = typeof title === 'string' ? title.trim().slice(0, 120) : '';
-  const safeItemId = typeof itemId === 'string' ? itemId.trim().slice(0, 80) : '';
-  if (!safeTitle || !safeItemId || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 25000) {
-    return res.status(400).json({
-      available: false,
-      error: isPt
-        ? 'Dados do item ou montante inválidos para iniciar o checkout.'
-        : 'Invalid item metadata or amount to start checkout.',
+        ? `Valor a pagar: €${resolved.amountEur.toFixed(2).replace('.', ',')}${resolved.billingCycle === 'monthly' ? ' / mês' : ''}. O sistema de pagamento online (Stripe) ainda não está configurado neste servidor — nenhuma cobrança foi efetuada.`
+        : `Amount due: €${resolved.amountEur.toFixed(2)}${resolved.billingCycle === 'monthly' ? ' / month' : ''}. Online payment processing (Stripe) is not yet configured on this server — no charge was made.`,
     });
   }
 
@@ -498,21 +509,22 @@ app.post('/api/payments/checkout', requireVerifiedFirebaseUser, async (req: Auth
   );
 
   try {
-    const unitAmountCents = Math.round(parsedAmount * 100);
+    const unitAmountCents = Math.round(resolved.amountEur * 100);
     const params = new URLSearchParams();
-    params.set('mode', mode === 'subscription' ? 'subscription' : 'payment');
-    params.set('success_url', `${baseUrl}/?checkout=success&item=${encodeURIComponent(safeItemId)}`);
-    params.set('cancel_url', `${baseUrl}/?checkout=cancelled&item=${encodeURIComponent(safeItemId)}`);
+    params.set('mode', resolved.mode === 'subscription' ? 'subscription' : 'payment');
+    params.set('success_url', `${baseUrl}/?checkout=success&item=${encodeURIComponent(resolved.itemId)}`);
+    params.set('cancel_url', `${baseUrl}/?checkout=cancelled&item=${encodeURIComponent(resolved.itemId)}`);
     params.set('line_items[0][quantity]', '1');
     params.set('line_items[0][price_data][currency]', 'eur');
     params.set('line_items[0][price_data][unit_amount]', String(unitAmountCents));
-    params.set('line_items[0][price_data][product_data][name]', safeTitle);
-    if (mode === 'subscription') {
+    params.set('line_items[0][price_data][product_data][name]', resolved.title);
+    if (resolved.mode === 'subscription') {
       params.set('line_items[0][price_data][recurring][interval]', 'month');
     }
     params.set('metadata[uid]', req.verifiedUid || '');
-    params.set('metadata[mode]', String(mode));
-    params.set('metadata[itemId]', safeItemId);
+    params.set('metadata[mode]', resolved.mode);
+    params.set('metadata[itemId]', resolved.itemId);
+    params.set('metadata[priceSource]', resolved.priceSource);
     if (projectId) params.set('metadata[projectId]', String(projectId).slice(0, 80));
     if (orderId) params.set('metadata[orderId]', String(orderId).slice(0, 80));
 

@@ -166,14 +166,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     mode === 'signin'
       ? isEn
         ? 'Access your creative space, follow your saved projects, and give shape to new pieces.'
-        : 'Acede ao teu espaço de criação, acompanha os teus projetos e dá forma a novas peças.'
+        : 'Aceda ao seu espaço de criação, acompanhe os seus projetos e dê forma a novas peças.'
       : mode === 'signup'
         ? isEn
           ? 'Save your accepted creations, 2D cutting layouts, and atelier quotations in one serene space.'
-          : 'Guarda as criações aceites, planos de corte 2D e pedidos de orçamento num único espaço.'
+          : 'Guarde os seus projetos aceites, planos de corte 2D e pedidos de orçamento num único espaço.'
         : isEn
           ? 'Enter the email address associated with your account and we will send a recovery link.'
-          : 'Indica o endereço de email associado à tua conta para receberes uma ligação de recuperação.';
+          : 'Indique o endereço de email associado à sua conta para receber uma ligação de recuperação.';
 
   return (
     <div className="min-h-screen bg-[#F7F3EC] text-[#1D1C19] grid lg:grid-cols-12">
@@ -221,7 +221,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           <p className="text-sm text-[#E9E3D7] leading-relaxed">
             {isEn
               ? 'Transform pieces you already own into unique, sustainable, and truly personal creations.'
-              : 'Transforma peças que já tens em criações únicas, sustentáveis e completamente tuas.'}
+              : 'Transforme peças que já tem em criações únicas, sustentáveis e verdadeiramente suas.'}
           </p>
         </div>
       </aside>
@@ -321,7 +321,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     autoComplete="name"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder={isEn ? 'Your name' : 'O teu nome'}
+                    placeholder={isEn ? 'Your name' : 'O seu nome'}
                     className="w-full rounded-lg border border-[#D8CFC2] bg-[#FDFBF7] pl-10 pr-4 py-3 text-sm text-[#1D1C19] placeholder:text-[#8E867B] focus:outline-none focus:border-[#3A4222] transition-colors"
                   />
                 </div>
@@ -517,13 +517,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <div className="space-y-1.5">
               <Shirt className="w-4 h-4 mx-auto text-[#6B7349]" />
               <p className="text-[11px] leading-snug text-[#5F5950]">
-                {isEn ? 'Create with your own clothes' : 'Cria com as tuas próprias roupas'}
+                {isEn ? 'Create with your own clothes' : 'Crie com as suas próprias roupas'}
               </p>
             </div>
             <div className="space-y-1.5">
               <Leaf className="w-4 h-4 mx-auto text-[#6B7349]" />
               <p className="text-[11px] leading-snug text-[#5F5950]">
-                {isEn ? 'Reduce textile waste' : 'Reduz o desperdício têxtil'}
+                {isEn ? 'Reduce textile waste' : 'Reduza o desperdício têxtil'}
               </p>
             </div>
             <div className="space-y-1.5">

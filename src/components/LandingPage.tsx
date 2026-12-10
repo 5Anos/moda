@@ -249,10 +249,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onOpenPriv
                     }
                     className="w-full h-full object-cover object-right"
                   />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-[#F7F3EC]/70 to-transparent hidden lg:block"
-                  />
                 </div>
               </div>
             </div>
@@ -269,7 +265,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, onOpenPriv
               <p className="text-sm sm:text-base text-[#5F5950]">
                 {isEn
                   ? 'In three simple steps, create a new garment from the clothes you already own.'
-                  : 'Em três passos simples, cria uma nova peça a partir da roupa que já tem.'}
+                  : 'Em três passos simples, crie uma nova peça a partir da roupa que já tem.'}
               </p>
             </div>
 

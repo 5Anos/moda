@@ -220,7 +220,7 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
 
-      allow create: if isVerifiedOwner(userId)
+      allow create: if isOwner(userId)
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().keys().hasAll([
@@ -239,7 +239,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       // Non-admin users CANNOT tamper with role, aiCredits, planId, partnerAtelierId, uid, or createdAt
-      allow update: if isVerifiedSignedIn()
+      allow update: if isSignedIn()
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
@@ -247,7 +247,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (isVerifiedOwner(userId) &&
+          (isOwner(userId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'photoURL', 'preferredLanguage',
               'gdprConsent', 'gdprConsentAt', 'aiProcessingConsent',
@@ -296,7 +296,7 @@ service cloud.firestore {
       allow get: if isValidId(projectId) && isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
 
-      allow create: if isVerifiedSignedIn()
+      allow create: if isSignedIn()
         && isValidId(projectId)
         && isValidProject(incoming(), projectId)
         && incoming().ownerId == request.auth.uid
@@ -309,7 +309,7 @@ service cloud.firestore {
            !('atelierApproval' in incoming()))
         );
 
-      allow update: if isVerifiedSignedIn()
+      allow update: if isSignedIn()
         && isValidId(projectId)
         && isValidProject(incoming(), projectId)
         && incoming().ownerId == existing().ownerId
@@ -324,6 +324,13 @@ service cloud.firestore {
               'atelierValidated', 'atelierApproval', 'validationStage',
               'feasibilityReport', 'projectVersion', 'status', 'updatedAt'
             ])) ||
+          // Project owner may toggle favorite even on validated or completed projects
+          (existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt'])) ||
+          // Project owner may transition quotation/production workflow status without altering validation
+          (existing().ownerId == request.auth.uid &&
+            incoming().status in ['quotation_requested', 'in_production'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
           // Project owner may edit design/panels/measurements, NEVER self-approve production_ready
           (existing().ownerId == request.auth.uid &&
             existing().status != 'completed' &&
@@ -363,7 +370,7 @@ service cloud.firestore {
       allow get: if isValidId(quotationId) && isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
 
-      allow create: if isVerifiedSignedIn()
+      allow create: if isSignedIn()
         && isValidId(quotationId)
         && isValidQuotation(incoming(), quotationId)
         && incoming().ownerId == request.auth.uid
@@ -376,7 +383,7 @@ service cloud.firestore {
            incoming().quotedTotalEur == null)
         );
 
-      allow update: if isVerifiedSignedIn()
+      allow update: if isSignedIn()
         && isValidId(quotationId)
         && isValidQuotation(incoming(), quotationId)
         && incoming().ownerId == existing().ownerId
@@ -406,7 +413,7 @@ service cloud.firestore {
       allow get: if isValidId(orderId) && isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPartner() || isAdmin());
 
-      allow create: if isVerifiedSignedIn()
+      allow create: if isSignedIn()
         && isValidId(orderId)
         && isValidOrder(incoming(), orderId)
         && incoming().ownerId == request.auth.uid
@@ -420,7 +427,7 @@ service cloud.firestore {
            incoming().productionStatus == 'confirmed')
         );
 
-      allow update: if isVerifiedSignedIn()
+      allow update: if isSignedIn()
         && isValidId(orderId)
         && isValidOrder(incoming(), orderId)
         && incoming().ownerId == existing().ownerId
@@ -453,13 +460,13 @@ service cloud.firestore {
       allow get: if isValidId(notificationId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
 
-      allow create: if isVerifiedSignedIn()
+      allow create: if isSignedIn()
         && isValidId(notificationId)
         && isValidNotification(incoming(), notificationId)
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time;
 
-      allow update: if isVerifiedSignedIn()
+      allow update: if isSignedIn()
         && isValidId(notificationId)
         && isValidNotification(incoming(), notificationId)
         && incoming().ownerId == existing().ownerId

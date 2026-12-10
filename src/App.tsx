@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { StudioProvider, useStudio } from './context/StudioContext';
 import { LandingPage } from './components/LandingPage';
@@ -11,10 +11,19 @@ import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { StudioShell } from './components/studio/StudioShell';
 
 const AppRouter: React.FC = () => {
-  const { isAuthenticated, authReady, t } = useStudio();
+  const { isAuthenticated, authReady, t, pendingAuthMode, clearPendingAuthMode } = useStudio();
   const [publicView, setPublicView] = useState<'landing' | 'auth'>('landing');
   const [authInitialMode, setAuthInitialMode] = useState<AuthViewMode>('signin');
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthenticated && pendingAuthMode) {
+      setAuthInitialMode(pendingAuthMode === 'signup' ? 'signup' : 'signin');
+      setPublicView('auth');
+      clearPendingAuthMode();
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, [clearPendingAuthMode, isAuthenticated, pendingAuthMode]);
 
   const handleOpenAuth = (mode: AuthViewMode = 'signin') => {
     setAuthInitialMode(mode);

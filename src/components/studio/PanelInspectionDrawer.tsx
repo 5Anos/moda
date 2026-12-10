@@ -263,10 +263,10 @@ export const PanelInspectionDrawer: React.FC<PanelInspectionDrawerProps> = ({
     <div className="space-y-3 pt-2.5 border-t border-[#E3DBD0]">
       {/* Visual Material Analysis Strip (always scannable) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Layers className="w-3.5 h-3.5 text-[#3A4222] shrink-0" />
-          <span className="text-xs font-medium text-[#1D1C19]">
-            {isEn ? 'Material Analysis' : 'Análise do Material'}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1D1C19]">
+            <Layers className="w-3.5 h-3.5 text-[#3A4222] shrink-0" />
+            <span>{isEn ? 'Material Analysis' : 'Análise do Material'}</span>
           </span>
           <span className="text-[11px] font-mono text-[#5F5950] tabular-nums">
             · {fmtM2(summary.fullPanelUsableAreaCm2)} {isEn ? 'main' : 'principais'}
@@ -279,7 +279,7 @@ export const PanelInspectionDrawer: React.FC<PanelInspectionDrawerProps> = ({
         <button
           type="button"
           onClick={onToggle}
-          className="text-[11px] font-medium text-[#3A4222] hover:text-[#1D1C19] inline-flex items-center gap-1 cursor-pointer transition-colors"
+          className="text-[11px] font-medium text-[#3A4222] hover:text-[#1D1C19] inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0"
         >
           <Ruler className="w-3.5 h-3.5" />
           <span>
@@ -288,16 +288,16 @@ export const PanelInspectionDrawer: React.FC<PanelInspectionDrawerProps> = ({
                 ? 'Done editing'
                 : 'Concluir edição'
               : isEn
-                ? `Edit panels & damage (${garment.recoveredPanels.length})`
-                : `Editar painéis e danos (${garment.recoveredPanels.length})`}
+                ? `Edit panels (${garment.recoveredPanels.length})`
+                : `Editar painéis (${garment.recoveredPanels.length})`}
           </span>
           {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         </button>
       </div>
 
-      {/* Horizontal Editorial Component Cards Overview (click any card to open full editor) */}
+      {/* Horizontal Editorial Component Cards Overview (2-col grid prevents awkward text truncation) */}
       {!isExpanded && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {garment.recoveredPanels.map((panel) => {
             const tier = normalizePanelUsability(panel);
             const meta = getOptionMeta(tier);
@@ -307,31 +307,35 @@ export const PanelInspectionDrawer: React.FC<PanelInspectionDrawerProps> = ({
                 key={panel.id}
                 type="button"
                 onClick={onToggle}
-                className="text-left bg-[#FDFBF7] border border-[#E3DBD0] hover:border-[#3A4222]/50 rounded-xl p-2.5 flex flex-col items-center gap-1.5 transition-colors cursor-pointer"
+                className="text-left bg-[#FDFBF7] border border-[#E3DBD0] hover:border-[#3A4222]/50 rounded-xl p-2.5 flex items-center gap-3 transition-colors cursor-pointer"
               >
-                <div className="w-full h-14 rounded-lg bg-[#F4EFE6] flex items-center justify-center">
+                <div className="w-14 h-14 rounded-lg bg-[#F4EFE6] flex items-center justify-center shrink-0">
                   <MiniPanelPolygonPreview panel={panel} size="sm" />
                 </div>
-                <p className="text-[11px] font-medium text-[#1D1C19] truncate w-full text-center">
-                  {panel.name}
-                </p>
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${meta.badgeClass}`}
-                >
-                  {tier === 'unusable' ? (
-                    <X className="w-2.5 h-2.5" />
-                  ) : (
-                    <Check className="w-2.5 h-2.5" />
-                  )}
-                  <span className="truncate">{isEn ? meta.shortEn : meta.shortPt}</span>
-                </span>
-                <span className="text-[10px] font-mono text-[#5F5950] tabular-nums">
-                  {tier === 'unusable'
-                    ? isEn
-                      ? '0 cm² usable'
-                      : '0 cm² úteis'
-                    : `${isMeasured ? '' : '≈ '}${panel.widthCm} × ${panel.lengthCm} cm`}
-                </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-xs font-medium text-[#1D1C19] leading-snug line-clamp-2">
+                    {panel.name}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${meta.badgeClass}`}
+                    >
+                      {tier === 'unusable' ? (
+                        <X className="w-2.5 h-2.5" />
+                      ) : (
+                        <Check className="w-2.5 h-2.5" />
+                      )}
+                      <span>{isEn ? meta.shortEn : meta.shortPt}</span>
+                    </span>
+                  </div>
+                  <span className="block text-[10px] font-mono text-[#5F5950] tabular-nums">
+                    {tier === 'unusable'
+                      ? isEn
+                        ? '0 cm² usable'
+                        : '0 cm² úteis'
+                      : `${isMeasured ? '' : '≈ '}${panel.widthCm} × ${panel.lengthCm} cm`}
+                  </span>
+                </div>
               </button>
             );
           })}

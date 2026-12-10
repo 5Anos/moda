@@ -49,16 +49,23 @@ const baseCache = new Map<StudioBaseKey, Promise<BasePreparedData>>();
 const imageCache = new Map<string, Promise<HTMLImageElement>>();
 
 function loadImage(url: string): Promise<HTMLImageElement> {
-  const existing = imageCache.get(url);
-  if (existing) return existing;
+  const isEphemeral = url.startsWith('blob:') || url.startsWith('data:');
+  if (!isEphemeral) {
+    const existing = imageCache.get(url);
+    if (existing) return existing;
+  }
   const p = new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!isEphemeral) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = (err) => reject(err);
     img.src = url;
   });
-  imageCache.set(url, p);
+  if (!isEphemeral) {
+    imageCache.set(url, p);
+  }
   return p;
 }
 
